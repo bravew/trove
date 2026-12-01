@@ -191,13 +191,18 @@ unattended run.
 ## Stage 4: final render with pure SFX
 
 ```bash
-# Synthesize the pure-SFX track (zero music, exact route.duration sync)
-node "${CLAUDE_SKILL_DIR}/scripts/sfx.mjs" --dir "$PROJECT" --out "$PROJECT/audio/sfx.wav"
-
-node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 4k --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/out.mp4"
+node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 4k --out "$PROJECT/out.mp4"
 ```
 
-Defaults: 30 fps, H.264, with the SFX track passed as `--audio "$PROJECT/audio/sfx.wav"`. Leave `--audio` out only when the user asks for a silent video. The first hardware encoder that passes
+Sound effects are on by default. With no audio flag, `render.mjs` muxes
+`$PROJECT/audio/sfx.wav`. It reuses that file when it is newer than
+`route.json` and otherwise builds it with the bundled cues. To change cues
+(`--flyby`, `--no-board-sfx`, `--synth-only`, and so on), run
+`scripts/sfx.mjs --dir "$PROJECT"` first, and the render picks up the result.
+`--audio <file>` muxes a different track. Pass `--no-audio` only when the user
+asks for a silent video.
+
+Other defaults: 30 fps, H.264. The first hardware encoder that passes
 a real test encode is used (VideoToolbox, NVENC, QSV, AMF; ProRes on Apple
 chips with a ProRes engine), with libx264, libx265, or prores_ks as fallback.
 The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
@@ -207,11 +212,11 @@ plus the Stage 2 style flags.
 ## Stage 5: measured QA
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/qa"
+node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --out "$PROJECT/qa"
 ```
 
-Pass `--audio` to `qa.mjs` too, so the audio stream is verified. Leave it out
-only when the render was silent. Done means `qa/qa-report.json` has
+QA fails a video that has no audio stream. Pass `--no-audio` to `qa.mjs` only
+when the render was deliberately silent. Done means `qa/qa-report.json` has
 `"passed": true` **and** you opened `qa/contact-sheet.png` and looked at it. A
 passing report alone is not enough.
 

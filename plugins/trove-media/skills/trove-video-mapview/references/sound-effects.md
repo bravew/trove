@@ -31,9 +31,12 @@ node "$SKILL_DIR/scripts/sfx.mjs" \
   --train "$PROJECT/audio/sources/train.ogg" \
   --car "$PROJECT/audio/sources/car.wav"
 
-# Mux into final video and verify audio stream in QA
-node "$SKILL_DIR/scripts/render.mjs" --dir "$PROJECT" --res 4k --fps 60 --codec hevc --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/out.mp4"
-node "$SKILL_DIR/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --audio --out "$PROJECT/qa"
+# Render: muxes audio/sfx.wav by default (built on demand if missing or older than route.json)
+node "$SKILL_DIR/scripts/render.mjs" --dir "$PROJECT" --res 4k --fps 60 --codec hevc --out "$PROJECT/out.mp4"
+# QA expects the audio stream by default
+node "$SKILL_DIR/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --out "$PROJECT/qa"
 ```
+
+SFX is the default: `render.mjs` and `qa.mjs` both assume an audio stream. Pass `--no-audio` to both for a silent video, or `--audio <file>` to `render.mjs` to mux a different track.
 
 The final FFmpeg pass applies `loudnorm=I=-18:TP=-1.5:LRA=11`, `alimiter=limit=0.89`, a clean tail fade, and `atrim` + `apad=whole_dur` so the `.wav` duration matches `route.duration` to the millisecond and `render.mjs -shortest` never truncates video frames.

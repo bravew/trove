@@ -21,7 +21,7 @@ PROJECT/
 ├── route.json           # route.mjs
 ├── index.html           # route.mjs (copied scene; safe to customize per project)
 ├── .env                 # optional key fallback; git-ignore it and chmod 600
-├── audio/               # optional: sfx.wav from sfx.mjs (and any external sources + licenses)
+├── audio/               # sfx.wav (built by render.mjs by default, or sfx.mjs) (and any external sources + licenses)
 ├── city-icons/          # optional: {icon}.png per stop with "icon": "{icon}"
 ├── models/              # optional: custom .glb referenced by a leg's "modelUrl"
 ├── preview-1080p.mp4

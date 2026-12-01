@@ -6,7 +6,7 @@
 - **Pre-render QA:** Run `qa.mjs --res 1080p` before 4K rendering to verify HUD safe zones and tiles quickly.
 
 ## 2. Frame Rates & Codecs
-- **Default:** `30` fps, **H.264**, `-an` video-only. Pass `--fps 60` (or `"fps": 60`) for smoother motion; the H.264 level follows size and rate (4K30 is 5.1, 4K60 is 5.2).
+- **Default:** `30` fps, **H.264**, with the pure-SFX track muxed as AAC 192k (`--no-audio` for a silent `-an` render). Pass `--fps 60` (or `"fps": 60`) for smoother motion; the H.264 level follows size and rate (4K30 is 5.1, 4K60 is 5.2).
 - **`--codec hevc`:** `hvc1`-tagged HEVC in `.mp4`.
 - **`--codec prores`:** ProRes 422 HQ, `yuv422p10le`, `.mov`.
 - **Color:** frames are converted from RGB with the BT.709 matrix and tagged BT.709 (`tv` range) on every encoder and FFmpeg version.

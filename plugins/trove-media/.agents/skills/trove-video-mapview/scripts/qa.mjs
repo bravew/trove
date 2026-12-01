@@ -186,7 +186,7 @@ function auditVideoFile(videoPath, route, fmt, codecCfg, { expectAudio = false, 
   if (expectAudio && !audioStream) {
     issues.push({
       type: 'missing-audio-stream',
-      message: 'Expected audio stream when --audio was specified',
+      message: 'Expected an SFX audio stream (pass --no-audio to QA a silent render)',
     });
   }
 
@@ -491,7 +491,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/qa.mjs --dir <projectDir> [--video <out.mp4>] [--out <qaDir>] [--aspect 16:9|9:16] [--res 4k|1080p] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style <style>] [--theme <theme>] [--no-hud] [--offline]'
+      'Usage: node scripts/qa.mjs --dir <projectDir> [--video <out.mp4>] [--out <qaDir>] [--aspect 16:9|9:16] [--res 4k|1080p] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style <style>] [--theme <theme>] [--no-hud] [--offline] [--no-audio]'
     );
     process.exit(1);
   }
@@ -508,7 +508,8 @@ if (isEntryPoint(import.meta.url)) {
     codec: args.codec || 'h264',
     hwaccel: args.hwaccel || process.env.TRAVELMAP_HWACCEL || 'auto',
     offline: Boolean(args.offline),
-    expectAudio: Boolean(args.audio),
+    // SFX is muxed by default; only `--no-audio` (a silent render) expects no audio stream.
+    expectAudio: args.audio !== false,
     quiet: Boolean(args.quiet),
   })
     .then((report) => {

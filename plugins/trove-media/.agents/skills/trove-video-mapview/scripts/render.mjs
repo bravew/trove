@@ -13,6 +13,29 @@ import {
   resolveFormat,
 } from './lib/env.mjs';
 import { startProjectServer } from './lib/server.mjs';
+import { buildSfx } from './sfx.mjs';
+
+/**
+ * Resolve the audio track to mux. SFX is the default:
+ * - `false` / `null`: silent (video-only, `-an`).
+ * - `'auto'` / `true`: reuse `audio/sfx.wav` when it is newer than `route.json`
+ *   (so a track built earlier with cue overrides is kept), otherwise build it
+ *   with the bundled defaults.
+ * - any other string: that file.
+ */
+async function resolveAudioTrack(absDir, audioPath, quiet) {
+  if (audioPath === false || audioPath === null) return null;
+  if (audioPath !== 'auto' && audioPath !== true) return audioPath;
+  const sfxPath = path.join(absDir, 'audio', 'sfx.wav');
+  const routeMtime = fs.statSync(path.join(absDir, 'route.json')).mtimeMs;
+  if (fs.existsSync(sfxPath) && fs.statSync(sfxPath).mtimeMs >= routeMtime) {
+    if (!quiet) console.log(`[render] Using existing SFX track ${sfxPath}`);
+    return sfxPath;
+  }
+  if (!quiet) console.log('[render] No current SFX track; building audio/sfx.wav with bundled defaults');
+  const res = await buildSfx({ projectDir: absDir, outPath: sfxPath, quiet });
+  return res.outPath;
+}
 
 export function formatTimestamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -58,7 +81,8 @@ export async function launchBrowser() {
 
 /**
  * Render a TravelMap project directory deterministically frame-by-frame into a 4K (or 1080p) video.
- * Video-only (`-an`) by default; optional `--audio` muxes an external audio track.
+ * Muxes the pure-SFX track by default (`audioPath: 'auto'`, built on demand);
+ * pass `audioPath` as a file to use that track, or `false` for a silent video.
  */
 export async function renderVideo({
   projectDir,
@@ -73,7 +97,7 @@ export async function renderVideo({
   hwaccel = process.env.TRAVELMAP_HWACCEL || 'auto',
   offline = false,
   engineOverride = null,
-  audioPath = null,
+  audioPath = 'auto',
   crf = null,
   quiet = false,
 }) {
@@ -90,7 +114,10 @@ export async function renderVideo({
     throw new Error(`index.html not found in ${absDir}.`);
   }
 
-  const route = JSON.parse(fs.readFileSync(routePath, 'utf8'));
+  // Resolve audio before the slow frame capture so a bad track fails fast.
+  audioPath = await resolveAudioTrack(absDir, audioPath, quiet);
+
+  const route =JSON.parse(fs.readFileSync(routePath, 'utf8'));
   const fmt = resolveFormat(
     aspectOverride || route.aspect || '16:9',
     resolutionOverride || route.resolution || '4k'
@@ -311,7 +338,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark] [--theme cinematic-dark|editorial-light|minimal-pill] [--no-hud] [--offline] [--audio <file>]'
+      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark] [--theme cinematic-dark|editorial-light|minimal-pill] [--no-hud] [--offline] [--audio <file> | --no-audio]  (SFX track is built and muxed by default)'
     );
     process.exit(1);
   }
@@ -332,7 +359,7 @@ if (isEntryPoint(import.meta.url)) {
     codec: args.codec || 'h264',
     hwaccel,
     offline: Boolean(args.offline),
-    audioPath: args.audio || null,
+    audioPath: args.audio === false ? false : typeof args.audio === 'string' ? args.audio : 'auto',
     crf: args.crf ? Number(args.crf) : null,
     quiet: Boolean(args.quiet),
   }).catch((err) => {
