@@ -229,6 +229,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.1] - 2026-12-01
+
+### What's Changed
+* chore(upstream): November sync of four artifacts by @bravew in https://github.com/bravew/trove/pull/76
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.11.11.1...v2026.12.1
+
 ## [2026.11.11.1] - 2026-11-11
 
 ### What's Changed
