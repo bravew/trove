@@ -136,6 +136,14 @@ release process.
 
 ### Added
 
+- `trove-video-mapview` in `trove-media`. It renders a deterministic 3D travel
+  map video (4K or 1080p, 16:9 or 9:16) of a trip by car, high-speed train, or
+  plane, with Google Maps 3D, keyless MapLibre, or an offline renderer. It asks
+  for the map engine first and stops at a 1080p preview before the 4K render.
+  The payload is text only: vehicles are built in Three.js, and city icons and
+  custom `.glb` models come from the user's project. Encoding uses the first
+  hardware encoder that passes a test encode at the real size (VideoToolbox,
+  NVENC, QSV, AMF), with software fallback. Runs on macOS, Windows, and Linux.
 - `trove-take-cut`, `trove-broll-ingest`, and `trove-video-edit` in
   `trove-media`. The first cuts a raw multi-take recording to one keeper per
   line, taking cut points from the waveform rather than the transcript. The

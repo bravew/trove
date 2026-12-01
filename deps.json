@@ -138,6 +138,10 @@
       "trove-ffmpeg",
       "trove-video-review"
     ],
+    "trove-video-mapview": [
+      "trove-ffmpeg",
+      "trove-video-review"
+    ],
     "trove-video-review": [
       "trove-ffmpeg",
       "trove-shot-recipes"
@@ -183,6 +187,7 @@
       "trove-product-video",
       "trove-take-cut",
       "trove-video-edit",
+      "trove-video-mapview",
       "trove-video-review"
     ],
     "trove-obsidian-cli": [
@@ -261,7 +266,8 @@
     ],
     "trove-video-review": [
       "trove-product-video",
-      "trove-video-edit"
+      "trove-video-edit",
+      "trove-video-mapview"
     ],
     "trove-worktree": [
       "trove-arena"

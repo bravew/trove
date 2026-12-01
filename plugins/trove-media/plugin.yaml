@@ -35,6 +35,9 @@ skills:
   - path: ./skills/trove-video-edit
     platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
     category: designs-media
+  - path: ./skills/trove-video-mapview
+    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    category: designs-media
 
 platforms:
   claude:

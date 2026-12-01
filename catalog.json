@@ -350,7 +350,8 @@
         "trove-product-video",
         "trove-take-cut",
         "trove-broll-ingest",
-        "trove-video-edit"
+        "trove-video-edit",
+        "trove-video-mapview"
       ],
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media"
@@ -422,6 +423,7 @@
         "trove-shot-recipes",
         "trove-take-cut",
         "trove-video-edit",
+        "trove-video-mapview",
         "trove-video-review"
       ]
     },
@@ -1481,6 +1483,22 @@
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media",
       "description": "Edit a pre-cut talking-head video: captions, overlays, zooms, and a music bed. Use when the cut is already made and the edit is what remains. Not for raw multi-take footage and not for finding b-roll in a clip.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-video-mapview",
+      "plugin": "trove-media",
+      "categoryId": "designs-media",
+      "categoryLabel": "Designs & media",
+      "description": "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, and measured frame QA. Not for editing existing footage.",
       "platforms": [
         "claude",
         "cursor",

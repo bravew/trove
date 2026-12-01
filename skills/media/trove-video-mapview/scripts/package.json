@@ -1,0 +1,22 @@
+{
+  "name": "travelmap",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runtime for the TravelMap agent skill: deterministic 4K 3D travel map animation videos with car, high-speed train, and airplane legs.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test ../tests/",
+    "route": "node route.mjs",
+    "preview": "node preview.mjs",
+    "render": "node render.mjs",
+    "qa": "node qa.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.1",
+    "three": "^0.187.0"
+  }
+}

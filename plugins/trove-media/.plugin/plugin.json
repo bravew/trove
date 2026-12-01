@@ -24,6 +24,7 @@
     "./.copilot/skills/trove-product-video",
     "./.copilot/skills/trove-take-cut",
     "./.copilot/skills/trove-broll-ingest",
-    "./.copilot/skills/trove-video-edit"
+    "./.copilot/skills/trove-video-edit",
+    "./.copilot/skills/trove-video-mapview"
   ]
 }

@@ -13,6 +13,7 @@
     "./skills/trove-product-video",
     "./skills/trove-take-cut",
     "./skills/trove-broll-ingest",
-    "./skills/trove-video-edit"
+    "./skills/trove-video-edit",
+    "./skills/trove-video-mapview"
   ]
 }

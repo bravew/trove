@@ -1,0 +1,151 @@
+---
+name: trove-video-mapview
+description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, and measured frame QA. Not for editing existing footage."
+license: MIT
+when_to_use: "create a 3d travel map animation; animate a multi-leg travel route video; make a 4k travel map video; render a 3d globe or terrain route video"
+user-invocable: true
+metadata:
+  trove-category: designs-media
+  trove-category-label: "Designs & media"
+---
+<!-- AUTO-GENERATED from SKILL.md.tmpl — do not edit directly -->
+<!-- Regenerate: bun run build:skills -->
+
+# Video mapview
+
+Turn a trip into a video-only map animation: a vehicle travels each leg, the
+camera chases it, and the view switches between a 3D globe and close terrain.
+Every frame is captured deterministically, so the same `trip.json` renders the
+same video.
+
+The skill owns route resolution, frame capture, encoding, and QA. Mixing music,
+retiming, or reframing the finished video is ordinary video editing; hand that
+to `trove-ffmpeg`, and check the delivered file with `trove-video-review`.
+
+## Setup (once per install)
+
+`${CLAUDE_SKILL_DIR}` is the directory holding this `SKILL.md`. Hosts rewrite
+the placeholder (Cursor and others use `[skill-dir]`); resolve it to that
+directory. `PROJECT` is a new directory for this trip, such as `./out/tokyo-kyoto`. Never write into
+the skill directory: plugin installs can be shared or read-only.
+
+```bash
+npm ci --prefix "${CLAUDE_SKILL_DIR}/scripts"
+```
+
+Check `node --version` (20+) and `ffmpeg -version`. If ffmpeg is missing, stop
+and tell the user how to install it for their OS.
+
+## Gate 1: pick the map engine
+
+Ask before routing. Do not pick silently.
+
+1. **Google Maps 3D**: photorealistic 3D tiles. Needs `GOOGLE_MAPS_API_KEY`
+   with Maps JavaScript API and Map Tiles API enabled (Routes API optional),
+   billing attached, and no referrer rule blocking `http://127.0.0.1:*`.
+2. **MapLibre 3D**: free, no key. OpenFreeMap vector tiles and Terrarium
+   elevation.
+3. **Offline** (`--offline`): built-in Canvas2D globe and relief. For air-gapped
+   machines and tests.
+
+The key goes in the shell environment or in `PROJECT/.env` as
+`GOOGLE_MAPS_API_KEY=...`. Never put it in `trip.json`, `route.json`,
+`index.html`, or any file under the skill directory. Setup details and free-tier limits
+are in [references/setup.md](references/setup.md).
+
+## Stage 1: write `PROJECT/trip.json`
+
+Use the shorthand (`origin`, `destination`, `mode`) for one leg, or `stops[]`
+plus `legs[]` for several. A stop's optional `localName` holds its name in local
+script for bilingual labels. Give every high-speed train leg its major
+intermediate stations as `waypoints` so the path follows the real line when
+live rail routing is unavailable.
+
+```json
+{
+  "title": "San Francisco to Kyoto",
+  "aspect": "16:9",
+  "language": "en",
+  "region": "US",
+  "bilingual": true,
+  "stops": [
+    { "id": "sfo", "name": "SFO Airport", "lat": 37.6213, "lng": -122.379 },
+    { "id": "nrt", "name": "Tokyo Narita", "lat": 35.772, "lng": 140.3929 },
+    { "id": "kyoto", "name": "Kyoto", "lat": 35.0116, "lng": 135.7681 }
+  ],
+  "legs": [
+    { "from": "sfo", "to": "nrt", "mode": "plane", "durationSec": 7 },
+    { "from": "nrt", "to": "kyoto", "mode": "train", "durationSec": 5.5,
+      "waypoints": [{ "lat": 35.6812, "lng": 139.7671 }, { "lat": 35.1709, "lng": 136.8815 }] }
+  ]
+}
+```
+
+Read the reference that matches what you are changing:
+
+- [references/camera-grammar.md](references/camera-grammar.md): the 800 km globe/terrain rule, overrides, camera beats.
+- [references/transport-modes.md](references/transport-modes.md): routing per mode, station waypoints, custom `.glb` models.
+- [references/languages-hud.md](references/languages-hud.md): languages, bilingual labels, units, HUD themes, `--no-hud`.
+- [references/formats-4k.md](references/formats-4k.md): native 16:9 and 9:16 sizes, frame rates, codecs.
+
+## Stage 2: resolve the route
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT"
+```
+
+This writes `route.json` and `index.html`. For engine 3, pass `--offline` here
+and to every later script; it is not stored in `route.json`. Other
+flags: `--view auto|globe|terrain`, `--style 3d-terrain|classic-terrain|satellite`,
+`--theme cinematic-dark|editorial-light|minimal-pill`, `--no-hud`,
+`--bilingual`, `--units auto|metric|imperial`, `--lang`, `--region`.
+
+Optional: `node "${CLAUDE_SKILL_DIR}/scripts/preview.mjs" --dir "$PROJECT"` opens an
+interactive scrubber in the browser.
+
+## Stage 3 and Gate 2: 1080p check, then approval
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --res 1080p --out "$PROJECT/qa"
+node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 1080p --out "$PROJECT/preview-1080p.mp4"
+```
+
+Fix any QA failure, then show the user `preview-1080p.mp4` and wait for
+approval. A 4K render takes many times longer, so do not start it on an
+unreviewed route. Skip this gate only when the user explicitly asked for an
+unattended run.
+
+## Stage 4: final render
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 4k --out "$PROJECT/out.mp4"
+```
+
+Defaults: 30 fps, H.264, no audio track. The first hardware encoder that passes
+a real test encode is used (VideoToolbox, NVENC, QSV, AMF; ProRes on Apple
+chips with a ProRes engine), with libx264, libx265, or prores_ks as fallback.
+The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
+`--fps 60`, `--codec hevc|prores` (ProRes writes `.mov`), `--hwaccel none`,
+`--audio FILE`, plus the Stage 2 style flags.
+
+## Stage 5: measured QA
+
+```bash
+node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --out "$PROJECT/qa"
+```
+
+Done means `qa/qa-report.json` has `"passed": true` **and** you opened
+`qa/contact-sheet.png` and looked at it. A passing report alone is not enough.
+
+## Never
+
+- Crop 16:9 into 9:16. Render 9:16 natively (`--aspect 9:16`, 2160×3840 at 4K).
+- Interpolate flight longitudes linearly. Flights use great-circle `slerpLatLng`,
+  which crosses the antimeridian correctly.
+- Write an API key into any project or skill file other than `PROJECT/.env`.
+- Report QA as passed without rerunning `qa.mjs` after the last change.
+
+## Deliverables
+
+`PROJECT/trip.json`, `route.json`, `index.html`, `out.mp4` (or `out.mov`),
+`qa/qa-report.json` with `"passed": true`, and `qa/contact-sheet.png`.

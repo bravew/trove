@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TravelMap Scene</title>
+  <link rel="stylesheet" href="/_travelmap/hud.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/_travelmap/vendor/three/build/three.module.js",
+      "three/addons/": "/_travelmap/vendor/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div class="stage" data-aspect="16:9">
+    <div class="map-layer map-layer-globe"></div>
+    <div class="map-layer map-layer-terrain"></div>
+
+    <div class="hud-overlay">
+      <div class="hud-top">
+        <div class="hud-card title-card">
+          <h1 class="trip-title"></h1>
+          <p class="trip-subtitle"></p>
+        </div>
+
+        <div class="hud-card mode-pill">
+          <span class="mode-dot"></span>
+          <span class="mode-icon"></span>
+          <span class="mode-text"></span>
+          <span class="view-tag"></span>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-card progress-card">
+          <div class="leg-row">
+            <span class="leg-route"></span>
+            <span class="distance-readout">0 km</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill"></div>
+          </div>
+          <div class="meta-row">
+            <span class="leg-counter">Leg 1 / 1</span>
+            <span class="total-distance">Total: 0 km</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/_travelmap/vehicles.js"></script>
+  <script src="/_travelmap/vehicle-3d.js"></script>
+  <script src="/_travelmap/map-engine.js"></script>
+  <script src="/_travelmap/clock.js"></script>
+  <script>
+    TravelMap.init();
+  </script>
+</body>
+</html>
