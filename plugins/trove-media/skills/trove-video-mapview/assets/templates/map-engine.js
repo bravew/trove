@@ -163,20 +163,22 @@
   }
 
   function createCityPopupComposer() {
-    const W = 360;
-    const H = 264;
+    const BASE_W = 360;
+    const BASE_H = 264;
     const DPR = 2;
-    const maxW = 264;
-    const maxH = 186;
+    const BASE_MAX_W = 264;
+    const BASE_MAX_H = 186;
     const canvas = document.createElement('canvas');
-    canvas.width = W * DPR;
-    canvas.height = H * DPR;
+    canvas.width = BASE_W * DPR;
+    canvas.height = BASE_H * DPR;
     const ctx = canvas.getContext('2d');
     const shadowedCache = new Map();
     const fullCache = new Map();
 
-    function getShadowedSprite(stop, img) {
-      if (shadowedCache.has(stop.id)) return shadowedCache.get(stop.id);
+    function getShadowedSprite(stop, img, sizeScale, W, H, maxW, maxH) {
+      const sizeScaleQ = Math.round(sizeScale * 100);
+      const cacheId = `${stop.id}_${sizeScaleQ}`;
+      if (shadowedCache.has(cacheId)) return shadowedCache.get(cacheId);
       const iw = img.naturalWidth || img.width || maxW;
       const ih = img.naturalHeight || img.height || maxH;
       const ratio = Math.min(maxW / iw, maxH / ih);
@@ -191,22 +193,23 @@
 
       const anchorX = W / 2;
       const anchorY = H - 24;
+      const sShadow = Math.sqrt(sizeScale);
 
       // Pass 1: wide soft ambient elevation shadow
       octx.save();
       octx.shadowColor = 'rgba(2, 6, 23, 0.62)';
-      octx.shadowBlur = 26;
+      octx.shadowBlur = Math.round(26 * sShadow);
       octx.shadowOffsetX = 0;
-      octx.shadowOffsetY = 12;
+      octx.shadowOffsetY = Math.round(12 * sShadow);
       octx.drawImage(img, anchorX - drawW / 2, anchorY - drawH, drawW, drawH);
       octx.restore();
 
       // Pass 2: crisp directional key-light shadow matching the 3D scene sun angle
       octx.save();
       octx.shadowColor = 'rgba(2, 6, 23, 0.84)';
-      octx.shadowBlur = 10;
-      octx.shadowOffsetX = -5;
-      octx.shadowOffsetY = 7;
+      octx.shadowBlur = Math.round(10 * sShadow);
+      octx.shadowOffsetX = Math.round(-5 * sShadow);
+      octx.shadowOffsetY = Math.round(7 * sShadow);
       octx.drawImage(img, anchorX - drawW / 2, anchorY - drawH, drawW, drawH);
       octx.restore();
 
@@ -214,11 +217,18 @@
       octx.drawImage(img, anchorX - drawW / 2, anchorY - drawH, drawW, drawH);
 
       const entry = { off, drawW, drawH };
-      shadowedCache.set(stop.id, entry);
+      shadowedCache.set(cacheId, entry);
       return entry;
     }
 
     function render(stop, img, anim) {
+      const sizeScale = Math.max(0.5, Math.min(2.5, Number(anim.sizeScale || stop.popupScale || 1)));
+      const sizeScaleQ = Math.round(sizeScale * 100);
+      const W = Math.round(BASE_W * sizeScale);
+      const H = Math.round(BASE_H * sizeScale);
+      const maxW = Math.round(BASE_MAX_W * sizeScale);
+      const maxH = Math.round(BASE_MAX_H * sizeScale);
+
       const scale = anim.scale !== undefined ? anim.scale : 1;
       const opacity = anim.opacity !== undefined ? anim.opacity : 1;
       const offsetY = anim.offsetY !== undefined ? anim.offsetY : 0;
@@ -226,13 +236,19 @@
       const sQ = Math.round(scale * 100);
       const oQ = Math.round(opacity * 100);
       const yQ = Math.round(offsetY);
+      const cacheId = `${stop.id}_${sizeScaleQ}`;
       const isFull = sQ === 100 && oQ === 100 && yQ === 0;
-      if (isFull && fullCache.has(stop.id)) {
-        return { key: '100_100_0', dataUrl: fullCache.get(stop.id), width: W, height: H };
+      if (isFull && fullCache.has(cacheId)) {
+        return { key: `${sizeScaleQ}_100_100_0`, dataUrl: fullCache.get(cacheId), width: W, height: H };
       }
 
-      const key = `${sQ}_${oQ}_${yQ}`;
-      const sprite = getShadowedSprite(stop, img);
+      if (canvas.width !== W * DPR || canvas.height !== H * DPR) {
+        canvas.width = W * DPR;
+        canvas.height = H * DPR;
+      }
+
+      const key = `${sizeScaleQ}_${sQ}_${oQ}_${yQ}`;
+      const sprite = getShadowedSprite(stop, img, sizeScale, W, H, maxW, maxH);
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ctx.save();
@@ -243,7 +259,7 @@
 
       // Ground contact shadow ellipse anchoring the floating city illustration onto the map terrain
       const shadowRx = Math.max(24, sprite.drawW * 0.44 * Math.max(0.25, scale));
-      const shadowRy = Math.max(4, 11 * Math.max(0.35, scale));
+      const shadowRy = Math.max(4, 11 * sizeScale * Math.max(0.35, scale));
       ctx.save();
       ctx.translate(pinX - 3, pinY);
       ctx.scale(1, shadowRy / shadowRx);
@@ -275,7 +291,7 @@
       ctx.restore();
 
       const dataUrl = canvas.toDataURL('image/png');
-      if (isFull) fullCache.set(stop.id, dataUrl);
+      if (isFull) fullCache.set(cacheId, dataUrl);
       return { key, dataUrl, width: W, height: H };
     }
 
@@ -290,8 +306,12 @@
     while (rawDLng > 180) rawDLng -= 360;
     while (rawDLng < -180) rawDLng += 360;
     const cosMid = Math.max(0.15, Math.cos(((centerLat + target.lat) * 0.5) * DEG));
-    const dx = rawDLng * DEG * 6371008.8 * cosMid;
-    const dy = dLat * 6371008.8;
+    const eastM = rawDLng * DEG * 6371008.8 * cosMid;
+    const northM = dLat * 6371008.8;
+    // Rotate into the camera's frame so a non-zero heading (outroCamera) projects correctly.
+    const hRad = (Number(cam.heading) || 0) * DEG;
+    const dx = eastM * Math.cos(hRad) - northM * Math.sin(hRad);
+    const dy = eastM * Math.sin(hRad) + northM * Math.cos(hRad);
     const dz = (target.altitude || 0) - (cam.center.altitude || 0);
 
     const tiltRad = (cam.tilt || 0) * DEG;
@@ -566,7 +586,7 @@
       };
       map3d.range = cam.range;
       map3d.tilt = cam.tilt;
-      map3d.heading = 0;
+      map3d.heading = Number.isFinite(cam.heading) ? cam.heading : 0;
 
       const revealedSet = new Set(
         Array.isArray(state.revealedStopIds)
@@ -591,33 +611,56 @@
       }
 
       const v = state.vehicle;
+      const hideVehicle =
+        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
+      const completedSet = new Set(
+        Array.isArray(state.completedLegIndices) ? state.completedLegIndices : []
+      );
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
         const poly = legPolylines[i];
         const shadow = shadowPolylines[i];
-        const isCompleted = state.phase === 'outro' || i < state.legIndex;
-        poly.strokeColor = hexToRgba(leg.color, isCompleted ? 0.45 : 0.70);
+        const isCompleted =
+          state.phase === 'outro' ||
+          i < state.legIndex ||
+          (completedSet.has(i) && i !== state.legIndex);
+        const isHiddenStart =
+          !isCompleted &&
+          i === state.legIndex &&
+          (state.legProgress <= 1e-4 || (hideVehicle && state.legProgress <= 0.005));
 
         let slice = [];
-        if (state.phase === 'outro' || i < state.legIndex) {
+        let strokeAlpha = 0;
+        let outerAlpha = 0;
+        let shadowAlpha = 0;
+        if (isCompleted) {
           slice = leg.points;
-        } else if (i === state.legIndex) {
-          const idx = Math.max(1, Math.floor(state.legProgress * (leg.points.length - 1)));
+          strokeAlpha = 0.45;
+          outerAlpha = 0.22;
+          shadowAlpha = 0.24;
+        } else if (i === state.legIndex && !isHiddenStart) {
+          const idx = Math.floor(state.legProgress * (leg.points.length - 1));
           slice = leg.points.slice(0, idx + 1);
           slice.push({
             lat: v.lat,
             lng: v.lng,
             altitude: leg.mode === 'plane' ? v.altitude || 0 : 0,
           });
+          strokeAlpha = 0.70;
+          outerAlpha = 0.22;
+          shadowAlpha = 0.24;
         } else {
           slice = [leg.points[0], leg.points[0]];
         }
+        poly.strokeColor = hexToRgba(leg.color, strokeAlpha);
+        poly.outerColor = `rgba(15, 23, 42, ${outerAlpha})`;
         poly.path = slice.map((p) => ({
           lat: p.lat,
           lng: p.lng,
           altitude: leg.mode === 'plane' ? p.altitude || 0 : 0,
         }));
         if (shadow) {
+          shadow.strokeColor = `rgba(15, 23, 42, ${shadowAlpha})`;
           shadow.path = slice.map((p) => ({ lat: p.lat, lng: p.lng }));
         }
       }
@@ -625,8 +668,6 @@
       const activeLeg = route.legs[state.legIndex];
       const stageW = route.viewportWidth || container.clientWidth || 1920;
       const stageH = route.viewportHeight || container.clientHeight || 1080;
-      const hideVehicle =
-        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
 
       if (vehicle3d) {
         const renderAnchor =
@@ -799,14 +840,20 @@
       map.setCenter({ lat: state.camera.center.lat, lng: state.camera.center.lng });
       map.setZoom(rangeToZoom(state.camera.range));
 
+      const hideClassic =
+        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
         const isCompleted = state.phase === 'outro' || i < state.legIndex;
         polylines[i].setOptions({ strokeOpacity: isCompleted ? 0.48 : 0.95 });
         let slice = [];
-        if (state.phase === 'outro' || i < state.legIndex) slice = leg.points;
-        else if (i === state.legIndex) {
-          const idx = Math.max(1, Math.floor(state.legProgress * (leg.points.length - 1)));
+        if (isCompleted) slice = leg.points;
+        else if (
+          i === state.legIndex &&
+          state.legProgress > 1e-4 &&
+          !(hideClassic && state.legProgress <= 0.005)
+        ) {
+          const idx = Math.floor(state.legProgress * (leg.points.length - 1));
           slice = leg.points.slice(0, idx + 1);
           slice.push({ lat: state.vehicle.lat, lng: state.vehicle.lng });
         }
@@ -1072,9 +1119,11 @@
         center: [state.camera.center.lng, state.camera.center.lat],
         zoom: rangeToZoom(state.camera.range),
         pitch: state.camera.tilt,
-        bearing: 0,
+        bearing: Number.isFinite(state.camera.heading) ? state.camera.heading : 0,
       });
 
+      const hideMl =
+        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
         const isCompleted = state.phase === 'outro' || i < state.legIndex;
@@ -1082,9 +1131,13 @@
         map.setPaintProperty(`leg-casing-${i}`, 'line-opacity', isCompleted ? 0.15 : 0.25);
 
         let slice = [];
-        if (state.phase === 'outro' || i < state.legIndex) slice = leg.points;
-        else if (i === state.legIndex) {
-          const idx = Math.max(1, Math.floor(state.legProgress * (leg.points.length - 1)));
+        if (isCompleted) slice = leg.points;
+        else if (
+          i === state.legIndex &&
+          state.legProgress > 1e-4 &&
+          !(hideMl && state.legProgress <= 0.005)
+        ) {
+          const idx = Math.floor(state.legProgress * (leg.points.length - 1));
           slice = leg.points.slice(0, idx + 1);
           slice.push({ lat: state.vehicle.lat, lng: state.vehicle.lng });
         }
@@ -1323,8 +1376,9 @@
         popupEl.style.display = 'block';
         popupEl.style.opacity = String(anim.opacity);
         const yOff = pt.y - 8 + (anim.offsetY || 0);
+        const sizeScale = Math.max(0.5, Math.min(2.5, Number(anim.sizeScale || stop.popupScale || 1)));
         popupEl.style.filter = 'drop-shadow(0 6px 14px rgba(2, 6, 23, 0.72))';
-        popupEl.style.transform = `translate3d(${pt.x.toFixed(2)}px, ${yOff.toFixed(2)}px, 0) translate(-50%, -100%) scale(${(anim.scale || 1).toFixed(3)})`;
+        popupEl.style.transform = `translate3d(${pt.x.toFixed(2)}px, ${yOff.toFixed(2)}px, 0) translate(-50%, -100%) scale(${((anim.scale || 1) * sizeScale).toFixed(3)})`;
       }
 
       lastCamPos = { lat: state.camera.center.lat, lng: state.camera.center.lng, range: state.camera.range };
@@ -1510,13 +1564,19 @@
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.stroke();
 
+      const hideOffTerrain =
+        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
         const isCompleted = state.phase === 'outro' || i < state.legIndex;
         let slice = [];
         if (isCompleted) slice = leg.points;
-        else if (i === state.legIndex) {
-          const idx = Math.max(1, Math.floor(state.legProgress * (leg.points.length - 1)));
+        else if (
+          i === state.legIndex &&
+          state.legProgress > 1e-4 &&
+          !(hideOffTerrain && state.legProgress <= 0.005)
+        ) {
+          const idx = Math.floor(state.legProgress * (leg.points.length - 1));
           slice = leg.points.slice(0, idx + 1);
         }
         if (slice.length < 2) continue;
@@ -1638,13 +1698,19 @@
         }
       }
 
+      const hideOffTerrain =
+        Boolean(state.hideVehicle) || (state.phase === 'outro' && state.hideVehicle !== false);
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
         const isCompleted = state.phase === 'outro' || i < state.legIndex;
         let slice = [];
         if (isCompleted) slice = leg.points;
-        else if (i === state.legIndex) {
-          const idx = Math.max(1, Math.floor(state.legProgress * (leg.points.length - 1)));
+        else if (
+          i === state.legIndex &&
+          state.legProgress > 1e-4 &&
+          !(hideOffTerrain && state.legProgress <= 0.005)
+        ) {
+          const idx = Math.floor(state.legProgress * (leg.points.length - 1));
           slice = leg.points.slice(0, idx + 1);
         }
         if (slice.length < 2) continue;

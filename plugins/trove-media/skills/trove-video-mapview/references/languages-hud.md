@@ -12,3 +12,9 @@
 - **`editorial-light`:** Crisp light frosted cards (`rgba(248,250,252,0.90)`) with dark slate typography.
 - **`minimal-pill`:** Compact rounded title and progress pills with subtitle hidden.
 - **`--no-hud` (`hud: false`):** Hides `.hud-overlay` completely for clean map-only 4K editor plates.
+
+## 4. Outro Summary & Airport FIDS Split-Flap Dashboard (`outroSummary`)
+Configure `trip.outroSummary` to reveal a summary overlay during the ending overview hold. It renders independently of `--no-hud` so clean-feed map animations can still conclude with a route summary or departure/arrival board:
+
+- **Airport FIDS Split-Flap Dashboard (`"style": "fids"`):** Renders a scalable (via `"scale"`, e.g. `1.5`) dark split-flap telemetry board with header badge, optional SVG/PNG `"logoUrl"` (stored in your project directory), `"airlineName"`, `"title"`, `"routeLabel"`, per-flight rows, and footer `"totalDistanceText"` + `"durationText"`. Each entry in `"flights"` takes `"flightNo"`, `"fromCode"` / `"toCode"` (split-flap IATA codes, e.g. `"PVG"`), `"fromCity"` / `"toCity"` (plain text; `"from"` / `"to"` also work), `"distanceText"`, `"status"` (badge text, default `ARRIVED`), and `"statusType"` (`"arrived"` or `"transit"`, which sets the badge color). Override the footer labels with `"distanceLabel"` and `"timeLabel"`. The board needs at least one flight; without `"flights"` the classic card is shown. Split-flap cells show A–Z, 0–9, and space while flipping, then lock to the target character (any other character, such as `·` or CJK, appears when it locks). Each character steps through an uppercase alphanumeric drum (`55ms` intervals) before locking deterministically with `0.36s` wave stagger.
+- **Classic Summary Card (default when `style` is omitted):** Centered compact summary pill showing `"title"`, `"routeLabel"`, `"totalDistanceText"`, `"durationText"`, `"airlineName"`, and optional `"logoUrl"`.

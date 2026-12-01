@@ -47,7 +47,24 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
   }
 }
 
-async function geocodeStop(stop, { apiKey, language, offline }) {
+// Nominatim's usage policy allows at most one request per second. Airport lookups can
+// try up to three queries per stop, so space the calls out.
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
+let lastNominatimAt = 0;
+async function waitForNominatimSlot() {
+  const waitMs = lastNominatimAt + NOMINATIM_MIN_INTERVAL_MS - Date.now();
+  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  lastNominatimAt = Date.now();
+}
+
+function explicitAirport(stop) {
+  const a = stop && stop.airport;
+  return a && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(a.lng))
+    ? { lat: Number(a.lat), lng: Number(a.lng) }
+    : null;
+}
+
+async function geocodeStop(stop, { apiKey, language, offline, preferAirport = false }) {
   if (Number.isFinite(stop.lat) && Number.isFinite(stop.lng)) {
     return {
       ...stop,
@@ -55,6 +72,12 @@ async function geocodeStop(stop, { apiKey, language, offline }) {
       lng: Number(stop.lng),
       geocodeSource: 'explicit',
     };
+  }
+
+  // A plane stop with an explicit airport override needs no lookup.
+  const airport = preferAirport ? explicitAirport(stop) : null;
+  if (airport) {
+    return { ...stop, ...airport, geocodeSource: 'explicit-airport' };
   }
 
   const query = stop.query || stop.name || stop.id;
@@ -67,49 +90,60 @@ async function geocodeStop(stop, { apiKey, language, offline }) {
     );
   }
 
-  if (apiKey) {
+  const mentionsAirport =
+    /\bairport\b|机场|機場|空港|공항|aeropuerto|aéroport|flughafen/i.test(query);
+  const candidateQueries =
+    preferAirport && !mentionsAirport
+      ? [`${query} international airport`, `${query} airport`, query]
+      : [query];
+
+  for (const candidateQuery of candidateQueries) {
+    if (apiKey) {
+      try {
+        const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+        url.searchParams.set('address', candidateQuery);
+        url.searchParams.set('language', language || 'en');
+        url.searchParams.set('key', apiKey);
+        const data = await fetchJsonWithTimeout(url.toString());
+        const first = data.results && data.results[0];
+        if (first && first.geometry && first.geometry.location) {
+          return {
+            ...stop,
+            name: stop.name || query,
+            lat: first.geometry.location.lat,
+            lng: first.geometry.location.lng,
+            geocodeSource:
+              candidateQuery === query ? 'google-geocoding' : 'google-geocoding-airport',
+          };
+        }
+      } catch {
+        // Fall through to Nominatim
+      }
+    }
+
     try {
-      const url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
-      url.searchParams.set('address', query);
-      url.searchParams.set('language', language || 'en');
-      url.searchParams.set('key', apiKey);
-      const data = await fetchJsonWithTimeout(url.toString());
-      const first = data.results && data.results[0];
-      if (first && first.geometry && first.geometry.location) {
+      await waitForNominatimSlot();
+      const url = new URL('https://nominatim.openstreetmap.org/search');
+      url.searchParams.set('q', candidateQuery);
+      url.searchParams.set('format', 'json');
+      url.searchParams.set('limit', '1');
+      url.searchParams.set('accept-language', language || 'en');
+      const data = await fetchJsonWithTimeout(url.toString(), {
+        headers: { 'User-Agent': 'TravelMapSkill/1.0' },
+      });
+      const first = Array.isArray(data) && data[0];
+      if (first) {
         return {
           ...stop,
           name: stop.name || query,
-          lat: first.geometry.location.lat,
-          lng: first.geometry.location.lng,
-          geocodeSource: 'google-geocoding',
+          lat: Number.parseFloat(first.lat),
+          lng: Number.parseFloat(first.lon),
+          geocodeSource: candidateQuery === query ? 'nominatim' : 'nominatim-airport',
         };
       }
     } catch {
-      // Fall through to Nominatim
+      // Try next candidate query or throw clear error below
     }
-  }
-
-  try {
-    const url = new URL('https://nominatim.openstreetmap.org/search');
-    url.searchParams.set('q', query);
-    url.searchParams.set('format', 'json');
-    url.searchParams.set('limit', '1');
-    url.searchParams.set('accept-language', language || 'en');
-    const data = await fetchJsonWithTimeout(url.toString(), {
-      headers: { 'User-Agent': 'TravelMapSkill/1.0' },
-    });
-    const first = Array.isArray(data) && data[0];
-    if (first) {
-      return {
-        ...stop,
-        name: stop.name || query,
-        lat: Number.parseFloat(first.lat),
-        lng: Number.parseFloat(first.lon),
-        geocodeSource: 'nominatim',
-      };
-    }
-  } catch {
-    // Throw clear error below
   }
 
   throw new Error(
@@ -256,13 +290,15 @@ async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
   }
 
   if (mode === 'plane') {
-    const pts = buildFlightArc(from, to, {
+    const flightFrom = explicitAirport(from) || from;
+    const flightTo = explicitAirport(to) || to;
+    const pts = buildFlightArc(flightFrom, flightTo, {
       samples: 140,
       cruiseAltitudeM: leg.cruiseAltitudeM,
     });
     return {
       points: pts,
-      distanceKm: haversineKm(from, to),
+      distanceKm: haversineKm(flightFrom, flightTo),
       routingSource: 'geodesic-flight-arc',
     };
   }
@@ -395,6 +431,13 @@ export async function buildRoute({
   const fps = Number(trip.fps || 30);
 
   const normalized = normalizeTripInput(trip);
+  const planeStopIds = new Set();
+  for (const rawLeg of normalized.legs) {
+    if (String(rawLeg.mode || '').toLowerCase() === 'plane') {
+      if (rawLeg.from) planeStopIds.add(rawLeg.from);
+      if (rawLeg.to) planeStopIds.add(rawLeg.to);
+    }
+  }
   const resolvedStops = [];
   const stopMap = new Map();
 
@@ -403,6 +446,7 @@ export async function buildRoute({
       apiKey,
       language: locale.language,
       offline,
+      preferAirport: planeStopIds.has(rawStop.id),
     });
     resolvedStops.push(stop);
     stopMap.set(stop.id, stop);
@@ -482,6 +526,17 @@ export async function buildRoute({
   const outroDurationSec = Number(
     Number.isFinite(Number(trip.outroDurationSec)) ? Number(trip.outroDurationSec) : 1.2
   );
+  const outroPauseSec =
+    Number.isFinite(Number(trip.outroPauseSec)) && Number(trip.outroPauseSec) >= 0
+      ? Number(trip.outroPauseSec)
+      : undefined;
+  const outroPopupScale =
+    Number.isFinite(Number(trip.outroPopupScale)) && Number(trip.outroPopupScale) > 0
+      ? Number(trip.outroPopupScale)
+      : undefined;
+  const outroPopupCameraLatOffset = Number.isFinite(Number(trip.outroPopupCameraLatOffset))
+    ? Number(trip.outroPopupCameraLatOffset)
+    : undefined;
 
   const segments = [];
   let cursor = 0;
@@ -574,6 +629,11 @@ export async function buildRoute({
     referenceCities: Array.isArray(trip.referenceCities) ? trip.referenceCities : [],
     viewPreference: cliView || trip.view || 'auto',
     globeThresholdKm,
+    ...(outroPauseSec !== undefined ? { outroPauseSec } : {}),
+    ...(outroPopupScale !== undefined ? { outroPopupScale } : {}),
+    ...(outroPopupCameraLatOffset !== undefined ? { outroPopupCameraLatOffset } : {}),
+    ...(trip.outroCamera && typeof trip.outroCamera === 'object' ? { outroCamera: trip.outroCamera } : {}),
+    ...(trip.outroSummary && typeof trip.outroSummary === 'object' ? { outroSummary: trip.outroSummary } : {}),
     duration: Number(cursor.toFixed(3)),
     totalDistanceKm: Number(cumulativeDistanceKm.toFixed(2)),
     fullRouteRangeM,

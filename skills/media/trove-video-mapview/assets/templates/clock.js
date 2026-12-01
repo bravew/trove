@@ -448,6 +448,28 @@
     };
   }
 
+  function stopHasIcon(route, stopId) {
+    const stop = (route.stops || []).find((s) => s.id === stopId);
+    return Boolean(stop && (stop.icon || stop.iconUrl));
+  }
+
+  function interpolateAngleDeg(aDeg, bDeg, u) {
+    const diff = ((((bDeg - aDeg) % 360) + 540) % 360) - 180;
+    return ((aDeg + diff * clamp(u, 0, 1)) % 360 + 360) % 360;
+  }
+
+  function isSameModeLayoverTransition(route, seg) {
+    if (!seg || seg.type !== 'transition') return false;
+    const fromLeg = (route.legs || [])[seg.fromLegIndex];
+    const toLeg = (route.legs || [])[seg.toLegIndex];
+    return Boolean(
+      fromLeg &&
+      toLeg &&
+      fromLeg.mode === toLeg.mode &&
+      !stopHasIcon(route, fromLeg.toId)
+    );
+  }
+
   function evaluateStateAtTime(route, tRaw) {
     const t = clamp(tRaw, 0, route.duration);
     const segments = route.segments || [];
@@ -461,37 +483,40 @@
       }
     }
 
-    // 1. Intro: Pop origin illustration (0.55s) -> 1.0s frozen pause -> Dissolve & swap to city label (vehicle stays hidden until moving stage)
+    // 1. Intro: Pop origin illustration if configured -> pause -> dissolve & swap to city label (vehicle stays hidden until moving stage)
     if (seg.type === 'intro') {
       const leg = legs[0];
       const elapsed = Math.max(0, t - seg.start);
       const cam = cameraForLeg(leg, 0);
       const vis = buildStopVisibility(legs, 0);
+      const hasOriginIcon = stopHasIcon(route, leg.fromId);
       const cityPopups = {};
       const labelOpacities = { ...vis.stopOpacities };
       const hiddenLabelStopIds = [];
       const hideVehicle = true;
 
-      if (elapsed < POP_IN_SEC) {
-        const popup = computeNaturalPopIn(elapsed, POP_IN_SEC);
-        cityPopups[leg.fromId] = popup;
-        if (popup.opacity >= 0.35) {
+      if (hasOriginIcon) {
+        if (elapsed < POP_IN_SEC) {
+          const popup = computeNaturalPopIn(elapsed, POP_IN_SEC);
+          cityPopups[leg.fromId] = popup;
+          if (popup.opacity >= 0.35) {
+            hiddenLabelStopIds.push(leg.fromId);
+            labelOpacities[leg.fromId] = 0;
+          }
+        } else if (elapsed < POP_IN_SEC + PAUSE_SEC) {
+          cityPopups[leg.fromId] = STEADY_POPUP;
           hiddenLabelStopIds.push(leg.fromId);
           labelOpacities[leg.fromId] = 0;
-        }
-      } else if (elapsed < POP_IN_SEC + PAUSE_SEC) {
-        cityPopups[leg.fromId] = STEADY_POPUP;
-        hiddenLabelStopIds.push(leg.fromId);
-        labelOpacities[leg.fromId] = 0;
-      } else if (elapsed < POP_IN_SEC + PAUSE_SEC + DISSOLVE_SEC) {
-        const dElapsed = elapsed - (POP_IN_SEC + PAUSE_SEC);
-        const popup = computeNaturalDissolveOut(dElapsed, DISSOLVE_SEC);
-        if (popup.opacity > 0.02) cityPopups[leg.fromId] = popup;
-        if (dElapsed < DISSOLVE_SEC * 0.5) {
-          hiddenLabelStopIds.push(leg.fromId);
-          labelOpacities[leg.fromId] = 0;
-        } else {
-          labelOpacities[leg.fromId] = clamp((dElapsed - DISSOLVE_SEC * 0.5) / (DISSOLVE_SEC * 0.5), 0, 1);
+        } else if (elapsed < POP_IN_SEC + PAUSE_SEC + DISSOLVE_SEC) {
+          const dElapsed = elapsed - (POP_IN_SEC + PAUSE_SEC);
+          const popup = computeNaturalDissolveOut(dElapsed, DISSOLVE_SEC);
+          if (popup.opacity > 0.02) cityPopups[leg.fromId] = popup;
+          if (dElapsed < DISSOLVE_SEC * 0.5) {
+            hiddenLabelStopIds.push(leg.fromId);
+            labelOpacities[leg.fromId] = 0;
+          } else {
+            labelOpacities[leg.fromId] = clamp((dElapsed - DISSOLVE_SEC * 0.5) / (DISSOLVE_SEC * 0.5), 0, 1);
+          }
         }
       }
 
@@ -513,6 +538,7 @@
         completedLegIndices: [],
         finishedLegIndex: null,
         finishBadgeOpacity: 0,
+        outroSummaryOpacity: 0,
         ...vis,
         camera: { ...cam, heading: 0 },
         vehicle: cam.vehicle,
@@ -520,23 +546,37 @@
       };
     }
 
-    // 4. Outro: Pop final illustration (0.55s) -> 1.0s frozen pause -> Dissolve & pull-back overview (vehicle & distance badge already faded out cleanly)
+    // 4. Outro: Pop final illustration (0.55s) -> pause (default 1.0s) -> Dissolve & pull-back overview (vehicle & distance badge already faded out cleanly)
     if (seg.type === 'outro') {
       const lastIdx = legs.length - 1;
       const leg = legs[lastIdx];
       const elapsed = Math.max(0, t - seg.start);
       const dur = Math.max(0.001, seg.duration);
-      const pauseEnd = POP_IN_SEC + PAUSE_SEC;
+      const outroPauseSec =
+        Number.isFinite(Number(route.outroPauseSec)) && Number(route.outroPauseSec) >= 0
+          ? Number(route.outroPauseSec)
+          : PAUSE_SEC;
+      const outroPopupScale =
+        Number.isFinite(Number(route.outroPopupScale)) && Number(route.outroPopupScale) > 0
+          ? Number(route.outroPopupScale)
+          : 1;
+      const pauseEnd = POP_IN_SEC + outroPauseSec;
       const dissolveEnd = pauseEnd + DISSOLVE_SEC;
       const endCam = cameraForLeg(leg, 1);
       const vis = buildStopVisibility(legs, lastIdx);
       const completedLegIndices = legs.map((_, idx) => idx);
+      const hasFinalIcon = stopHasIcon(route, leg.toId);
+      const latOffset = Number.isFinite(Number(route.outroPopupCameraLatOffset))
+        ? Number(route.outroPopupCameraLatOffset)
+        : 0;
 
       if (elapsed < pauseEnd) {
-        const popup = elapsed < POP_IN_SEC ? computeNaturalPopIn(elapsed, POP_IN_SEC) : STEADY_POPUP;
-        const swapHidden = elapsed >= POP_IN_SEC || popup.opacity >= 0.35;
+        const basePopup = elapsed < POP_IN_SEC ? computeNaturalPopIn(elapsed, POP_IN_SEC) : STEADY_POPUP;
+        const popup = outroPopupScale !== 1 ? { ...basePopup, sizeScale: outroPopupScale } : basePopup;
+        const swapHidden = hasFinalIcon && (elapsed >= POP_IN_SEC || popup.opacity >= 0.35);
         const labelOpacities = { ...vis.stopOpacities };
         if (swapHidden) labelOpacities[leg.toId] = 0;
+        const nudge = easeOutCubic(clamp(elapsed / POP_IN_SEC, 0, 1));
         return {
           t,
           phase: 'outro',
@@ -544,7 +584,7 @@
           legProgress: 1,
           view: leg.view,
           activeStopId: leg.toId,
-          cityPopups: popup.opacity > 0.02 ? { [leg.toId]: popup } : {},
+          cityPopups: hasFinalIcon && popup.opacity > 0.02 ? { [leg.toId]: popup } : {},
           labelOpacities,
           hiddenLabelStopIds: swapHidden ? [leg.toId] : [],
           hubPulse: 0,
@@ -555,8 +595,18 @@
           completedLegIndices,
           finishedLegIndex: null,
           finishBadgeOpacity: 0,
+          outroSummaryOpacity: 0,
+          outroSummaryElapsed: 0,
           ...vis,
-          camera: { ...endCam, heading: 0 },
+          camera: {
+            ...endCam,
+            center: {
+              lat: endCam.center.lat + latOffset * nudge,
+              lng: endCam.center.lng,
+              altitude: endCam.center.altitude || 0,
+            },
+            heading: 0,
+          },
           vehicle: endCam.vehicle,
           traveledKm: route.totalDistanceKm,
         };
@@ -564,14 +614,22 @@
 
       const afterPause = elapsed - pauseEnd;
       const pullDur = Math.max(0.001, dur - pauseEnd);
-      const pullRaw = clamp(afterPause / pullDur, 0, 1);
+      const moveDur = pullDur > 2.2 ? Math.min(pullDur, 1.85) : pullDur;
+      const pullRaw = clamp(afterPause / moveDur, 0, 1);
       const pullU = easeInOutCubic(pullRaw);
-      const targetCenter = (route.bounds && route.bounds.center) || endCam.center;
+      const startLat = endCam.center.lat + latOffset;
+      const targetCenter =
+        (route.outroCamera && route.outroCamera.center) ||
+        (route.bounds && route.bounds.center) ||
+        endCam.center;
       const bLng = unwrapPairLng(endCam.center.lng, targetCenter.lng);
       let cLng = lerp(endCam.center.lng, bLng, pullU);
       cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
 
-      const fullRange = route.fullRouteRangeM || endCam.range * 2.2;
+      const fullRange =
+        (route.outroCamera && Number(route.outroCamera.rangeM)) ||
+        route.fullRouteRangeM ||
+        endCam.range * 2.2;
       const outroView =
         route.viewPreference === 'globe' ||
         route.viewPreference === 'terrain'
@@ -580,13 +638,29 @@
             legs.some((l) => l.view === 'globe')
             ? 'globe'
             : leg.view;
+      const targetTilt =
+        route.outroCamera && Number.isFinite(Number(route.outroCamera.tilt))
+          ? Number(route.outroCamera.tilt)
+          : outroView === 'globe'
+            ? 18
+            : 34;
+      const targetHeading =
+        route.outroCamera && Number.isFinite(Number(route.outroCamera.heading))
+          ? Number(route.outroCamera.heading)
+          : 0;
+      const outroSummaryElapsed = Math.max(0, afterPause - 0.45);
+      const outroSummaryOpacity = route.outroSummary
+        ? Number(easeOutCubic(clamp(outroSummaryElapsed / 0.45, 0, 1)).toFixed(4))
+        : 0;
 
       const cityPopups = {};
       const labelOpacities = { ...vis.stopOpacities };
       const hiddenLabelStopIds = [];
-      if (elapsed < dissolveEnd) {
+      if (hasFinalIcon && elapsed < dissolveEnd) {
         const dissolve = computeNaturalDissolveOut(afterPause, DISSOLVE_SEC);
-        if (dissolve.opacity > 0.02) cityPopups[leg.toId] = dissolve;
+        if (dissolve.opacity > 0.02) {
+          cityPopups[leg.toId] = outroPopupScale !== 1 ? { ...dissolve, sizeScale: outroPopupScale } : dissolve;
+        }
         if (afterPause < DISSOLVE_SEC * 0.5) {
           hiddenLabelStopIds.push(leg.toId);
           labelOpacities[leg.toId] = 0;
@@ -613,39 +687,96 @@
         completedLegIndices,
         finishedLegIndex: null,
         finishBadgeOpacity: 0,
+        outroSummaryOpacity,
+        outroSummaryElapsed,
         ...vis,
         camera: {
           center: {
-            lat: lerp(endCam.center.lat, targetCenter.lat, pullU),
+            lat: lerp(startLat, targetCenter.lat, pullU),
             lng: cLng,
             altitude: 0,
           },
           range: Math.exp(lerp(Math.log(endCam.range), Math.log(Math.max(endCam.range, fullRange)), pullU)),
-          tilt: lerp(endCam.tilt, outroView === 'globe' ? 18 : 34, pullU),
-          heading: 0,
+          tilt: lerp(endCam.tilt, targetTilt, pullU),
+          heading: interpolateAngleDeg(0, targetHeading, pullU),
         },
         vehicle: endCam.vehicle,
         traveledKm: route.totalDistanceKm,
       };
     }
 
-    // 3. Transition: Pop arrived illustration (0.55s) -> 1.0s frozen pause -> Dissolve & camera elevation blend
-    //    (distance badge & arriving vehicle already faded out cleanly during final leg approach)
+    // 3. Transition: Layover stop/turn (plane stays visible, 1s stop + distance done) OR icon pop/dissolve
     if (seg.type === 'transition') {
       const fromLeg = legs[seg.fromLegIndex];
       const toLeg = legs[seg.toLegIndex];
       const elapsed = Math.max(0, t - seg.start);
       const dur = Math.max(0.001, seg.duration);
-      const pauseEnd = Math.min(dur * 0.72, POP_IN_SEC + PAUSE_SEC);
       const cA = cameraForLeg(fromLeg, 1);
       const cB = cameraForLeg(toLeg, 0);
       const completedLegIndices = [];
       for (let i = 0; i <= seg.fromLegIndex; i += 1) completedLegIndices.push(i);
 
+      if (isSameModeLayoverTransition(route, seg)) {
+        const stopDur = Math.min(dur * 0.55, 1.0);
+        const turnDur = Math.max(0.001, dur - stopDur);
+        const inStop = elapsed < stopDur;
+        const turnRaw = inStop ? 0 : clamp((elapsed - stopDur) / turnDur, 0, 1);
+        const turnU = easeInOutCubic(turnRaw);
+        const bLng = unwrapPairLng(cA.center.lng, cB.center.lng);
+        let cLng = lerp(cA.center.lng, bLng, turnU);
+        cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
+        const nextStopFade = inStop ? 0 : clamp(turnRaw / 0.70, 0, 1);
+        const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
+        const heading = interpolateAngleDeg(cA.vehicle.heading || 0, cB.vehicle.heading || 0, turnU);
+        const badgeFadeOut = inStop ? 1 : easeInOutCubic(1 - clamp((elapsed - stopDur) / 0.35, 0, 1));
+
+        return {
+          t,
+          phase: 'transition',
+          legIndex: seg.fromLegIndex,
+          legProgress: 1,
+          view: turnU < 0.5 ? fromLeg.view : toLeg.view,
+          activeStopId: fromLeg.toId,
+          cityPopups: {},
+          labelOpacities: { ...vis.stopOpacities },
+          hiddenLabelStopIds: [],
+          hubPulse: 0,
+          hideVehicle: false,
+          vehicleOpacity: 1,
+          vehicleScale: 1,
+          vehicleLiftOffset: 0,
+          completedLegIndices,
+          finishedLegIndex: badgeFadeOut > 0.02 ? seg.fromLegIndex : null,
+          finishBadgeOpacity: badgeFadeOut,
+          outroSummaryOpacity: 0,
+          outroSummaryElapsed: 0,
+          ...vis,
+          camera: {
+            center: { lat: lerp(cA.center.lat, cB.center.lat, turnU), lng: cLng, altitude: 0 },
+            range: Math.exp(lerp(Math.log(cA.range), Math.log(cB.range), turnU)),
+            tilt: lerp(cA.tilt, cB.tilt, turnU),
+            heading: 0,
+          },
+          vehicle: {
+            ...cA.vehicle,
+            altitude: 0,
+            altitudeNorm: 0,
+            pitch: 0,
+            heading,
+          },
+          traveledKm: fromLeg.endCumulativeKm,
+        };
+      }
+
+      const hasArrivalIcon = stopHasIcon(route, fromLeg.toId);
+      const pauseEnd = hasArrivalIcon
+        ? Math.min(dur * 0.72, POP_IN_SEC + PAUSE_SEC)
+        : Math.min(dur * 0.30, 0.35);
+
       if (elapsed < pauseEnd) {
         const vis = buildStopVisibility(legs, seg.fromLegIndex);
         const arrivalPopup = elapsed < POP_IN_SEC ? computeNaturalPopIn(elapsed, POP_IN_SEC) : STEADY_POPUP;
-        const swapHidden = elapsed >= POP_IN_SEC || arrivalPopup.opacity >= 0.35;
+        const swapHidden = hasArrivalIcon && (elapsed >= POP_IN_SEC || arrivalPopup.opacity >= 0.35);
         const labelOpacities = { ...vis.stopOpacities };
         if (swapHidden) labelOpacities[fromLeg.toId] = 0;
         return {
@@ -655,7 +786,7 @@
           legProgress: 1,
           view: fromLeg.view,
           activeStopId: fromLeg.toId,
-          cityPopups: arrivalPopup.opacity > 0.02 ? { [fromLeg.toId]: arrivalPopup } : {},
+          cityPopups: hasArrivalIcon && arrivalPopup.opacity > 0.02 ? { [fromLeg.toId]: arrivalPopup } : {},
           labelOpacities,
           hiddenLabelStopIds: swapHidden ? [fromLeg.toId] : [],
           hubPulse: 0,
@@ -666,6 +797,8 @@
           completedLegIndices,
           finishedLegIndex: null,
           finishBadgeOpacity: 0,
+          outroSummaryOpacity: 0,
+          outroSummaryElapsed: 0,
           ...vis,
           camera: { ...cA, heading: 0 },
           vehicle: cA.vehicle,
@@ -687,15 +820,17 @@
       const hiddenLabelStopIds = [];
       const hideVehicle = true;
 
-      if (afterPause < DISSOLVE_SEC) {
-        const dissolve = computeNaturalDissolveOut(afterPause, DISSOLVE_SEC);
-        if (dissolve.opacity > 0.02) cityPopups[fromLeg.toId] = dissolve;
-      }
-      if (afterPause < DISSOLVE_SEC * 0.5) {
-        hiddenLabelStopIds.push(fromLeg.toId);
-        labelOpacities[fromLeg.toId] = 0;
-      } else {
-        labelOpacities[fromLeg.toId] = clamp((afterPause - DISSOLVE_SEC * 0.5) / (DISSOLVE_SEC * 0.5), 0, 1);
+      if (hasArrivalIcon) {
+        if (afterPause < DISSOLVE_SEC) {
+          const dissolve = computeNaturalDissolveOut(afterPause, DISSOLVE_SEC);
+          if (dissolve.opacity > 0.02) cityPopups[fromLeg.toId] = dissolve;
+        }
+        if (afterPause < DISSOLVE_SEC * 0.5) {
+          hiddenLabelStopIds.push(fromLeg.toId);
+          labelOpacities[fromLeg.toId] = 0;
+        } else {
+          labelOpacities[fromLeg.toId] = clamp((afterPause - DISSOLVE_SEC * 0.5) / (DISSOLVE_SEC * 0.5), 0, 1);
+        }
       }
 
       return {
@@ -716,6 +851,8 @@
         completedLegIndices,
         finishedLegIndex: null,
         finishBadgeOpacity: 0,
+        outroSummaryOpacity: 0,
+        outroSummaryElapsed: 0,
         ...vis,
         camera: {
           center: { lat: lerp(cA.center.lat, cB.center.lat, blendU), lng: cLng, altitude: 0 },
@@ -730,6 +867,10 @@
 
     // 2. Travel: Active leg chase — smooth vehicle show/hide & earlier distance badge during final approach
     const leg = legs[seg.legIndex];
+    const segIdx = segments.indexOf(seg);
+    const startsFromLayover = segIdx > 0 && isSameModeLayoverTransition(route, segments[segIdx - 1]);
+    const endsAtLayover =
+      segIdx >= 0 && segIdx < segments.length - 1 && isSameModeLayoverTransition(route, segments[segIdx + 1]);
     const segElapsed = Math.max(0, t - seg.start);
     const remainingSec = Math.max(0, seg.end - t);
     const rawU = clamp(segElapsed / Math.max(0.001, seg.duration), 0, 1);
@@ -740,7 +881,7 @@
     for (let i = 0; i < seg.legIndex; i += 1) completedLegIndices.push(i);
     if (u >= 0.96) completedLegIndices.push(seg.legIndex);
 
-    // Distance label appears earlier on final approach and fades out before illustration pops in
+    // Distance label appears earlier on final approach; keeps full opacity into layover stop, fades out before final illustration
     const showWindow = Math.min(1.90, seg.duration * 0.45);
     const fadeInDur = Math.min(0.32, showWindow * 0.22);
     const fadeOutDur = Math.min(0.32, showWindow * 0.22);
@@ -748,27 +889,27 @@
     if (remainingSec <= showWindow) {
       if (remainingSec > showWindow - fadeInDur) {
         finishOpacity = easeOutCubic(clamp((showWindow - remainingSec) / fadeInDur, 0, 1));
-      } else if (remainingSec >= fadeOutDur) {
+      } else if (endsAtLayover || remainingSec >= fadeOutDur) {
         finishOpacity = 1;
       } else {
         finishOpacity = easeInOutCubic(clamp(remainingSec / fadeOutDur, 0, 1));
       }
     }
 
-    // Smooth show (bloom/settle in) & hide (shrink/fade out) vehicle animation curves
+    // Smooth show (bloom/settle in) & hide (shrink/fade out) vehicle animation curves (kept visible at layover)
     const enterDur = Math.min(0.42, seg.duration * 0.20);
     const enterP = clamp(segElapsed / Math.max(0.001, enterDur), 0, 1);
     const enterEase = easeOutCubic(enterP);
-    const enterOpacity = enterEase;
-    const enterScale = lerp(0.58, 1.0, enterEase);
-    const enterLift = (1 - enterEase) * 0.06;
+    const enterOpacity = startsFromLayover ? 1 : enterEase;
+    const enterScale = startsFromLayover ? 1 : lerp(0.58, 1.0, enterEase);
+    const enterLift = startsFromLayover ? 0 : (1 - enterEase) * 0.06;
 
     const exitDur = Math.min(0.38, seg.duration * 0.18);
     const exitP = clamp(remainingSec / Math.max(0.001, exitDur), 0, 1);
     const exitEase = easeOutCubic(exitP);
-    const exitOpacity = easeInOutCubic(exitP);
-    const exitScale = lerp(0.54, 1.0, exitEase);
-    const exitLift = (1 - exitEase) * 0.04;
+    const exitOpacity = endsAtLayover ? 1 : easeInOutCubic(exitP);
+    const exitScale = endsAtLayover ? 1 : lerp(0.54, 1.0, exitEase);
+    const exitLift = endsAtLayover ? 0 : (1 - exitEase) * 0.04;
 
     const vehicleOpacity = Number((enterOpacity * exitOpacity).toFixed(4));
     const vehicleScale = Number((enterScale * exitScale).toFixed(4));
@@ -793,6 +934,8 @@
       completedLegIndices,
       finishedLegIndex: finishOpacity > 0.02 ? seg.legIndex : null,
       finishBadgeOpacity: finishOpacity,
+      outroSummaryOpacity: 0,
+      outroSummaryElapsed: 0,
       ...vis,
       camera: { ...cam, heading: 0 },
       vehicle: cam.vehicle,
@@ -859,6 +1002,329 @@
     }
   }
 
+  const FIDS_CHARSET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
+  const FIDS_FLIP_STEP_SEC = 0.055;
+  const FIDS_FLIP_LOCK_SEC = 0.36;
+
+  function buildSplitFlapGroup(text, { baseDelay = 0, stepDelay = 0.028, variant = '', compact = false } = {}) {
+    const group = document.createElement('span');
+    group.className = 'fids-flap-group';
+    const str = String(text || '').toUpperCase();
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str[i];
+      const cell = document.createElement('span');
+      if (ch === ' ') {
+        cell.className = 'fids-flap fids-flap--spacer';
+        group.appendChild(cell);
+        continue;
+      }
+      cell.className = `fids-flap${compact ? ' fids-flap--compact' : ''}${variant ? ` fids-flap--${variant}` : ''}`;
+      cell.dataset.target = ch;
+      cell.dataset.delay = (baseDelay + i * stepDelay).toFixed(3);
+      cell.dataset.seed = String((i * 17 + Math.round(baseDelay * 100) + ch.charCodeAt(0)) % 37);
+      const inner = document.createElement('span');
+      inner.className = 'fids-flap-char';
+      inner.textContent = ' ';
+      cell.appendChild(inner);
+      group.appendChild(cell);
+    }
+    return group;
+  }
+
+  async function ensureOutroSummary(stage, route) {
+    if (!stage || !route || !route.outroSummary) return null;
+    let existing = stage.querySelector('.outro-fids-board, .outro-summary-card');
+    if (existing) return existing;
+
+    const summary = route.outroSummary;
+    const distText =
+      summary.totalDistanceText || formatDist(route.totalDistanceKm, route.units, route.language);
+    const durText = summary.durationText || '';
+    const routeLabel = summary.routeLabel || route.title || '';
+
+    if (summary.style === 'fids' && Array.isArray(summary.flights) && summary.flights.length > 0) {
+      const board = document.createElement('div');
+      board.className = 'outro-fids-board';
+      if (Number.isFinite(Number(summary.scale)) && Number(summary.scale) > 0) {
+        board.style.setProperty('--fids-scale', String(Number(summary.scale)));
+      }
+
+      const header = document.createElement('div');
+      header.className = 'fids-header';
+      if (summary.logoUrl) {
+        const badge = document.createElement('div');
+        badge.className = 'fids-airline-badge';
+        const logoImg = document.createElement('img');
+        logoImg.className = 'fids-airline-logo';
+        logoImg.alt = summary.airlineName || 'Airline';
+        logoImg.src = summary.logoUrl;
+        badge.appendChild(logoImg);
+        header.appendChild(badge);
+        try {
+          await new Promise((resolve) => {
+            if (logoImg.complete) return resolve();
+            logoImg.onload = resolve;
+            logoImg.onerror = resolve;
+          });
+          if (typeof logoImg.decode === 'function') await logoImg.decode();
+        } catch {
+          // Ignore SVG decode warnings when already loaded
+        }
+      }
+
+      const headerRight = document.createElement('div');
+      headerRight.className = 'fids-header-right';
+      const dot = document.createElement('span');
+      dot.className = 'fids-live-dot';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'fids-title';
+      titleEl.textContent = summary.title || 'FLIGHT SUMMARY · DEPARTURES & ARRIVALS';
+      headerRight.append(dot, titleEl);
+      header.appendChild(headerRight);
+      board.appendChild(header);
+
+      const table = document.createElement('div');
+      table.className = 'fids-table';
+
+      const headRow = document.createElement('div');
+      headRow.className = 'fids-head-row';
+      ['FLIGHT', 'ROUTE', 'DISTANCE', 'STATUS'].forEach((col, idx) => {
+        const hCell = document.createElement('div');
+        if (idx >= 2) hCell.className = 'fids-head-cell--right';
+        hCell.textContent = col;
+        headRow.appendChild(hCell);
+      });
+      table.appendChild(headRow);
+
+      summary.flights.forEach((f, idx) => {
+        const rowDelay = 0.14 + idx * 0.24;
+        const row = document.createElement('div');
+        row.className = 'fids-row';
+        row.dataset.rowDelay = rowDelay.toFixed(3);
+
+        const flightCell = document.createElement('div');
+        flightCell.appendChild(
+          buildSplitFlapGroup(f.flightNo || '', {
+            baseDelay: rowDelay,
+            stepDelay: 0.032,
+            variant: 'amber',
+          })
+        );
+
+        const routeCell = document.createElement('div');
+        routeCell.className = 'fids-route-cell';
+        if (f.fromCode) {
+          routeCell.appendChild(
+            buildSplitFlapGroup(f.fromCode, {
+              baseDelay: rowDelay + 0.12,
+              stepDelay: 0.028,
+              variant: 'sky',
+              compact: true,
+            })
+          );
+        }
+        const fromCity = document.createElement('span');
+        fromCity.className = 'fids-city-name';
+        fromCity.textContent = f.fromCity || f.from || '';
+        const arrow = document.createElement('span');
+        arrow.className = 'fids-arrow';
+        arrow.textContent = '→';
+        routeCell.append(fromCity, arrow);
+        if (f.toCode) {
+          routeCell.appendChild(
+            buildSplitFlapGroup(f.toCode, {
+              baseDelay: rowDelay + 0.24,
+              stepDelay: 0.028,
+              variant: 'sky',
+              compact: true,
+            })
+          );
+        }
+        const toCity = document.createElement('span');
+        toCity.className = 'fids-city-name';
+        toCity.textContent = f.toCity || f.to || '';
+        routeCell.appendChild(toCity);
+
+        const distCell = document.createElement('div');
+        distCell.className = 'fids-dist-cell';
+        distCell.appendChild(
+          buildSplitFlapGroup(f.distanceText || '', {
+            baseDelay: rowDelay + 0.34,
+            stepDelay: 0.025,
+            compact: true,
+          })
+        );
+
+        const statusCell = document.createElement('div');
+        statusCell.className = 'fids-status-cell';
+        const statusBadge = document.createElement('span');
+        const stType = String(f.statusType || f.status || 'arrived').toLowerCase() === 'transit' ? 'transit' : 'arrived';
+        statusBadge.className = `fids-status fids-status--${stType}`;
+        statusBadge.dataset.statusDelay = (rowDelay + 0.62).toFixed(3);
+        statusBadge.textContent = f.status || 'ARRIVED';
+        statusCell.appendChild(statusBadge);
+
+        row.append(flightCell, routeCell, distCell, statusCell);
+        table.appendChild(row);
+      });
+
+      board.appendChild(table);
+
+      const footer = document.createElement('div');
+      footer.className = 'fids-footer';
+      const routeCodeEl = document.createElement('div');
+      routeCodeEl.className = 'fids-route-code';
+      routeCodeEl.textContent = routeLabel;
+      footer.appendChild(routeCodeEl);
+
+      const totals = document.createElement('div');
+      totals.className = 'fids-totals';
+
+      const distItem = document.createElement('div');
+      distItem.className = 'fids-total-item';
+      const distLbl = document.createElement('span');
+      distLbl.className = 'fids-total-label';
+      distLbl.textContent = summary.distanceLabel || 'TOTAL DISTANCE';
+      distItem.append(
+        distLbl,
+        buildSplitFlapGroup(distText, { baseDelay: 0.56, stepDelay: 0.026 })
+      );
+      totals.appendChild(distItem);
+
+      if (durText) {
+        const durItem = document.createElement('div');
+        durItem.className = 'fids-total-item';
+        const durLbl = document.createElement('span');
+        durLbl.className = 'fids-total-label';
+        durLbl.textContent = summary.timeLabel || 'TOTAL TIME';
+        durItem.append(
+          durLbl,
+          buildSplitFlapGroup(durText, { baseDelay: 0.78, stepDelay: 0.030, variant: 'amber' })
+        );
+        totals.appendChild(durItem);
+      }
+
+      footer.appendChild(totals);
+      board.appendChild(footer);
+      stage.appendChild(board);
+      return board;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'outro-summary-card';
+
+    if (summary.logoUrl) {
+      const badge = document.createElement('div');
+      badge.className = 'outro-airline-badge';
+      const logoImg = document.createElement('img');
+      logoImg.className = 'outro-airline-logo';
+      logoImg.alt = summary.airlineName || 'Airline';
+      logoImg.src = summary.logoUrl;
+      badge.appendChild(logoImg);
+      card.appendChild(badge);
+      try {
+        await new Promise((resolve) => {
+          if (logoImg.complete) return resolve();
+          logoImg.onload = resolve;
+          logoImg.onerror = resolve;
+        });
+        if (typeof logoImg.decode === 'function') await logoImg.decode();
+      } catch {
+        // Ignore SVG decode warnings when already loaded
+      }
+
+      const div1 = document.createElement('div');
+      div1.className = 'outro-summary-divider';
+      card.appendChild(div1);
+    }
+
+    const distGroup = document.createElement('div');
+    distGroup.className = 'outro-summary-group';
+    if (routeLabel) {
+      const routeEl = document.createElement('div');
+      routeEl.className = 'outro-summary-route';
+      routeEl.textContent = routeLabel;
+      distGroup.appendChild(routeEl);
+    }
+    const distLabel = document.createElement('div');
+    distLabel.className = 'outro-summary-label';
+    distLabel.textContent = summary.distanceLabel || 'TOTAL DISTANCE';
+    const distValue = document.createElement('div');
+    distValue.className = 'outro-summary-value';
+    distValue.textContent = distText;
+    distGroup.append(distLabel, distValue);
+    card.appendChild(distGroup);
+
+    if (durText) {
+      const div2 = document.createElement('div');
+      div2.className = 'outro-summary-divider';
+      card.appendChild(div2);
+
+      const durGroup = document.createElement('div');
+      durGroup.className = 'outro-summary-group';
+      const durLabel = document.createElement('div');
+      durLabel.className = 'outro-summary-label';
+      durLabel.textContent = summary.timeLabel || 'TOTAL TIME';
+      const durValue = document.createElement('div');
+      durValue.className = 'outro-summary-value';
+      durValue.textContent = durText;
+      durGroup.append(durLabel, durValue);
+      card.appendChild(durGroup);
+    }
+
+    stage.appendChild(card);
+    return card;
+  }
+
+  function updateOutroSummary(stage, state) {
+    if (!stage) return;
+    const fidsBoard = stage.querySelector('.outro-fids-board');
+    const card = fidsBoard || stage.querySelector('.outro-summary-card');
+    if (!card) return;
+    const op = state.outroSummaryOpacity || 0;
+    if (op <= 0.01) {
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = 'flex';
+    card.style.opacity = String(op);
+    const dy = (1 - op) * 16;
+    card.style.transform = `translate3d(-50%, ${dy.toFixed(2)}px, 0)`;
+
+    if (fidsBoard) {
+      const elapsed = state.outroSummaryElapsed || 0;
+      const flaps = fidsBoard.querySelectorAll('.fids-flap[data-target]');
+      for (const cell of flaps) {
+        const inner = cell.firstElementChild;
+        if (!inner) continue;
+        const target = cell.dataset.target || ' ';
+        const delay = Number.parseFloat(cell.dataset.delay || '0') || 0;
+        const seed = Number.parseInt(cell.dataset.seed || '0', 10) || 0;
+        const tLocal = elapsed - delay;
+        if (tLocal <= 0) {
+          inner.textContent = ' ';
+          inner.style.transform = 'scaleY(1)';
+        } else if (tLocal < FIDS_FLIP_LOCK_SEC) {
+          const step = Math.floor(tLocal / FIDS_FLIP_STEP_SEC);
+          const stepFrac = (tLocal % FIDS_FLIP_STEP_SEC) / FIDS_FLIP_STEP_SEC;
+          const charIdx = (seed + step * 7) % (FIDS_CHARSET.length - 1);
+          inner.textContent = FIDS_CHARSET[charIdx];
+          inner.style.transform = stepFrac < 0.35 ? 'scaleY(0.82)' : 'scaleY(1)';
+        } else {
+          inner.textContent = target;
+          inner.style.transform = 'scaleY(1)';
+        }
+      }
+
+      const statuses = fidsBoard.querySelectorAll('.fids-status[data-status-delay]');
+      for (const st of statuses) {
+        const stDelay = Number.parseFloat(st.dataset.statusDelay || '0') || 0;
+        const stOp = easeOutCubic(clamp((elapsed - stDelay) / 0.25, 0, 1));
+        st.style.opacity = String(stOp);
+      }
+    }
+  }
+
   window.TravelMap = {
     evaluateStateAtTime,
     init: function init() {
@@ -913,10 +1379,12 @@
           subtitleEl.textContent = route.subtitle || '';
           subtitleEl.style.display = route.subtitle ? 'block' : 'none';
         }
+        await ensureOutroSummary(stage, route);
 
         window.__seek = async function seek(t) {
           const state = evaluateStateAtTime(route, Number(t) || 0);
           updateHud(stage, route, state);
+          updateOutroSummary(stage, state);
           await engine.renderFrame(state);
           return state;
         };

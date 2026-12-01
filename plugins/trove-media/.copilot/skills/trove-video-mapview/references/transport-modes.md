@@ -13,8 +13,10 @@
 - **Vehicle:** Procedural articulated 5-car CR400AF-style consist that bends along curves; rotated bullet-train SVG when WebGL is unavailable.
 
 ## 3. Airplane (`"plane"`)
+- **Airport Coordinates (`preferAirport`):** Use actual international airport coordinates (`YYZ`, `HKG`, `PVG`, `SFO`, `NRT`, etc.) rather than city centers. When `lat`/`lng` are omitted on a stop used by a `plane` leg, `route.mjs` uses `stop.airport: { lat, lng }` when given, and otherwise geocodes "{city} international airport", then "{city} airport", then the city name. When a stop has both city `lat`/`lng` and `airport`, the pin stays on the city and the flight arc and distance use the airport.
 - **Routing:** Spherical great-circle (`slerpLatLng`) properly handling antimeridian crossings (`-180° / +180°`), with parabolic altitude (`cruiseAltitudeM * sin(π * u)^0.75`).
 - **Vehicle:** Procedural twin-engine widebody (royal-blue tail) that grows and lifts with altitude; rotated jet SVG when WebGL is unavailable.
+- **Layover Stops:** When connecting between two `plane` legs at an intermediate airport stop without an `icon`/`iconUrl`, the plane stays visible, pauses `1.0s` showing completed distance, and smoothly rotates to the outbound heading.
 
 ## 4. Custom `.glb` Models
 The skill ships no model files. To use your own aircraft, put a `.glb` in the project directory and set `"modelUrl": "/models/a350.glb"` on the plane leg (URLs resolve against the project directory). The model is scaled to fit automatically. If it fails to load, the procedural plane is used and a console warning is logged. In Google Maps 3D mode without WebGL, `modelUrl` is passed to `Model3DElement`.

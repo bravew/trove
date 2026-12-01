@@ -1498,7 +1498,7 @@
       "plugin": "trove-media",
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media",
-      "description": "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, and measured frame QA. Not for editing existing footage.",
+      "description": "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Not for editing existing footage.",
       "platforms": [
         "claude",
         "cursor",
