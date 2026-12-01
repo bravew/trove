@@ -198,30 +198,30 @@ approval. A 4K render takes many times longer, so do not start it on an
 unreviewed route. Skip this gate only when the user explicitly asked for an
 unattended run.
 
-## Stage 4: final render (plus optional pure SFX)
+## Stage 4: final render with pure SFX
 
 ```bash
-# Optional: synthesize pure-SFX track (zero music, exact route.duration sync)
+# Synthesize the pure-SFX track (zero music, exact route.duration sync)
 node "${CLAUDE_SKILL_DIR}/scripts/sfx.mjs" --dir "$PROJECT" --out "$PROJECT/audio/sfx.wav"
 
-node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 4k --out "$PROJECT/out.mp4"
+node "${CLAUDE_SKILL_DIR}/scripts/render.mjs" --dir "$PROJECT" --res 4k --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/out.mp4"
 ```
 
-Defaults: 30 fps, H.264, no audio track. The first hardware encoder that passes
+Defaults: 30 fps, H.264, with the SFX track passed as `--audio "$PROJECT/audio/sfx.wav"`. Leave `--audio` out only when the user asks for a silent video. The first hardware encoder that passes
 a real test encode is used (VideoToolbox, NVENC, QSV, AMF; ProRes on Apple
 chips with a ProRes engine), with libx264, libx265, or prores_ks as fallback.
 The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
 `--fps 60`, `--codec hevc|prores` (ProRes writes `.mov`), `--hwaccel none`,
-`--audio "$PROJECT/audio/sfx.wav"`, plus the Stage 2 style flags.
+plus the Stage 2 style flags.
 
 ## Stage 5: measured QA
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --out "$PROJECT/qa"
+node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/qa"
 ```
 
-Pass `--audio` to `qa.mjs` whenever `--audio` was included in `render.mjs` so
-the audio stream is verified too. Done means `qa/qa-report.json` has
+Pass `--audio` to `qa.mjs` too, so the audio stream is verified. Leave it out
+only when the render was silent. Done means `qa/qa-report.json` has
 `"passed": true` **and** you opened `qa/contact-sheet.png` and looked at it. A
 passing report alone is not enough.
 
