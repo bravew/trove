@@ -2,7 +2,7 @@ export const DEFAULT_GLOBE_THRESHOLD_KM = 800;
 
 export const VALID_MODES = new Set(['car', 'train', 'plane']);
 export const VALID_VIEWS = new Set(['auto', 'globe', 'terrain']);
-export const VALID_MAP_STYLES = new Set(['3d-terrain', 'classic-terrain', 'satellite']);
+export const VALID_MAP_STYLES = new Set(['3d-terrain', 'classic-terrain', 'satellite', 'dark', 'dark-3d']);
 
 /**
  * Resolve the camera/map view ("globe" or "terrain") for a trip leg.
@@ -58,7 +58,7 @@ export function resolveMapStyle({ tripStyle, cliStyle } = {}) {
   const norm = String(raw).trim().toLowerCase();
   if (!VALID_MAP_STYLES.has(norm)) {
     throw new Error(
-      `Unsupported mapStyle "${raw}". Expected "3d-terrain", "classic-terrain", or "satellite".`
+      `Unsupported mapStyle "${raw}". Expected "3d-terrain", "classic-terrain", "satellite", or "dark".`
     );
   }
   return norm;

@@ -537,6 +537,9 @@ export async function buildRoute({
   const outroPopupCameraLatOffset = Number.isFinite(Number(trip.outroPopupCameraLatOffset))
     ? Number(trip.outroPopupCameraLatOffset)
     : undefined;
+  const outroPopupDownFraction = Number.isFinite(Number(trip.outroPopupDownFraction))
+    ? Number(trip.outroPopupDownFraction)
+    : undefined;
 
   const segments = [];
   let cursor = 0;
@@ -632,6 +635,7 @@ export async function buildRoute({
     ...(outroPauseSec !== undefined ? { outroPauseSec } : {}),
     ...(outroPopupScale !== undefined ? { outroPopupScale } : {}),
     ...(outroPopupCameraLatOffset !== undefined ? { outroPopupCameraLatOffset } : {}),
+    ...(outroPopupDownFraction !== undefined ? { outroPopupDownFraction } : {}),
     ...(trip.outroCamera && typeof trip.outroCamera === 'object' ? { outroCamera: trip.outroCamera } : {}),
     ...(trip.outroSummary && typeof trip.outroSummary === 'object' ? { outroSummary: trip.outroSummary } : {}),
     duration: Number(cursor.toFixed(3)),
@@ -673,7 +677,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.trip) {
     console.error(
-      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite] [--lang <code>] [--region <code>]'
+      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite|dark] [--lang <code>] [--region <code>]'
     );
     process.exit(1);
   }

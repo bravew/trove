@@ -4,10 +4,11 @@ import { execFile, spawn } from 'node:child_process';
 import { isEntryPoint, loadEnv, parseCliArgs, resolveFormat } from './lib/env.mjs';
 import { startProjectServer } from './lib/server.mjs';
 
-function buildPreviewHtml(route, { offline, style, theme, hud }) {
+function buildPreviewHtml(route, { offline, engine, style, theme, hud }) {
   const fmt = resolveFormat(route.aspect || '16:9', route.resolution || '4k');
   const query = new URLSearchParams();
   if (offline) query.set('offline', '1');
+  if (engine) query.set('engine', engine);
   if (style) query.set('style', style);
   if (theme) query.set('theme', theme);
   if (hud === false) query.set('hud', '0');
@@ -252,6 +253,7 @@ export async function startPreview({
   projectDir,
   port = 0,
   offline = false,
+  engineOverride = null,
   styleOverride = null,
   themeOverride = null,
   hudOverride = null,
@@ -264,6 +266,7 @@ export async function startPreview({
   const server = await startProjectServer(absDir, {
     port,
     offline,
+    engineOverride,
     styleOverride,
     themeOverride,
     hudOverride,
@@ -272,6 +275,7 @@ export async function startPreview({
         contentType: 'text/html; charset=utf-8',
         body: buildPreviewHtml(route, {
           offline,
+          engine: engineOverride,
           style: styleOverride,
           theme: themeOverride,
           hud: hudOverride,
@@ -291,13 +295,14 @@ export async function startPreview({
 if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
-    console.error('Usage: node scripts/preview.mjs --dir <projectDir> [--port 4173] [--offline] [--style <style>] [--theme <theme>] [--no-hud] [--no-open]');
+    console.error('Usage: node scripts/preview.mjs --dir <projectDir> [--port 4173] [--offline] [--engine auto|google|maplibre|offline] [--style <style>] [--theme <theme>] [--no-hud] [--no-open]');
     process.exit(1);
   }
   startPreview({
     projectDir: args.dir,
     port: Number(args.port || 0),
     offline: Boolean(args.offline),
+    engineOverride: args.engine || null,
     styleOverride: args.style || null,
     themeOverride: args.theme || null,
     hudOverride: args.hud === false ? false : args.hud === true ? true : null,

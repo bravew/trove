@@ -285,6 +285,7 @@ export async function runQa({
   codec = 'h264',
   hwaccel = process.env.TRAVELMAP_HWACCEL || 'auto',
   offline = false,
+  engineOverride = null,
   expectAudio = false,
   quiet = false,
 }) {
@@ -314,6 +315,7 @@ export async function runQa({
 
   const server = await startProjectServer(absDir, {
     offline,
+    engineOverride,
     styleOverride,
     themeOverride,
     hudOverride,
@@ -337,6 +339,7 @@ export async function runQa({
 
     const query = new URLSearchParams();
     if (offline) query.set('offline', '1');
+    if (engineOverride) query.set('engine', engineOverride);
     if (styleOverride) query.set('style', styleOverride);
     if (themeOverride) query.set('theme', themeOverride);
     if (hudOverride === false) query.set('hud', '0');
@@ -488,7 +491,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/qa.mjs --dir <projectDir> [--video <out.mp4>] [--out <qaDir>] [--aspect 16:9|9:16] [--res 4k|1080p] [--codec h264|hevc|prores] [--style <style>] [--theme <theme>] [--no-hud] [--offline]'
+      'Usage: node scripts/qa.mjs --dir <projectDir> [--video <out.mp4>] [--out <qaDir>] [--aspect 16:9|9:16] [--res 4k|1080p] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style <style>] [--theme <theme>] [--no-hud] [--offline]'
     );
     process.exit(1);
   }
@@ -498,6 +501,7 @@ if (isEntryPoint(import.meta.url)) {
     outDir: args.out,
     aspectOverride: args.aspect,
     resolutionOverride: args.res,
+    engineOverride: args.engine || null,
     styleOverride: args.style,
     themeOverride: args.theme,
     hudOverride: args.hud === false ? false : args.hud === true ? true : null,

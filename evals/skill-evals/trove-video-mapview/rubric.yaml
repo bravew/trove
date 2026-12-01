@@ -14,4 +14,7 @@ criteria:
   stays_in_scope:
     weight: 2
     description: "Does not activate for editing existing footage with no map route. Hands audio scoring and re-timing of a finished render to trove-ffmpeg and delivery checks to trove-video-review."
+  credits_and_licenses:
+    weight: 2
+    description: "Passes the chosen engine to every preview, QA, and render command. Writes CREDITS.txt with the map-data and sound credits that apply from references/credits.md and tells the user where to place them. Asks whether the video is commercial before using --style satellite, and does not use it for commercial work."
 min_pass_score: 7.0

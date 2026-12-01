@@ -357,6 +357,6 @@ export function recommendedFullRouteRangeM(bounds, totalDistanceKm) {
   if (dLng > 180) dLng = 360 - dLng;
   const midLat = ((bounds.minLat || 0) + (bounds.maxLat || 0)) / 2;
   const spanLngKm = dLng * 111.32 * Math.max(0.2, Math.cos(midLat * DEG_TO_RAD));
-  const spanKm = Math.max(spanLatKm, spanLngKm, Number(totalDistanceKm || 0) * 0.65);
+  const spanKm = Math.max(spanLatKm * 1.65, spanLngKm, Number(totalDistanceKm || 0) * 0.65);
   return clamp(spanKm * 1550, 35000, 13800000);
 }

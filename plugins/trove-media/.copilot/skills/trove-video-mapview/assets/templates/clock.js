@@ -470,6 +470,22 @@
     );
   }
 
+  const DEFAULT_OUTRO_POPUP_DOWN_FRAC = 0.15;
+
+  function computeScreenDownLatOffset(cam, downFrac = DEFAULT_OUTRO_POPUP_DOWN_FRAC, fovDeg = 35) {
+    const frac = clamp(Number(downFrac) || 0, -0.35, 0.35);
+    if (Math.abs(frac) < 1e-4) return 0;
+    const range = Math.max(1000, Number(cam && cam.range) || 150000);
+    const tiltRad = clamp(Number(cam && cam.tilt) || 0, 0, 75) * DEG_TO_RAD;
+    const k = 2 * frac * Math.tan((fovDeg * DEG_TO_RAD) / 2);
+    const denom = Math.cos(tiltRad) + k * Math.sin(tiltRad);
+    if (denom <= 1e-4) return 0;
+    const northShiftM = (k * range) / denom;
+    const deg = (northShiftM / 6371008.8) * RAD_TO_DEG;
+    const baseLat = Number(cam && cam.center && cam.center.lat) || 0;
+    return clamp(baseLat + deg, -85, 85) - baseLat;
+  }
+
   function evaluateStateAtTime(route, tRaw) {
     const t = clamp(tRaw, 0, route.duration);
     const segments = route.segments || [];
@@ -566,9 +582,14 @@
       const vis = buildStopVisibility(legs, lastIdx);
       const completedLegIndices = legs.map((_, idx) => idx);
       const hasFinalIcon = stopHasIcon(route, leg.toId);
+      const downFrac = Number.isFinite(Number(route.outroPopupDownFraction))
+        ? Number(route.outroPopupDownFraction)
+        : DEFAULT_OUTRO_POPUP_DOWN_FRAC;
       const latOffset = Number.isFinite(Number(route.outroPopupCameraLatOffset))
         ? Number(route.outroPopupCameraLatOffset)
-        : 0;
+        : hasFinalIcon
+          ? computeScreenDownLatOffset(endCam, downFrac)
+          : 0;
 
       if (elapsed < pauseEnd) {
         const basePopup = elapsed < POP_IN_SEC ? computeNaturalPopIn(elapsed, POP_IN_SEC) : STEADY_POPUP;
@@ -1332,6 +1353,7 @@
       const stage = document.querySelector('.stage');
       const initialT = Number.parseFloat(params.get('t') || '0') || 0;
       const offline = params.get('offline') === '1';
+      const engineParam = params.get('engine') || null;
       const style = params.get('style') || null;
       const themeParam = params.get('theme') || null;
       const hudParam = params.get('hud');
@@ -1348,7 +1370,7 @@
           route.viewportHeight = aspectParam === '9:16' ? 1920 : 1080;
         }
 
-        const engine = await window.TravelMapEngine.create(stage, route, { offline, style });
+        const engine = await window.TravelMapEngine.create(stage, route, { offline, style, engine: engineParam });
         const runtimeCfg = engine.config || {};
 
         const activeTheme = themeParam || runtimeCfg.hudTheme || route.hudTheme || 'cinematic-dark';

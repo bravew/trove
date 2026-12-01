@@ -100,8 +100,8 @@
     const primaryW = estimateTextWidth(primary, 21, 11.5);
     const sepW = secondary ? 16 : 0;
     const secW = secondary ? estimateTextWidth(secondary, 17, 10.5) : 0;
-    const leftPad = 26;
-    const pillW = Math.max(104, Math.ceil(leftPad + primaryW + sepW + secW + 18));
+    const leftPad = 16;
+    const pillW = Math.max(88, Math.ceil(leftPad + primaryW + sepW + secW + 16));
     const pillH = 38;
     const width = pillW + 8;
     const height = pillH + 18;
@@ -112,7 +112,6 @@
 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
       <rect x="${pillX}" y="2" width="${pillW}" height="${pillH}" rx="19" fill="#090F1D" fill-opacity="0.58" stroke="${escapeXml(borderColor)}" stroke-opacity="0.9" stroke-width="2.2"/>
-      <circle cx="${pillX + 14}" cy="${2 + pillH / 2}" r="4.5" fill="${escapeXml(borderColor)}"/>
       <text x="${textStartX}" y="${textY}" font-family="PingFang SC, Microsoft YaHei, Meiryo, Noto Sans CJK SC, Segoe UI, Inter, system-ui, sans-serif" stroke="#020617" stroke-opacity="0.6" stroke-width="1.4" paint-order="stroke">
         <tspan fill="${escapeXml(titleColor)}" font-size="20" font-weight="800">${escapeXml(primary)}</tspan>${
           secondary
@@ -163,11 +162,11 @@
   }
 
   function createCityPopupComposer() {
-    const BASE_W = 360;
-    const BASE_H = 264;
-    const DPR = 2;
-    const BASE_MAX_W = 264;
-    const BASE_MAX_H = 186;
+    const BASE_W = 680;
+    const BASE_H = 480;
+    const DPR = 1; // Marker3DElement renders <img> bitmaps at 1 bitmap px = 1 CSS px (matching MapLibre 528x372 base)
+    const BASE_MAX_W = 528;
+    const BASE_MAX_H = 372;
     const canvas = document.createElement('canvas');
     canvas.width = BASE_W * DPR;
     canvas.height = BASE_H * DPR;
@@ -731,13 +730,16 @@
           const iconHtml = window.TravelMapVehicles
             ? window.TravelMapVehicles.badgeIconSvg(finLeg.mode)
             : '';
-          finishToastEl.innerHTML = `<span class="map-finish-dot" style="background:${finLeg.color}"></span><span class="map-finish-icon">${iconHtml}</span><span>${formatBadgeDist(finLeg.distanceKm, route)}</span>`;
+          finishToastEl.innerHTML = `<span class="map-finish-icon">${iconHtml}</span><span>${formatBadgeDist(finLeg.distanceKm, route)}</span>`;
           finishToastEl.style.borderColor = finLeg.color;
           finishToastEl.style.display = 'inline-flex';
           finishToastEl.style.opacity = String(finOp);
+          const camRange = Number(cam.range) || 150000;
+          const elevBoost =
+            camRange < 500000 ? Math.min(72, (180000 / Math.max(70000, camRange)) * 42) : 10;
           const tx = Math.max(95, Math.min(stageW - 95, toPt.x));
-          const ty = Math.max(48, Math.min(stageH - 120, toPt.y - 96 - (1 - finOp) * 6));
-          finishToastEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) translate(-50%, 0)`;
+          const ty = Math.max(54, Math.min(stageH - 120, toPt.y - 68 - elevBoost - (1 - finOp) * 6));
+          finishToastEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) translate(-50%, -100%)`;
         } else {
           finishToastEl.style.display = 'none';
         }
@@ -951,17 +953,23 @@
 
       const first = route.stops[0];
       const langBase = String(config.language || 'en').split(/[-_]/)[0];
+      const styleMode = String(config.mapStyle || '3d-terrain').toLowerCase();
+      const isSat = styleMode === 'satellite';
+      const isDark = styleMode === 'dark' || styleMode === 'dark-3d';
+      const styleUrl = isSat || isDark
+        ? 'https://tiles.openfreemap.org/styles/dark'
+        : 'https://tiles.openfreemap.org/styles/liberty';
 
       map = new window.maplibregl.Map({
         container: mapEl,
-        style: 'https://tiles.openfreemap.org/styles/liberty',
+        style: styleUrl,
         center: [first.lng, first.lat],
         zoom: rangeToZoom(route.legs[0].cameraHints.endpointRangeM || 50000),
         pitch: route.legs[0].view === 'globe' ? 18 : 54,
         bearing: 0,
         fadeDuration: 0,
         interactive: false,
-        attributionControl: true,
+        attributionControl: false, // Video renders place OpenStreetMap/OpenFreeMap attribution in end credits or description
       });
 
       await new Promise((resolve, reject) => {
@@ -978,35 +986,6 @@
         });
       });
 
-      // Localize vector label layers dynamically to target language and declutter minor roads/towns
-      const style = map.getStyle();
-      if (style && Array.isArray(style.layers)) {
-        for (const layer of style.layers) {
-          if (/poi|hamlet|village|suburb|neighbourhood|road_minor|road_service|housenumber|label_other/i.test(layer.id)) {
-            try {
-              map.setLayoutProperty(layer.id, 'visibility', 'none');
-            } catch {
-              // Ignore layers that cannot toggle visibility
-            }
-            continue;
-          }
-          if (layer.type === 'symbol' && layer.layout && layer.layout['text-field']) {
-            const rawField = JSON.stringify(layer.layout['text-field']);
-            if (!rawField.includes('name')) continue;
-            try {
-              map.setLayoutProperty(layer.id, 'text-field', [
-                'coalesce',
-                ['get', `name:${langBase}`],
-                ['get', 'name:latin'],
-                ['get', 'name'],
-              ]);
-            } catch {
-              // Ignore non-name symbol layers
-            }
-          }
-        }
-      }
-
       // Add AWS Terrarium 3D DEM terrain
       map.addSource('terrarium-dem', {
         type: 'raster-dem',
@@ -1016,6 +995,153 @@
         maxzoom: 15,
       });
       map.setTerrain({ source: 'terrarium-dem', exaggeration: 1.5 });
+
+      const style = map.getStyle();
+      const layers = style && Array.isArray(style.layers) ? style.layers : [];
+      const setLayerVis = (id, vis) => {
+        try {
+          map.setLayoutProperty(id, 'visibility', vis);
+        } catch {
+          // Ignore layers that cannot toggle visibility
+        }
+      };
+      const localizeLayer = (layer) => {
+        if (layer.type !== 'symbol' || !layer.layout || !layer.layout['text-field']) return false;
+        const rawField = JSON.stringify(layer.layout['text-field']);
+        if (!rawField.includes('name')) return false;
+        try {
+          map.setLayoutProperty(layer.id, 'text-field', [
+            'coalesce',
+            ['get', `name:${langBase}`],
+            ['get', 'name:latin'],
+            ['get', 'name'],
+          ]);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      if (isSat) {
+        map.addSource('eox-satellite', {
+          type: 'raster',
+          tiles: [
+            'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg',
+          ],
+          tileSize: 256,
+          maxzoom: 14,
+        });
+
+        let beforeOverlayId = null;
+        for (const layer of layers) {
+          if (layer.id === 'background') {
+            try {
+              map.setPaintProperty(layer.id, 'background-color', '#061121');
+            } catch {
+              // Ignore paint errors
+            }
+            continue;
+          }
+          const hideForSat =
+            layer.type === 'fill' ||
+            layer.type === 'fill-extrusion' ||
+            layer.type === 'raster' ||
+            /waterway|aeroway|road_|highway_|railway|poi|hamlet|village|suburb|neighbourhood|place_other|place_suburb|place_village|housenumber|label_other/i.test(
+              layer.id
+            );
+          if (hideForSat) {
+            setLayerVis(layer.id, 'none');
+            continue;
+          }
+          if (!beforeOverlayId && (layer.id.startsWith('boundary') || layer.type === 'symbol')) {
+            beforeOverlayId = layer.id;
+          }
+          if (layer.id.startsWith('boundary')) {
+            try {
+              map.setPaintProperty(layer.id, 'line-color', 'rgba(248, 250, 252, 0.42)');
+            } catch {
+              // Ignore boundary paint errors
+            }
+          }
+          if (localizeLayer(layer)) {
+            try {
+              map.setPaintProperty(layer.id, 'text-color', '#F8FAFC');
+              map.setPaintProperty(layer.id, 'text-halo-color', 'rgba(2, 6, 23, 0.88)');
+              map.setPaintProperty(layer.id, 'text-halo-width', 1.8);
+            } catch {
+              // Ignore symbol paint errors
+            }
+          }
+        }
+
+        map.addLayer(
+          {
+            id: 'eox-satellite-layer',
+            type: 'raster',
+            source: 'eox-satellite',
+            paint: {
+              'raster-saturation': 0.08,
+              'raster-contrast': 0.06,
+            },
+          },
+          beforeOverlayId || undefined
+        );
+        map.addLayer(
+          {
+            id: 'terrarium-hillshade',
+            type: 'hillshade',
+            source: 'terrarium-dem',
+            minzoom: 5,
+            paint: {
+              'hillshade-exaggeration': 0.25,
+              'hillshade-shadow-color': 'rgba(2, 6, 23, 0.55)',
+              'hillshade-highlight-color': 'rgba(255, 255, 255, 0.12)',
+              'hillshade-accent-color': 'rgba(15, 23, 42, 0.30)',
+            },
+          },
+          beforeOverlayId || undefined
+        );
+      } else if (isDark) {
+        let beforeDarkLineId = null;
+        for (const layer of layers) {
+          if (
+            /poi|hamlet|village|suburb|neighbourhood|place_other|place_suburb|place_village|road_minor|road_service|road_oneway|highway_path|highway_minor|housenumber|label_other/i.test(
+              layer.id
+            )
+          ) {
+            setLayerVis(layer.id, 'none');
+            continue;
+          }
+          if (!beforeDarkLineId && (layer.type === 'line' || layer.type === 'symbol')) {
+            beforeDarkLineId = layer.id;
+          }
+          localizeLayer(layer);
+        }
+        map.addLayer(
+          {
+            id: 'terrarium-hillshade',
+            type: 'hillshade',
+            source: 'terrarium-dem',
+            minzoom: 4,
+            paint: {
+              'hillshade-exaggeration': 0.42,
+              'hillshade-shadow-color': '#020617',
+              'hillshade-highlight-color': '#475569',
+              'hillshade-accent-color': '#0f172a',
+            },
+          },
+          beforeDarkLineId || undefined
+        );
+      } else {
+        // Localize vector label layers dynamically to target language and declutter minor roads/towns
+        for (const layer of layers) {
+          if (/poi|hamlet|village|suburb|neighbourhood|road_minor|road_service|housenumber|label_other/i.test(layer.id)) {
+            setLayerVis(layer.id, 'none');
+            continue;
+          }
+          localizeLayer(layer);
+        }
+      }
 
       map.setProjection({ type: 'globe' });
       currentProj = 'globe';
@@ -1076,7 +1202,7 @@
         const dotColor = stop.color || '#FBBF24';
         const textColor = stop.titleColor || stop.color || '#FDE047';
         const textHtml = escapeXml(formatPinLabel(stop, route.bilingual));
-        el.innerHTML = `<span class="map-stop-dot" style="background:${escapeXml(dotColor)}"></span><span style="color:${escapeXml(textColor)}">${textHtml}</span>`;
+        el.innerHTML = `<span style="color:${escapeXml(textColor)}">${textHtml}</span>`;
         if (stop.color) el.style.borderColor = stop.color;
         el.style.display = 'none';
         container.appendChild(el);
@@ -1097,7 +1223,7 @@
         const midPt = leg.points[Math.floor((leg.points.length - 1) / 2)] || leg.points[0];
         const el = document.createElement('div');
         el.className = 'map-leg-distance';
-        el.innerHTML = `<span class="map-leg-dot" style="background:${leg.color}"></span><span>${formatBadgeDist(leg.distanceKm, route)}</span>`;
+        el.innerHTML = `<span>${formatBadgeDist(leg.distanceKm, route)}</span>`;
         container.appendChild(el);
         legDistLabels.push({ leg, midPt, el });
       }
@@ -1305,7 +1431,7 @@
             const iconHtml = window.TravelMapVehicles
               ? window.TravelMapVehicles.badgeIconSvg(finLeg.mode)
               : '';
-            finishToastEl.innerHTML = `<span class="map-finish-dot" style="background:${finLeg.color}"></span><span class="map-finish-icon">${iconHtml}</span><span>${formatBadgeDist(finLeg.distanceKm, route)}</span>`;
+            finishToastEl.innerHTML = `<span class="map-finish-icon">${iconHtml}</span><span>${formatBadgeDist(finLeg.distanceKm, route)}</span>`;
             finishToastEl.style.borderColor = finLeg.color;
             finishToastEl.style.display = 'inline-flex';
             finishToastEl.style.opacity = String(finOp);
@@ -1377,8 +1503,10 @@
         popupEl.style.opacity = String(anim.opacity);
         const yOff = pt.y - 8 + (anim.offsetY || 0);
         const sizeScale = Math.max(0.5, Math.min(2.5, Number(anim.sizeScale || stop.popupScale || 1)));
+        popupEl.style.maxWidth = `${Math.round(528 * sizeScale)}px`;
+        popupEl.style.maxHeight = `${Math.round(372 * sizeScale)}px`;
         popupEl.style.filter = 'drop-shadow(0 6px 14px rgba(2, 6, 23, 0.72))';
-        popupEl.style.transform = `translate3d(${pt.x.toFixed(2)}px, ${yOff.toFixed(2)}px, 0) translate(-50%, -100%) scale(${((anim.scale || 1) * sizeScale).toFixed(3)})`;
+        popupEl.style.transform = `translate3d(${pt.x.toFixed(2)}px, ${yOff.toFixed(2)}px, 0) translate(-50%, -100%) scale(${(anim.scale || 1).toFixed(3)})`;
       }
 
       lastCamPos = { lat: state.camera.center.lat, lng: state.camera.center.lng, range: state.camera.range };
@@ -1798,12 +1926,19 @@
 
       if (overrides.offline) config.offline = true;
       if (overrides.style) config.mapStyle = overrides.style;
+      if (overrides.engine) config.engine = String(overrides.engine).toLowerCase();
+
+      const requestedEngine = String(config.engine || 'auto').toLowerCase();
+      if (requestedEngine === 'offline') config.offline = true;
+      if (requestedEngine === 'google' && (!config.hasApiKey || !config.apiKey)) {
+        throw new Error('Engine "google" requested, but GOOGLE_MAPS_API_KEY is not configured.');
+      }
 
       const globeLayer = stageEl.querySelector('.map-layer-globe');
       const terrainLayer = stageEl.querySelector('.map-layer-terrain');
 
       // Tier 1: Google Maps (Map3DElement + optional Classic 2D Terrain)
-      if (!config.offline && config.hasApiKey && config.apiKey) {
+      if (requestedEngine !== 'maplibre' && !config.offline && config.hasApiKey && config.apiKey) {
         try {
           await loadGoogleMapsScript(config);
           const hasTerrainLeg = route.legs.some((l) => l.view === 'terrain');
@@ -1841,8 +1976,8 @@
         }
       }
 
-      // Tier 2: MapLibre GL v5 (OpenFreeMap + AWS Terrarium 3D DEM) when online without Google key
-      if (!config.offline) {
+      // Tier 2: MapLibre GL v5 (OpenFreeMap + AWS Terrarium 3D DEM) when online without Google key or explicitly requested
+      if (!config.offline && requestedEngine !== 'offline') {
         try {
           const ml = createMapLibre3DAdapter(globeLayer, route, config);
           await ml.init();

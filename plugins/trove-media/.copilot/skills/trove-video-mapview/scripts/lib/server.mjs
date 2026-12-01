@@ -49,6 +49,7 @@ export function startProjectServer(
   {
     port = 0,
     offline = false,
+    engineOverride = null,
     styleOverride = null,
     themeOverride = null,
     hudOverride = null,
@@ -88,8 +89,11 @@ export function startProjectServer(
           routeMeta = {};
         }
       }
-      const apiKey = offline ? '' : process.env.GOOGLE_MAPS_API_KEY || '';
-      const mapId = offline ? '' : process.env.GOOGLE_MAPS_MAP_ID || routeMeta.mapId || '';
+      const requestedEngine = String(engineOverride || routeMeta.engine || 'auto').toLowerCase();
+      const effectiveOffline = Boolean(offline) || requestedEngine === 'offline';
+      const suppressGoogle = effectiveOffline || requestedEngine === 'maplibre';
+      const apiKey = suppressGoogle ? '' : process.env.GOOGLE_MAPS_API_KEY || '';
+      const mapId = suppressGoogle ? '' : process.env.GOOGLE_MAPS_MAP_ID || routeMeta.mapId || '';
       const hudEnabled =
         hudOverride !== null && hudOverride !== undefined
           ? Boolean(hudOverride)
@@ -98,7 +102,8 @@ export function startProjectServer(
         apiKey,
         hasApiKey: Boolean(apiKey),
         mapId,
-        offline: Boolean(offline),
+        offline: effectiveOffline,
+        engine: requestedEngine,
         apiVersion: 'beta',
         mapStyle: styleOverride || routeMeta.mapStyle || '3d-terrain',
         hudTheme: themeOverride || routeMeta.hudTheme || 'cinematic-dark',

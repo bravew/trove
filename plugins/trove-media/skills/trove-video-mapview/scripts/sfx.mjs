@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { checkFfmpeg, isEntryPoint, parseCliArgs } from './lib/env.mjs';
+import { SKILL_ROOT, checkFfmpeg, isEntryPoint, parseCliArgs } from './lib/env.mjs';
 
 const SR = 48000;
+const DEFAULT_SFX_DIR = path.join(SKILL_ROOT, 'assets', 'sfx');
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -214,15 +215,33 @@ function addSynthesizedJetLegCue(L, R, startSec, durSec, panStart, panEnd, seed 
   }
 }
 
-/** Pure-JS synthesized high-speed rail aerodynamic glide + subtle rail seam cadence. */
+/** Velocity curve matching clock.js 15% ease-in, 70% steady cruise, 15% ease-out. */
+function smoothCruiseVelocity(u) {
+  const x = clamp(u, 0, 1);
+  if (x < 0.15) return Math.sin(((x / 0.15) * Math.PI) / 2);
+  if (x > 0.85) return Math.sin((((1 - x) / 0.15) * Math.PI) / 2);
+  return 1;
+}
+
+/**
+ * Pure-JS synthesized high-speed electric rail (zero ocean-surf pink noise):
+ * clean VVVF traction inverter sweeps on launch/decel, subtle electric bogie
+ * hum at cruise, and crisp dry double-bogie rail-joint clacks ("da-dum").
+ */
 function addSynthesizedTrainLegCue(L, R, startSec, durSec, panStart, panEnd, seed = 4201) {
   const startIdx = Math.floor(startSec * SR);
   const len = Math.floor(durSec * SR);
-  const fade = Math.min(0.65, durSec * 0.2);
-  const pink = createPinkNoise(createRng(seed));
-  const bp = createBandpass();
-  let lastSeam = -1;
-  let seamEnv = 0;
+  const fade = Math.min(0.65, durSec * 0.18);
+  const rng = createRng(seed);
+  const bpTapLow = createBandpass();
+  const bpTapHigh = createBandpass();
+
+  let vvvfPhase = 0;
+  let tapPhase = 0;
+  let tapEnvA = 0;
+  let tapEnvB = 0;
+  let bogiePending = -1;
+
   for (let n = 0; n < len; n += 1) {
     const idx = startIdx + n;
     if (idx < 0 || idx >= L.length) continue;
@@ -231,26 +250,57 @@ function addSynthesizedTrainLegCue(L, R, startSec, durSec, panStart, panEnd, see
     const env =
       clamp(t / Math.max(0.04, fade), 0, 1) *
       clamp((durSec - t) / Math.max(0.04, fade), 0, 1);
-    const aero = bp(pink(), lerp(420, 660, Math.sin(Math.PI * u)), 1.0) * 0.11;
-    const seamBucket = Math.floor(t / 0.36);
-    if (seamBucket !== lastSeam) {
-      lastSeam = seamBucket;
-      seamEnv = 1;
-    } else {
-      seamEnv *= 0.994;
+    const vel = smoothCruiseVelocity(u);
+
+    // 1. VVVF electric traction inverter sweep + clean steady electric cruise hum (no surf noise)
+    let fVvvf = 196;
+    let gainV = 0.016 * vel;
+    if (u < 0.22) {
+      fVvvf = lerp(196, 440, u / 0.22);
+      gainV = 0.022 + 0.018 * Math.sin(Math.PI * (u / 0.22));
+    } else if (u > 0.80) {
+      fVvvf = lerp(410, 168, (u - 0.80) / 0.20);
+      gainV = 0.020 + 0.016 * Math.sin(Math.PI * ((u - 0.80) / 0.20));
     }
-    const pulse = Math.sin(2 * Math.PI * 145 * t) * seamEnv * 0.022;
-    addStereoSample(L, R, idx, (aero + pulse) * env, lerp(panStart, panEnd, u));
+    vvvfPhase += (2 * Math.PI * fVvvf) / SR;
+    const vvvf = (Math.sin(vvvfPhase) * 0.72 + Math.sin(vvvfPhase * 2) * 0.18) * gainV;
+
+    // 2. Crisp, tight double-bogie rail-joint cadence ("da-dum ... da-dum")
+    const stepRate = lerp(1.05, 2.75, vel);
+    tapPhase += stepRate / SR;
+    if (tapPhase >= 1) {
+      tapPhase -= 1;
+      tapEnvA = 1;
+      bogiePending = Math.round(0.068 * SR);
+    }
+    if (bogiePending > 0) {
+      bogiePending -= 1;
+      if (bogiePending === 0) tapEnvB = 0.84;
+    }
+    const burstNoise = rng() * 2 - 1;
+    const clack =
+      (bpTapLow(burstNoise, 440, 2.2) * 0.065 +
+        bpTapHigh(burstNoise, 1380, 2.4) * 0.032 +
+        Math.sin(2 * Math.PI * 165 * t) * 0.018) *
+      (tapEnvA + tapEnvB) *
+      vel;
+    tapEnvA *= 0.9958;
+    tapEnvB *= 0.9955;
+
+    addStereoSample(L, R, idx, (vvvf + clack) * env, lerp(panStart, panEnd, u));
   }
 }
 
-/** Pure-JS synthesized road / tire wind cruise bed for car legs. */
-function addSynthesizedCarLegCue(L, R, startSec, durSec, panStart, panEnd, seed = 5301) {
+/**
+ * Pure-JS synthesized car cruise (zero ocean-surf pink noise):
+ * clean, warm 4-cylinder/V6 engine note with 3 gentle upshifts and coast-down.
+ */
+function addSynthesizedCarLegCue(L, R, startSec, durSec, panStart, panEnd) {
   const startIdx = Math.floor(startSec * SR);
   const len = Math.floor(durSec * SR);
-  const fade = Math.min(0.5, durSec * 0.2);
-  const pink = createPinkNoise(createRng(seed));
-  const bp = createBandpass();
+  const fade = Math.min(0.55, durSec * 0.18);
+
+  let engPhase = 0;
   for (let n = 0; n < len; n += 1) {
     const idx = startIdx + n;
     if (idx < 0 || idx >= L.length) continue;
@@ -259,8 +309,28 @@ function addSynthesizedCarLegCue(L, R, startSec, durSec, panStart, panEnd, seed 
     const env =
       clamp(t / Math.max(0.04, fade), 0, 1) *
       clamp((durSec - t) / Math.max(0.04, fade), 0, 1);
-    const road = bp(pink(), lerp(220, 340, Math.sin(Math.PI * u)), 0.85) * 0.095;
-    addStereoSample(L, R, idx, road * env, lerp(panStart, panEnd, u));
+    const vel = smoothCruiseVelocity(u);
+
+    let rpmHz;
+    if (u < 0.06) {
+      rpmHz = lerp(58, 106, u / 0.06);
+    } else if (u < 0.12) {
+      rpmHz = lerp(70, 114, (u - 0.06) / 0.06);
+    } else if (u < 0.18) {
+      rpmHz = lerp(78, 94, (u - 0.12) / 0.06);
+    } else if (u <= 0.84) {
+      rpmHz = 86 + Math.sin(u * Math.PI * 5) * 4.5;
+    } else {
+      rpmHz = lerp(86, 54, (u - 0.84) / 0.16);
+    }
+    engPhase += (2 * Math.PI * rpmHz) / SR;
+    const engine =
+      (Math.sin(engPhase) * 0.62 +
+        Math.sin(engPhase * 2) * 0.28 +
+        Math.sin(engPhase * 3) * 0.10) *
+      (0.042 + 0.028 * vel);
+
+    addStereoSample(L, R, idx, engine * env, lerp(panStart, panEnd, u));
   }
 }
 
@@ -359,16 +429,77 @@ function legDirectionPan(leg) {
   return { panStart: 0.35, panEnd: -0.35, eastbound: false };
 }
 
+function resolveExternalAudio(flagName, rawPath) {
+  if (!rawPath) return { path: null, duration: 0 };
+  const resolved = path.resolve(rawPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`${flagName} audio file not found: ${resolved}`);
+  }
+  const dur = probeDurationSec(resolved);
+  if (dur <= 0) {
+    throw new Error(`${flagName} audio file could not be read by ffprobe: ${resolved}`);
+  }
+  return { path: resolved, duration: dur };
+}
+
+function defaultSfxFile(filename, synthOnly) {
+  if (synthOnly) return null;
+  const candidate = path.join(DEFAULT_SFX_DIR, filename);
+  return fs.existsSync(candidate) ? candidate : null;
+}
+
+function stopHasRenderableBoard(route, absDir, stopId) {
+  const stop = (route.stops || []).find((s) => s.id === stopId);
+  if (!stop) return false;
+  if (stop.iconUrl) return true;
+  if (stop.icon) {
+    return fs.existsSync(path.join(absDir, 'city-icons', `${stop.icon}.png`));
+  }
+  return false;
+}
+
+function scheduleBoardCues(inputIdx, times, volume, prefix, externalFilterChains, mixLabels) {
+  const valid = times.filter((t) => Number.isFinite(t) && t >= 0);
+  if (valid.length === 0) return 0;
+  if (valid.length === 1) {
+    const delayMs = Math.round(valid[0] * 1000);
+    const outLabel = `[${prefix}_0]`;
+    externalFilterChains.push(
+      `[${inputIdx}:a]aresample=${SR},volume=${volume},adelay=${delayMs}|${delayMs}${outLabel}`
+    );
+    mixLabels.push(outLabel);
+    return 1;
+  }
+  const splitLabels = valid.map((_, i) => `[${prefix}_s${i}]`).join('');
+  externalFilterChains.push(
+    `[${inputIdx}:a]aresample=${SR},volume=${volume},asplit=${valid.length}${splitLabels}`
+  );
+  for (let i = 0; i < valid.length; i += 1) {
+    const delayMs = Math.round(valid[i] * 1000);
+    const outLabel = `[${prefix}_${i}]`;
+    externalFilterChains.push(`[${prefix}_s${i}]adelay=${delayMs}|${delayMs}${outLabel}`);
+    mixLabels.push(outLabel);
+  }
+  return valid.length;
+}
+
 /**
  * Generate a pure-SFX stereo WAV track synchronized to `route.json`.
- * Zero background music and zero camera zoom whoosh sweeps.
+ * Uses bundled compact default assets in `assets/sfx/` when available (or `--synth-only`),
+ * with zero background music, zero wave wash, and zero engine crank/start sounds.
  */
 export async function buildSfx({
   projectDir = '.',
   outPath = null,
   flybyPath = null,
+  trainPath = null,
+  carPath = null,
   chimePath = null,
+  boardShowPath = null,
+  boardHidePath = null,
+  boardSfx = true,
   splitFlap = true,
+  synthOnly = false,
   quiet = false,
 } = {}) {
   checkFfmpeg();
@@ -383,18 +514,19 @@ export async function buildSfx({
     throw new Error(`Invalid route duration in ${routePath}: ${route.duration}`);
   }
 
-  const resolvedFlyby = flybyPath ? path.resolve(flybyPath) : null;
-  if (resolvedFlyby && !fs.existsSync(resolvedFlyby)) {
-    throw new Error(`--flyby audio file not found: ${resolvedFlyby}`);
-  }
-  const flybyDur = resolvedFlyby ? probeDurationSec(resolvedFlyby) : 0;
-  if (resolvedFlyby && flybyDur <= 0) {
-    throw new Error(`--flyby audio file could not be read by ffprobe: ${resolvedFlyby}`);
-  }
-  const resolvedChime = chimePath ? path.resolve(chimePath) : null;
-  if (resolvedChime && !fs.existsSync(resolvedChime)) {
-    throw new Error(`--chime audio file not found: ${resolvedChime}`);
-  }
+  const extFlyby = resolveExternalAudio('--flyby', flybyPath || defaultSfxFile('plane-flyby.ogg', synthOnly));
+  const extTrain = resolveExternalAudio('--train', trainPath || defaultSfxFile('train-cruise.ogg', synthOnly));
+  const extCar = resolveExternalAudio('--car', carPath || defaultSfxFile('car-driving.ogg', synthOnly));
+  const extChime = resolveExternalAudio('--chime', chimePath);
+  const extBoardShow = boardSfx
+    ? resolveExternalAudio('--board-show', boardShowPath || defaultSfxFile('board-show.ogg', synthOnly))
+    : { path: null, duration: 0 };
+  const extBoardHide = boardSfx
+    ? resolveExternalAudio('--board-hide', boardHidePath || defaultSfxFile('board-hide.ogg', synthOnly))
+    : { path: null, duration: 0 };
+  const resolvedFlyby = extFlyby.path;
+  const flybyDur = extFlyby.duration;
+  const resolvedChime = extChime.path;
 
   const resolvedOut = path.resolve(outPath || path.join(absDir, 'audio', 'sfx.wav'));
   fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
@@ -405,17 +537,16 @@ export async function buildSfx({
   const L = new Float64Array(totalSamples);
   const R = new Float64Array(totalSamples);
 
-  // Subtle room tone bed so there is never dead digital silence.
-  addGlobeAirBed(L, R, totalDuration);
-
-  // Origin pin lock during intro establish beat.
-  const introSeg = segments.find((s) => s.type === 'intro');
-  const introDur = introSeg ? Math.max(0.2, Number(introSeg.duration) || 1.0) : 1.0;
-  addPinLockCue(L, R, Math.min(0.22, introDur * 0.25), 0.15, 1.0);
+  // Keep quiet intervals genuinely silent & clean (no ambient ocean-wave background wash).
 
   const externalInputs = [];
   const externalFilterChains = [];
   const mixLabels = ['[tactile]'];
+  const externalLegMap = {
+    plane: extFlyby.path ? { path: resolvedFlyby, dur: flybyDur, volume: 1.85 } : null,
+    train: extTrain.path ? { path: extTrain.path, dur: extTrain.duration, volume: 1.35 } : null,
+    car: extCar.path ? { path: extCar.path, dur: extCar.duration, volume: 1.35 } : null,
+  };
 
   for (let i = 0; i < legs.length; i += 1) {
     const leg = legs[i];
@@ -423,22 +554,40 @@ export async function buildSfx({
     const legEnd = Number(leg.endTime ?? legStart);
     const legDur = Math.max(0.2, legEnd - legStart);
     const { panStart, panEnd, eastbound } = legDirectionPan(leg);
+    const extLeg = externalLegMap[leg.mode] || null;
 
-    if (leg.mode === 'plane' && resolvedFlyby) {
+    if (extLeg) {
       const inputIdx = externalInputs.length + 1;
-      externalInputs.push(resolvedFlyby);
       const clipDur = Math.max(0.25, Math.min(legDur + 0.1, totalDuration - legStart));
-      const clipStart = flybyClipStart(flybyDur, clipDur, i);
-      const fadeDur = Math.max(0.05, Math.min(1.1, clipDur * 0.28));
+      let clipStart = 0;
+      if (leg.mode === 'plane') {
+        clipStart = flybyClipStart(extLeg.dur, clipDur, i);
+      } else if (leg.mode === 'car') {
+        clipStart = extLeg.dur > 20 ? Math.min(Math.max(0, extLeg.dur - clipDur), 9.2) : 0;
+      } else {
+        clipStart =
+          extLeg.dur > 500
+            ? Math.min(Math.max(0, extLeg.dur - clipDur), 420 + i * 25)
+            : extLeg.dur >= clipDur + 2
+              ? Math.min(extLeg.dur - clipDur, (i % 3) * 1.5)
+              : 0;
+      }
+      const needsLoop = extLeg.dur < clipStart + clipDur + 0.05;
+      externalInputs.push({ path: extLeg.path, loop: needsLoop });
+      const fadeDur =
+        leg.mode === 'plane'
+          ? Math.max(0.05, Math.min(1.1, clipDur * 0.28))
+          : Math.max(0.05, Math.min(0.45, clipDur * 0.22));
       const fadeOutSt = Math.max(0, clipDur - fadeDur);
       const delayMs = Math.max(0, Math.round(legStart * 1000));
-      const panFilter = eastbound ? 'pan=stereo|c0=c1|c1=c0,' : '';
+      const panFilter = eastbound ? 'aformat=channel_layouts=stereo,pan=stereo|c0=c1|c1=c0,' : 'aformat=channel_layouts=stereo,';
+      const freqBand = leg.mode === 'plane' ? 'highpass=f=65,lowpass=f=8500' : 'highpass=f=80,lowpass=f=7500';
       const label = `[ext_leg_${i}]`;
       externalFilterChains.push(
         `[${inputIdx}:a]atrim=start=${clipStart.toFixed(2)}:duration=${clipDur.toFixed(3)},asetpts=PTS-STARTPTS,` +
-          `${panFilter}highpass=f=65,lowpass=f=8500,aresample=${SR},` +
+          `${panFilter}${freqBand},aresample=${SR},` +
           `afade=t=in:st=0:d=${fadeDur.toFixed(3)},afade=t=out:st=${fadeOutSt.toFixed(3)}:d=${fadeDur.toFixed(3)},` +
-          `volume=1.85,adelay=${delayMs}|${delayMs}${label}`
+          `volume=${extLeg.volume},adelay=${delayMs}|${delayMs}${label}`
       );
       mixLabels.push(label);
     } else if (leg.mode === 'plane') {
@@ -446,40 +595,68 @@ export async function buildSfx({
     } else if (leg.mode === 'train') {
       addSynthesizedTrainLegCue(L, R, legStart, legDur, panStart, panEnd, 4201 + i * 17);
     } else {
-      addSynthesizedCarLegCue(L, R, legStart, legDur, panStart, panEnd, 5301 + i * 17);
-    }
-
-    if (legDur >= 0.7) {
-      const popAt = Math.max(legStart + 0.35, legEnd - Math.min(1.9, legDur * 0.45));
-      addUiPopCue(L, R, popAt, panEnd * 0.5);
+      addSynthesizedCarLegCue(L, R, legStart, legDur, panStart, panEnd);
     }
   }
 
-  // Intermediate layover or stop reveal transitions.
-  for (const seg of segments) {
-    if (seg.type !== 'transition') continue;
-    const fromLeg = legs[seg.fromLegIndex];
-    const segStart = Number(seg.start ?? 0);
-    if (fromLeg && stopHasIcon(route, fromLeg.toId)) {
-      addIllustrationPopCue(L, R, segStart, 0.06);
-    } else {
-      addPinLockCue(L, R, segStart, -0.10, 0.72);
+  // Mild city illustration board show/hide cues synchronized with clock.js sticker timing.
+  const boardShowTimes = [];
+  const boardHideTimes = [];
+  if (boardSfx && (extBoardShow.path || extBoardHide.path)) {
+    for (const seg of segments) {
+      const segStart = Number(seg.start ?? 0);
+      const segDur = Math.max(0, Number(seg.duration) || 0);
+      if (seg.type === 'intro' && legs[0] && stopHasRenderableBoard(route, absDir, legs[0].fromId)) {
+        boardShowTimes.push(segStart + 0.02);
+        if (segDur > 1.55 && segStart + 1.55 < totalDuration - 0.15) {
+          boardHideTimes.push(segStart + 1.55);
+        }
+      } else if (seg.type === 'transition') {
+        const fromLeg = legs[seg.fromLegIndex];
+        if (fromLeg && stopHasRenderableBoard(route, absDir, fromLeg.toId)) {
+          const pauseEnd = Math.min(segDur * 0.72, 1.55);
+          boardShowTimes.push(segStart);
+          if (segStart + pauseEnd < totalDuration - 0.15) {
+            boardHideTimes.push(segStart + pauseEnd);
+          }
+        }
+      } else if (seg.type === 'outro') {
+        const lastIdx = legs.length - 1;
+        if (lastIdx >= 0 && stopHasRenderableBoard(route, absDir, legs[lastIdx].toId)) {
+          const outroPauseSec =
+            Number.isFinite(Number(route.outroPauseSec)) && Number(route.outroPauseSec) >= 0
+              ? Number(route.outroPauseSec)
+              : 1.0;
+          boardShowTimes.push(segStart);
+          const hideAt = segStart + 0.55 + outroPauseSec;
+          if (hideAt < totalDuration - 0.15) {
+            boardHideTimes.push(hideAt);
+          }
+        }
+      }
     }
   }
 
-  // Final arrival cue (illustration reveal pop or pin lock + optional cabin arrival chime).
+  let boardCueCount = 0;
+  if (extBoardShow.path && boardShowTimes.length > 0) {
+    const inputIdx = externalInputs.length + 1;
+    externalInputs.push({ path: extBoardShow.path, loop: false });
+    boardCueCount += scheduleBoardCues(inputIdx, boardShowTimes, 0.85, 'bshow', externalFilterChains, mixLabels);
+  }
+  if (extBoardHide.path && boardHideTimes.length > 0) {
+    const inputIdx = externalInputs.length + 1;
+    externalInputs.push({ path: extBoardHide.path, loop: false });
+    boardCueCount += scheduleBoardCues(inputIdx, boardHideTimes, 0.80, 'bhide', externalFilterChains, mixLabels);
+  }
+
+  // Final arrival chime only when --chime <file> is explicitly supplied.
   const lastLeg = legs[legs.length - 1];
   const lastLegEnd = lastLeg ? Number(lastLeg.endTime ?? totalDuration * 0.75) : totalDuration * 0.75;
-  if (lastLeg && stopHasIcon(route, lastLeg.toId)) {
-    addIllustrationPopCue(L, R, lastLegEnd, 0.08);
-  } else {
-    addPinLockCue(L, R, lastLegEnd, 0.08, 0.9);
-  }
 
   let usedExternalChime = false;
   if (resolvedChime && totalDuration - lastLegEnd > 0.35) {
     const inputIdx = externalInputs.length + 1;
-    externalInputs.push(resolvedChime);
+    externalInputs.push({ path: resolvedChime, loop: false });
     const chimeStart = Math.min(totalDuration - 0.3, lastLegEnd + 0.06);
     const chimeDelayMs = Math.max(0, Math.round(chimeStart * 1000));
     const chimeDur = Math.max(0.25, Math.min(2.65, totalDuration - chimeStart - 0.05));
@@ -492,8 +669,6 @@ export async function buildSfx({
     );
     mixLabels.push('[ext_chime]');
     usedExternalChime = true;
-  } else if (lastLeg && lastLeg.mode === 'plane' && totalDuration - lastLegEnd > 0.35) {
-    addSynthesizedArrivalChimeCue(L, R, Math.min(totalDuration - 0.3, lastLegEnd + 0.06), 0.10);
   }
 
   // Airport FIDS split-flap cascade synchronized with clock.js outroSummary flip reveal.
@@ -532,7 +707,8 @@ export async function buildSfx({
 
     const ffmpegArgs = ['-y', '-i', tmpWav];
     for (const ext of externalInputs) {
-      ffmpegArgs.push('-i', ext);
+      if (ext.loop) ffmpegArgs.push('-stream_loop', '-1');
+      ffmpegArgs.push('-i', ext.path);
     }
     ffmpegArgs.push(
       '-filter_complex', filterComplex,
@@ -550,7 +726,7 @@ export async function buildSfx({
 
   if (!quiet) {
     console.log(
-      `[sfx] Wrote ${resolvedOut} (${totalDuration.toFixed(2)}s @ ${SR}Hz stereo, pure SFX${hasSplitFlap ? ', fids-splitflap' : ''})`
+      `[sfx] Wrote ${resolvedOut} (${totalDuration.toFixed(2)}s @ ${SR}Hz stereo, pure SFX${boardCueCount ? `, ${boardCueCount} board-cues` : ''}${hasSplitFlap ? ', fids-splitflap' : ''})`
     );
   }
 
@@ -558,8 +734,10 @@ export async function buildSfx({
     outPath: resolvedOut,
     duration: totalDuration,
     sampleRate: SR,
+    usedDefaultAssets: !synthOnly,
     usedExternalFlyby: Boolean(resolvedFlyby && legs.some((l) => l.mode === 'plane')),
     usedExternalChime,
+    boardCueCount,
     hasSplitFlap,
   };
 }
@@ -568,7 +746,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (args.help) {
     console.log(
-      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--chime <file>] [--no-splitflap] [--quiet]'
+      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--train <file>] [--car <file>] [--chime <file>] [--board-show <file>] [--board-hide <file>] [--no-board-sfx] [--no-splitflap] [--synth-only] [--quiet]'
     );
     process.exit(0);
   }
@@ -576,8 +754,14 @@ if (isEntryPoint(import.meta.url)) {
     projectDir: args.dir || '.',
     outPath: args.out || null,
     flybyPath: args.flyby || null,
+    trainPath: args.train || null,
+    carPath: args.car || null,
     chimePath: args.chime || null,
+    boardShowPath: args['board-show'] || null,
+    boardHidePath: args['board-hide'] || null,
+    boardSfx: args['board-sfx'] !== false,
     splitFlap: args.splitflap !== false,
+    synthOnly: Boolean(args['synth-only']),
     quiet: Boolean(args.quiet),
   }).catch((err) => {
     console.error(`[sfx] Error: ${err.message}`);

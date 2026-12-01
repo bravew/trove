@@ -38,8 +38,9 @@ file with `trove-video-review`.
 
 `${CLAUDE_SKILL_DIR}` is the directory holding this `SKILL.md`. Hosts rewrite
 the placeholder (Cursor and others use `[skill-dir]`); resolve it to that
-directory. `PROJECT` is a new directory for this trip, such as `./out/tokyo-kyoto`. Never write into
-the skill directory: plugin installs can be shared or read-only.
+directory. `PROJECT` is a new directory for this trip, such as
+`./out/tokyo-kyoto`. Never write into the skill directory: plugin installs can
+be shared or read-only.
 
 ```bash
 npm ci --prefix "${CLAUDE_SKILL_DIR}/scripts"
@@ -54,11 +55,17 @@ First run `node "${CLAUDE_SKILL_DIR}/scripts/key.mjs" status --dir "$PROJECT"`. 
 reports whether a Google key is configured, showing only its last four
 characters. Then ask the user which engine to use. Do not pick silently.
 
-1. **Google Maps 3D**: photorealistic 3D imagery and Google routing. Needs a
-   Google Maps Platform key on a billed project.
-2. **MapLibre 3D**: free, no key. OpenFreeMap vector tiles and Terrarium
-   elevation.
-3. **Offline** (`--offline`): built-in Canvas2D globe and relief. For air-gapped
+1. **Google Maps 3D** (`--engine google`): photorealistic 3D imagery and Google routing. Needs a
+   Google Maps Platform key on a billed project (renders with Google's on-screen attribution).
+2. **MapLibre 3D** (`--engine maplibre`): free and keyless, and used even when a
+   Google key is saved. Styles: `--style 3d-terrain` (OpenFreeMap Liberty plus
+   3D elevation), `--style dark` (OpenFreeMap Dark plus relief shading), and
+   `--style satellite` (EOX Sentinel-2 cloudless imagery). Frames carry no
+   on-screen attribution, so the video must credit the map data; see
+   [references/credits.md](references/credits.md). **`--style satellite` is
+   licensed for non-commercial use only** (CC BY-NC-SA 4.0); ask whether the
+   video is commercial before using it.
+3. **Offline** (`--offline` / `--engine offline`): built-in Canvas2D globe and relief. For air-gapped
    machines and tests.
 
 If they choose Google and no key is configured:
@@ -84,6 +91,27 @@ If the user pastes a key into chat, do not repeat or store it. Ask them to
 store it with `key.mjs set`, and to regenerate it in Google Cloud because the
 transcript holds a copy.
 
+## Gate 2: destination illustration image
+
+Before authoring `PROJECT/trip.json`, ask the user whether they want a
+**destination city/landmark illustration sticker** (and optionally stickers for
+non-layover intermediate stops):
+
+1. **Use the user's image:** Copy their transparent PNG into
+   `PROJECT/city-icons/{stop-id}.png` and set `"icon": "{stop-id}"` on that stop.
+2. **Generate one for the user:** If an image-generation tool or skill is
+   available, use it to create a vibrant, travel-badge landmark collage
+   for the destination with a clean transparent background (or cleanly remove
+   the background into an RGBA PNG), save it to
+   `PROJECT/city-icons/{stop-id}.png`, inspect it visually, and set
+   `"icon": "{stop-id}"` plus `outroPauseSec: 3` for a clean outro reveal.
+   (Stickers render at `528×372` logical px base size—scalable via
+   `outroPopupScale` / `stop.popupScale`—and `clock.js` automatically shifts the
+   destination 15% lower during the outro for clean top headroom.)
+3. **No illustration:** Omit `icon` so the destination shows its pin label only
+   (always omit `icon` on same-mode layover stops so the vehicle stays visible
+   and smoothly turns toward the next leg).
+
 ## Stage 1: write `PROJECT/trip.json`
 
 Use the shorthand (`origin`, `destination`, `mode`) for one leg, or `stops[]`
@@ -92,21 +120,24 @@ script for bilingual labels.
 
 - **Airport coordinates for flights:** For every `plane` leg, set departure and
   arrival `lat`/`lng` to the city's actual international airport (e.g., `YYZ`,
-  `HKG`, `PVG`, `SFO`, `NRT`) rather than the city center; if omitted on a
-  `plane` stop, `route.mjs` automatically geocodes the international airport (or
-  honors an explicit `stop.airport: { lat, lng }` override).
+  `HKG`, `PVG`, `SFO`, `NRT`) rather than the city center; if omitted on a `plane`
+  stop, `route.mjs` automatically geocodes the international airport (or honors
+  an explicit `stop.airport: { lat, lng }` override).
 - **High-speed rail waypoints:** Give every `train` leg its major intermediate
   stations as `waypoints` so the path follows the real line when live rail
   routing is unavailable.
-- **Layover vs. illustrated stops:** Put optional PNG landmark stickers in
+- **Layover vs. illustrated stops:** Put optional PNG landmark stickers inside
   `PROJECT/city-icons/` and set `stop.icon` / `stop.iconUrl`. Omit `icon` on a
-  same-mode layover stop so the plane stays visible, pauses `1.0s` showing
-  completed leg distance, and smoothly turns into the next leg.
-- **Outro framing & Airport FIDS dashboard:** Configure `outroPauseSec`,
-  `outroPopupScale`, `outroPopupCameraLatOffset` (nudges tall landmark spires
-  into frame), `outroCamera` (`{ center, rangeM, tilt, heading }` for polar or
-  custom full-route overviews), and `outroSummary` (`style: "fids"` for an
-  animated Airport FIDS split-flap dashboard).
+  same-mode layover stop (e.g., an intermediate connecting airport) so the plane
+  remains visible, pauses `1.0s` showing completed leg distance, and smoothly
+  turns toward the next leg.
+- **Outro framing & Airport FIDS dashboard:** Configure `outroDurationSec`,
+  `outroPauseSec`, `outroPopupScale`, `outroPopupCameraLatOffset` (nudges tall
+  landmark spires cleanly into frame), `outroCamera` (`{ center, rangeM, tilt,
+  heading }` for polar or custom full-route overviews), and `outroSummary`
+  (`style: "fids"` for an animated Airport FIDS split-flap dashboard with
+  airline logo, `flights[]`, total distance, and trip duration; fields are in
+  `references/languages-hud.md`).
 
 ```json
 {
@@ -134,6 +165,7 @@ Read the reference that matches what you are changing:
 - [references/transport-modes.md](references/transport-modes.md): routing per mode, airport geocoding, station waypoints, custom `.glb` models.
 - [references/languages-hud.md](references/languages-hud.md): languages, bilingual labels, units, HUD themes, `--no-hud`, Airport FIDS outro board.
 - [references/sound-effects.md](references/sound-effects.md): pure-SFX generator (`scripts/sfx.mjs`), FIDS split-flap cascade, optional external recordings.
+- [references/credits.md](references/credits.md): credit lines the finished video needs for map data, imagery, and bundled sounds.
 - [references/formats-4k.md](references/formats-4k.md): native 16:9 and 9:16 sizes, frame rates, codecs.
 
 ## Stage 2: resolve the route
@@ -142,16 +174,19 @@ Read the reference that matches what you are changing:
 node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT"
 ```
 
-This writes `route.json` and `index.html`. For engine 3, pass `--offline` here
-and to every later script; it is not stored in `route.json`. Other
-flags: `--view auto|globe|terrain`, `--style 3d-terrain|classic-terrain|satellite`,
+This writes `route.json` and `index.html`. The engine is not stored in
+`route.json`: pass the Gate 1 choice as `--engine google|maplibre|offline` to
+`preview.mjs`, `qa.mjs`, and `render.mjs` every time (`route.mjs` takes
+`--offline` only). Without `--engine`, a configured Google key wins.
+Other flags: `--view auto|globe|terrain`,
+`--style 3d-terrain|classic-terrain|satellite|dark`,
 `--theme cinematic-dark|editorial-light|minimal-pill`, `--no-hud`,
 `--bilingual`, `--units auto|metric|imperial`, `--lang`, `--region`.
 
 Optional: `node "${CLAUDE_SKILL_DIR}/scripts/preview.mjs" --dir "$PROJECT"` opens an
 interactive scrubber in the browser.
 
-## Stage 3 and Gate 2: 1080p check, then approval
+## Stage 3 and Gate 3: 1080p check, then approval
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --res 1080p --out "$PROJECT/qa"
@@ -185,9 +220,10 @@ The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
 node "${CLAUDE_SKILL_DIR}/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --out "$PROJECT/qa"
 ```
 
-Pass `--audio` to `qa.mjs` whenever `--audio` was included in `render.mjs`.
-Done means `qa/qa-report.json` has `"passed": true` **and** you opened
-`qa/contact-sheet.png` and looked at it. A passing report alone is not enough.
+Pass `--audio` to `qa.mjs` whenever `--audio` was included in `render.mjs` so
+the audio stream is verified too. Done means `qa/qa-report.json` has
+`"passed": true` **and** you opened `qa/contact-sheet.png` and looked at it. A
+passing report alone is not enough.
 
 ## Never
 
@@ -202,4 +238,7 @@ Done means `qa/qa-report.json` has `"passed": true` **and** you opened
 ## Deliverables
 
 `PROJECT/trip.json`, `route.json`, `index.html`, `out.mp4` (or `out.mov`),
-`qa/qa-report.json` with `"passed": true`, and `qa/contact-sheet.png`.
+`qa/qa-report.json` with `"passed": true`, `qa/contact-sheet.png`, and
+`PROJECT/CREDITS.txt` with the lines from
+[references/credits.md](references/credits.md) that apply to this render. Tell
+the user to put them in the video description or end credits.

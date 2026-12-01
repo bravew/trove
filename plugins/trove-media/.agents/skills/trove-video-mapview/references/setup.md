@@ -21,13 +21,14 @@ PROJECT/
 ├── route.json           # route.mjs
 ├── index.html           # route.mjs (copied scene; safe to customize per project)
 ├── .env                 # optional key fallback; git-ignore it and chmod 600
-├── audio/               # optional: sfx.wav from sfx.mjs (and external sources/ + licenses)
+├── audio/               # optional: sfx.wav from sfx.mjs (and any external sources + licenses)
 ├── city-icons/          # optional: {icon}.png per stop with "icon": "{icon}"
 ├── models/              # optional: custom .glb referenced by a leg's "modelUrl"
 ├── preview-1080p.mp4
 ├── out.mp4
+├── CREDITS.txt          # credit lines from references/credits.md
 └── qa/                  # qa-report.json, contact-sheet.png, frames/
 ```
 
 ## 4. City Icons
-Set `"icon": "kyoto"` on a stop to show `PROJECT/city-icons/kyoto.png` (a transparent PNG) beside its pin, or set `"iconUrl"` to any project-relative URL. Without a PNG the pin shows its label only. No icons ship with the skill.
+Before building a trip, ask the user whether they have a transparent destination landmark illustration PNG or want you to generate one using an image-generation skill or subagent. Save each transparent RGBA PNG to `PROJECT/city-icons/{icon}.png` and set `"icon": "{icon}"` on the stop (or `"iconUrl"` to any project-relative URL). Stickers render at `528×372` logical px base size (scalable via `outroPopupScale` / `stop.popupScale`), and `outro` automatically shifts the destination 15% lower for clean top headroom. Without a PNG the pin shows its label only; no city icons ship with the skill.

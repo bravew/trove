@@ -72,6 +72,7 @@ export async function renderVideo({
   codec = 'h264',
   hwaccel = process.env.TRAVELMAP_HWACCEL || 'auto',
   offline = false,
+  engineOverride = null,
   audioPath = null,
   crf = null,
   quiet = false,
@@ -119,6 +120,7 @@ export async function renderVideo({
 
   const server = await startProjectServer(absDir, {
     offline,
+    engineOverride,
     styleOverride,
     themeOverride,
     hudOverride,
@@ -139,6 +141,7 @@ export async function renderVideo({
 
     const query = new URLSearchParams();
     if (offline) query.set('offline', '1');
+    if (engineOverride) query.set('engine', engineOverride);
     if (styleOverride) query.set('style', styleOverride);
     if (themeOverride) query.set('theme', themeOverride);
     if (hudOverride === false) query.set('hud', '0');
@@ -308,7 +311,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--style 3d-terrain|classic-terrain|satellite] [--theme cinematic-dark|editorial-light|minimal-pill] [--no-hud] [--offline] [--audio <file>]'
+      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark] [--theme cinematic-dark|editorial-light|minimal-pill] [--no-hud] [--offline] [--audio <file>]'
     );
     process.exit(1);
   }
@@ -322,6 +325,7 @@ if (isEntryPoint(import.meta.url)) {
     aspectOverride: args.aspect,
     resolutionOverride: args.res,
     fpsOverride: args.fps,
+    engineOverride: args.engine || null,
     styleOverride: args.style,
     themeOverride: args.theme,
     hudOverride: args.hud === false ? false : args.hud === true ? true : null,

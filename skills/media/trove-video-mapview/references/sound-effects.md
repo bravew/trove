@@ -1,42 +1,39 @@
 # Sound Effects (`scripts/sfx.mjs`)
 
-`trove-video-mapview` ships a 100% pure-text procedural sound-effects generator (`scripts/sfx.mjs`) with **no bundled binary audio files** so the skill remains text-only.
+`trove-video-mapview` bundles compact (`~440 KB` total) open-licensed `48 kHz` stereo Opus/Ogg default sound effects under `assets/sfx/` (`ATTRIBUTION.md`), plus deterministic pure-Node fallbacks (`--synth-only`). Two bundled recordings are CC BY 4.0, so a video that uses them must credit their authors; the lines are in [credits.md](credits.md). `--synth-only` uses no recordings and needs no credit.
 
 ## 1. Design Philosophy: Pure SFX Only
 
-- **No background music** and **no camera zoom in/out whoosh sweeps**.
-- Every cue is anchored strictly to `route.json` timestamps (`intro`, `travel` legs, layover/hub transitions, distance badge pops, landmark sticker reveals, and the ending FIDS board):
-  1. **Ambient Room Tone (`addGlobeAirBed`):** Faint `340/360 Hz` bandpassed air bed across the full duration (`route.duration`) so there is never dead digital silence.
-  2. **Origin Pin Lock (`addPinLockCue`):** Muted thud + crisp mechanical tick at intro lock-in.
-  3. **Per-Leg Mode Bed:**
-     - `plane`: Distant Doppler turbine pass-by with automatic L->R or R->L stereo panning inferred from eastbound/westbound longitude delta (or layers `--flyby FILE` when supplied; the clip is taken from the middle of the recording, so any length works).
-     - `train`: Smooth high-speed aerodynamic glide + faint rhythmic rail seam pulse.
-     - `car`: Subtle low-frequency road/wind cruise bed.
-  4. **Distance Badge Micro-Pop (`addUiPopCue`):** Crisp tactile pop synced with each leg's ending distance badge.
-  5. **Layover vs. Illustrated Stop Transition:**
-     - Illustrated stop (`stop.icon` / `stop.iconUrl`): tactile pop + soft sub thud (`addIllustrationPopCue`).
-     - No-icon layover stop: soft pin lock (`addPinLockCue` at `0.72` scale) without hiding the vehicle.
-  6. **Final Arrival Reveal & Optional Chime:** Landmark pop (or pin lock), plus a two-tone cabin arrival chime (`--chime FILE` or clean synthesized fallback when the final leg is `plane`).
-  7. **Airport FIDS Solari Split-Flap Cascade (`addSplitFlapCascadeCue`):** Staggered dry mechanical L->R clicks automatically timed to `outroStart + POP_IN_SEC + outroPauseSec + 0.50` whenever `route.outroSummary.style === "fids"` (disable with `--no-splitflap`).
+- **No background music**, **no ambient ocean-wave noise**, **no arrival pop/chime spikes**, and **no car engine crank/start sounds** (driving-only cruise).
+- Every cue is anchored directly to `route.json` timestamps:
+  1. **Per-Leg Mode Sound (using bundled `assets/sfx/` by default):**
+     - `plane` (`assets/sfx/plane-flyby.ogg`, `CC BY 4.0`): Jet pass-by with automatic L->R or R->L stereo panning inferred from eastbound/westbound longitude delta (or override with `--flyby FILE`).
+     - `train` (`assets/sfx/train-cruise.ogg`, `CC0`): Steady electric EMU rail cruise (or override with `--train FILE`).
+     - `car` (`assets/sfx/car-driving.ogg`, `CC BY 4.0`): Steady 68 MPH highway pavement driving cruise with balanced L/R stereo (`0.0 dB` balance) and zero engine crank/start noise (or override with `--car FILE`).
+  2. **Warm Wooden Marimba Board Show & Hide (`board-show.ogg` / `board-hide.ogg`, `CC0`):**
+     - Travel-friendly rosewood marimba reveal (`C5 → G5`) and softer lower settle touch (`G4`) triggered automatically when any rendered landmark sticker (`city-icons/*.png` or `stop.iconUrl`) appears and dissolves (disable with `--no-board-sfx` or override with `--board-show` / `--board-hide`).
+  3. **Optional Cabin Chime (`--chime FILE`):** Included only when explicitly passed via `--chime`.
+  4. **Airport FIDS Solari Split-Flap Cascade (`addSplitFlapCascadeCue`):** Staggered dry mechanical L->R clicks automatically timed to `outroStart + POP_IN_SEC + outroPauseSec + 0.50` whenever `route.outroSummary.style === "fids"` (disable with `--no-splitflap`).
 
-## 2. Usage & Provenance
+## 2. Usage
 
 `SKILL_DIR` is the skill directory (the folder holding `SKILL.md`) and `PROJECT` is the trip's project directory.
 
 ```bash
-# Synthesize pure-SFX stereo 48 kHz WAV matched to route.json duration
+# Build pure-SFX stereo 48 kHz WAV using bundled default assets in assets/sfx/
 node "$SKILL_DIR/scripts/sfx.mjs" --dir "$PROJECT" --out "$PROJECT/audio/sfx.wav"
 
-# Optionally layer external field recordings (CC0 default; CC BY only when credit ships with the video)
+# Optionally override any cue or force pure-JS synthesis (--synth-only)
 node "$SKILL_DIR/scripts/sfx.mjs" \
   --dir "$PROJECT" \
   --out "$PROJECT/audio/sfx.wav" \
   --flyby "$PROJECT/audio/sources/flyby.wav" \
-  --chime "$PROJECT/audio/sources/chime.ogg"
+  --train "$PROJECT/audio/sources/train.ogg" \
+  --car "$PROJECT/audio/sources/car.wav"
 
 # Mux into final video and verify audio stream in QA
 node "$SKILL_DIR/scripts/render.mjs" --dir "$PROJECT" --res 4k --fps 60 --codec hevc --audio "$PROJECT/audio/sfx.wav" --out "$PROJECT/out.mp4"
 node "$SKILL_DIR/scripts/qa.mjs" --dir "$PROJECT" --video "$PROJECT/out.mp4" --audio --out "$PROJECT/qa"
 ```
 
-Keep provenance and license files for any external `--flyby` or `--chime` files in `$PROJECT/audio/`. Use CC0 by default, and CC BY only when attribution ships with the finished video. The final FFmpeg pass applies `loudnorm=I=-18:TP=-1.5:LRA=11`, `alimiter=limit=0.89`, a clean tail fade, and `atrim` + `apad=whole_dur` so the `.wav` duration matches `route.duration` to the millisecond and `render.mjs -shortest` never truncates video frames.
+The final FFmpeg pass applies `loudnorm=I=-18:TP=-1.5:LRA=11`, `alimiter=limit=0.89`, a clean tail fade, and `atrim` + `apad=whole_dur` so the `.wav` duration matches `route.duration` to the millisecond and `render.mjs -shortest` never truncates video frames.
