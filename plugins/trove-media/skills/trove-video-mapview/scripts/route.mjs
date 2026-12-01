@@ -357,7 +357,11 @@ export async function buildRoute({
   quiet = false,
 }) {
   loadEnv(path.dirname(path.resolve(tripPath)));
-  const apiKey = offline ? '' : process.env.GOOGLE_MAPS_API_KEY || '';
+  // Geocoding and Routes run from Node, so they prefer the server key; the browser key
+  // can then carry a website restriction that a server request could not satisfy.
+  const apiKey = offline
+    ? ''
+    : process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
   const trip = JSON.parse(fs.readFileSync(path.resolve(tripPath), 'utf8'));
 
   const locale = normalizeLocale(

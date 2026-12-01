@@ -47,20 +47,39 @@ and tell the user how to install it for their OS.
 
 ## Gate 1: pick the map engine
 
-Ask before routing. Do not pick silently.
+First run `node "${CLAUDE_SKILL_DIR}/scripts/key.mjs" status --dir "$PROJECT"`. It
+reports whether a Google key is configured, showing only its last four
+characters. Then ask the user which engine to use. Do not pick silently.
 
-1. **Google Maps 3D**: photorealistic 3D tiles. Needs `GOOGLE_MAPS_API_KEY`
-   with Maps JavaScript API and Map Tiles API enabled (Routes API optional),
-   billing attached, and no referrer rule blocking `http://127.0.0.1:*`.
+1. **Google Maps 3D**: photorealistic 3D imagery and Google routing. Needs a
+   Google Maps Platform key on a billed project.
 2. **MapLibre 3D**: free, no key. OpenFreeMap vector tiles and Terrarium
    elevation.
 3. **Offline** (`--offline`): built-in Canvas2D globe and relief. For air-gapped
    machines and tests.
 
-The key goes in the shell environment or in `PROJECT/.env` as
-`GOOGLE_MAPS_API_KEY=...`. Never put it in `trip.json`, `route.json`,
-`index.html`, or any file under the skill directory. Setup details and free-tier limits
-are in [references/setup.md](references/setup.md).
+If they choose Google and no key is configured:
+
+1. Walk them through [references/google-maps-key.md](references/google-maps-key.md):
+   create the project, attach billing, enable the APIs, create and restrict
+   the key (§2–3), and set a daily quota (§5).
+2. Have them store it themselves, in their own terminal:
+   `node "${CLAUDE_SKILL_DIR}/scripts/key.mjs" set`. This saves it in the macOS
+   Keychain, Windows DPAPI, or the Linux Secret Service, typed at a hidden
+   prompt. The command refuses to run without a terminal, so you cannot run it
+   for them.
+3. Rerun `key.mjs status` to confirm, then continue.
+
+The key never passes through you:
+
+- Do not ask for it in chat.
+- Do not run a command that contains it.
+- Do not write it to `trip.json`, `route.json`, `index.html`, or anything under
+  the skill directory.
+
+If the user pastes a key into chat, do not repeat or store it. Ask them to
+store it with `key.mjs set`, and to regenerate it in Google Cloud because the
+transcript holds a copy.
 
 ## Stage 1: write `PROJECT/trip.json`
 
@@ -151,7 +170,9 @@ Done means `qa/qa-report.json` has `"passed": true` **and** you opened
 - Crop 16:9 into 9:16. Render 9:16 natively (`--aspect 9:16`, 2160×3840 at 4K).
 - Interpolate flight longitudes linearly. Flights use great-circle `slerpLatLng`,
   which crosses the antimeridian correctly.
-- Write an API key into any project or skill file other than `PROJECT/.env`.
+- Ask for an API key in chat, run a command containing one, or write one into
+  any file. Keys reach the scripts only from the environment, the OS
+  credential store, or a user-created `PROJECT/.env`.
 - Report QA as passed without rerunning `qa.mjs` after the last change.
 
 ## Deliverables

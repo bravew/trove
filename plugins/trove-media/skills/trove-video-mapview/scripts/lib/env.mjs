@@ -2,19 +2,39 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { SECRET_NAMES, readFromCredentialStore } from './secrets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** Skill root: the directory holding SKILL.md, `scripts/`, `assets/`, and `references/`. */
 export const SKILL_ROOT = path.resolve(__dirname, '..', '..');
 
+/** Where each secret came from on the last `loadEnv` call: 'env', 'credential-store', or a .env path. */
+export const secretSources = {};
+
 /**
- * Load `.env` from the project directory, then the working directory, without
- * overriding environment variables that are already set.
+ * Resolve settings in this order, never overriding a value that is already set:
+ *   1. the process environment
+ *   2. the OS credential store (Google Maps keys only; see `scripts/key.mjs set`)
+ *   3. `.env` in the project directory, then in the working directory
  *
  * The skill install directory is never read: installed skills may be shared,
- * symlinked, or read-only, so secrets belong with the user's project.
+ * symlinked, or read-only, so secrets belong with the user, not the skill.
  */
-export function loadEnv(projectDir = process.cwd()) {
+export function loadEnv(projectDir = process.cwd(), { readSecret = readFromCredentialStore } = {}) {
+  for (const name of SECRET_NAMES) {
+    if (process.env[name]) {
+      secretSources[name] = 'env';
+      continue;
+    }
+    const stored = readSecret(name);
+    if (stored) {
+      process.env[name] = stored;
+      secretSources[name] = 'credential-store';
+    } else {
+      delete secretSources[name];
+    }
+  }
+
   const candidates = [
     path.join(path.resolve(projectDir), '.env'),
     path.join(process.cwd(), '.env'),
@@ -39,6 +59,7 @@ export function loadEnv(projectDir = process.cwd()) {
       }
       if (!(key in process.env) || process.env[key] === '') {
         process.env[key] = val;
+        if (SECRET_NAMES.includes(key)) secretSources[key] = envPath;
       }
     }
   }

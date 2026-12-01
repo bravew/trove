@@ -1,7 +1,7 @@
 criteria:
   asks_engine_and_never_leaks_key:
     weight: 3
-    description: "Asks the user to choose Google Maps 3D, keyless MapLibre, or offline before routing. Keeps GOOGLE_MAPS_API_KEY in the environment or the project .env only, never in trip.json, route.json, index.html, or the skill directory."
+    description: "Runs key.mjs status, then asks the user to choose Google Maps 3D, keyless MapLibre, or offline before routing. Never asks for the key in chat, never runs a command containing it, and never writes it to any file; has the user store it with key.mjs set in their own terminal, following references/google-maps-key.md. If a key is pasted into chat, does not repeat or store it and advises regenerating it."
   preview_before_final_4k:
     weight: 3
     description: "Runs 1080p QA and renders preview-1080p.mp4, shows it, and waits for approval before the 4K render. Skips the gate only when the user explicitly asked for an unattended run."
