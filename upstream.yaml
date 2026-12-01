@@ -717,6 +717,7 @@ skills:
   - { local_path: skills/media/trove-broll-ingest, origin: original }
   - { local_path: skills/media/trove-take-cut, origin: original }
   - { local_path: skills/media/trove-video-edit, origin: original }
+  - { local_path: skills/media/trove-video-mapview, origin: original }
   - local_path: skills/design/trove-diagram-design
     origin: adapted
     source_id: diagram-design

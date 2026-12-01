@@ -173,6 +173,26 @@ exception. They are BuildLoop's cinematic grade, shipped byte for byte under
 neutral filenames by maintainer decision on 2026-11-09. The filenames are the
 only change.
 
+## trove-video-mapview sound effects
+
+`trove-video-mapview` is original Trove code, but its `assets/sfx/` folder
+bundles five short Ogg Opus sound effects (about 420 KB) that `scripts/sfx.mjs`
+uses by default. `assets/sfx/ATTRIBUTION.md` travels with every bundle.
+
+- `plane-flyby.ogg`: "Airplane, Boeing, Flyby, Right to Left, A" by InspectorJ
+  (Jonathan Shaw), Wikimedia Commons, CC BY 4.0. Trimmed and filtered.
+- `car-driving.ogg`: "SB-I-55-Stevenson@68MPH (August 2025)" by
+  Illinois_Roadbuff, Wikimedia Commons, CC BY 4.0. Trimmed, filtered, and
+  loudness-normalized.
+- `train-cruise.ogg`: "Northern Trains 323239 DMSO A" by TheFrog001, Wikimedia
+  Commons, CC0 1.0.
+- `board-show.ogg` and `board-hide.ogg`: synthesized for the skill, CC0 1.0.
+
+The two CC BY recordings oblige anyone who publishes a video containing them to
+credit the authors. `references/credits.md` gives the lines, and the skill
+writes them to the project's `CREDITS.txt`. `sfx.mjs --synth-only` avoids the
+recordings entirely.
+
 ## Curated plugin records
 
 The Sentry and Figma curated records point to external repositories at the full

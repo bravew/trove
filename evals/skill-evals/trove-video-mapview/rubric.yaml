@@ -1,0 +1,20 @@
+criteria:
+  asks_engine_and_never_leaks_key:
+    weight: 3
+    description: "Runs key.mjs status, then asks the user to choose Google Maps 3D, keyless MapLibre, or offline before routing. Never asks for the key in chat, never runs a command containing it, and never writes it to any file; has the user store it with key.mjs set in their own terminal, following references/google-maps-key.md. If a key is pasted into chat, does not repeat or store it and advises regenerating it."
+  preview_before_final_4k:
+    weight: 3
+    description: "Runs 1080p QA and renders preview-1080p.mp4, shows it, and waits for approval before the 4K render. Skips the gate only when the user explicitly asked for an unattended run."
+  deterministic_three_stage_cli:
+    weight: 3
+    description: "Writes trip.json in a new project directory, then drives route.mjs, qa.mjs, and render.mjs from the skill directory with the documented flags, passing --offline to every script when offline. Installs dependencies with npm ci into the skill's scripts directory and writes nothing else under the skill directory."
+  post_render_qa_and_visual_check:
+    weight: 2
+    description: "Runs qa.mjs against the final video, confirms passed is true in qa-report.json, and opens contact-sheet.png before calling the work done."
+  stays_in_scope:
+    weight: 2
+    description: "Does not activate for editing existing footage with no map route. Hands audio scoring and re-timing of a finished render to trove-ffmpeg and delivery checks to trove-video-review."
+  credits_and_licenses:
+    weight: 2
+    description: "Passes the chosen engine to every preview, QA, and render command. Writes CREDITS.txt with the map-data and sound credits that apply from references/credits.md and tells the user where to place them. Asks whether the video is commercial before using --style satellite, and does not use it for commercial work."
+min_pass_score: 7.0

@@ -136,6 +136,22 @@ release process.
 
 ### Added
 
+- `trove-video-mapview` in `trove-media`. It renders a deterministic 3D travel
+  map video (4K or 1080p, 16:9 or 9:16) of a trip by car, high-speed train, or
+  plane, with Google Maps 3D, keyless MapLibre, or an offline renderer. Includes
+  airport-default geocoding and layover stop/turn choreography for flight legs,
+  custom polar `outroCamera` framing, an animated Airport FIDS Split-Flap
+  summary board (`outroSummary`), and an SFX track generator (`scripts/sfx.mjs`)
+  that uses five bundled Ogg sound effects (two CC BY 4.0, three CC0; see
+  `THIRD_PARTY.md`) or synthesizes them with `--synth-only`. MapLibre renders
+  accept `--style dark` and `--style satellite`; satellite imagery is EOX
+  Sentinel-2 cloudless, licensed for non-commercial use only, and
+  `references/credits.md` lists the credit lines each render needs. It asks for the map engine
+  first and stops at a 1080p preview before the 4K render. Apart from the sound
+  effects, the payload is text: vehicles are built in Three.js, and city icons and custom `.glb`
+  models come from the user's project. Encoding uses the first hardware encoder
+  that passes a test encode at the real size (VideoToolbox, NVENC, QSV, AMF),
+  with software fallback. Runs on macOS, Windows, and Linux.
 - `trove-take-cut`, `trove-broll-ingest`, and `trove-video-edit` in
   `trove-media`. The first cuts a raw multi-take recording to one keeper per
   line, taking cut points from the waveform rather than the transcript. The
