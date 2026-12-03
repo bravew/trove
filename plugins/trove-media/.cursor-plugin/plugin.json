@@ -11,7 +11,8 @@
     "./.agents/skills/trove-take-cut",
     "./.agents/skills/trove-broll-ingest",
     "./.agents/skills/trove-video-edit",
-    "./.agents/skills/trove-video-mapview"
+    "./.agents/skills/trove-video-mapview",
+    "./.agents/skills/trove-voice-dub"
   ],
   "logo": "assets/logo.svg"
 }

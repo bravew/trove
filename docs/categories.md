@@ -91,6 +91,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 | trove-video-edit | trove-media |
 | trove-video-mapview | trove-media |
 | trove-video-review | trove-media |
+| trove-voice-dub | trove-media |
 
 ### Engineering (`engineering`)
 
