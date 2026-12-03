@@ -41,6 +41,12 @@ Thumbs.db
 __pycache__/
 *.pyc
 
+# uv / Python tooling state from running a skill's scripts/pyproject.toml locally
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
 # Editor
 *.swp
 *.swo
