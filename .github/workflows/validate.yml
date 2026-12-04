@@ -65,6 +65,15 @@ jobs:
       - run: bun run validate
         name: Validate marketplace structure
 
+      # trove-voice-dub's Python suite runs real ffmpeg through uv; without
+      # these the bun test skips it with a warning.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        name: Install ffmpeg for media script tests
+
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          enable-cache: false
+
       - run: bun test tests
         name: Projection + workflow + delegation tests
 

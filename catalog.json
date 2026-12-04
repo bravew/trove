@@ -351,7 +351,8 @@
         "trove-take-cut",
         "trove-broll-ingest",
         "trove-video-edit",
-        "trove-video-mapview"
+        "trove-video-mapview",
+        "trove-voice-dub"
       ],
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media"
@@ -424,7 +425,8 @@
         "trove-take-cut",
         "trove-video-edit",
         "trove-video-mapview",
-        "trove-video-review"
+        "trove-video-review",
+        "trove-voice-dub"
       ]
     },
     {
@@ -1537,6 +1539,22 @@
         "codex",
         "agents",
         "gemini",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-voice-dub",
+      "plugin": "trove-media",
+      "categoryId": "designs-media",
+      "categoryLabel": "Designs & media",
+      "description": "Dub creator, explainer, and talking-head videos between English and Chinese, Japanese, Korean, or major European languages: stem separation, speaker diarization, word-level sentence re-segmentation, duration-budgeted translation, non-cloned synthetic or preset voices, consent-gated voice cloning, bounded timing alignment, ambient recovery, and measured QA. Exports a new multi-track MP4, a standalone language soundtrack, or an extra track appended to an existing video. Not for edits that involve no translation.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
         "copilot"
       ]
     },

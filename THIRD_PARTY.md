@@ -193,6 +193,21 @@ credit the authors. `references/credits.md` gives the lines, and the skill
 writes them to the project's `CREDITS.txt`. `sfx.mjs --synth-only` avoids the
 recordings entirely.
 
+## trove-voice-dub runtime packages and models
+
+`trove-voice-dub` is original Trove code and bundles no third-party files. Its
+`scripts/pyproject.toml` depends on Pillow (MIT-CMU) and edge-tts
+(LGPL-3.0-only AND MIT),
+which `uv` installs from PyPI. Other backends are fetched only when the user
+selects them, each into its own isolated `uv` environment, with model weights
+downloaded to the user's Hugging Face cache: Demucs (MIT), mlx-whisper and
+faster-whisper (MIT; Whisper weights MIT), mlx-audio (MIT), qwen-tts and the
+Qwen3-TTS weights (Apache-2.0), F5-TTS (MIT code; check the weight license
+before commercial use), and pyannote.audio (MIT code; its diarization models
+are gated behind Hugging Face terms the user accepts). edge-tts calls
+Microsoft's online speech service under Microsoft's terms. Trove redistributes
+none of these.
+
 ## Curated plugin records
 
 The Sentry and Figma curated records point to external repositories at the full

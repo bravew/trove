@@ -13,7 +13,10 @@
     "audio",
     "ffmpeg",
     "transcoding",
-    "editing"
+    "editing",
+    "dubbing",
+    "voiceover",
+    "subtitles"
   ],
   "category": "Designs & media",
   "skills": [
@@ -25,6 +28,7 @@
     "./.copilot/skills/trove-take-cut",
     "./.copilot/skills/trove-broll-ingest",
     "./.copilot/skills/trove-video-edit",
-    "./.copilot/skills/trove-video-mapview"
+    "./.copilot/skills/trove-video-mapview",
+    "./.copilot/skills/trove-voice-dub"
   ]
 }

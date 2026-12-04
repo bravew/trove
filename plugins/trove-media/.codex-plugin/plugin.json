@@ -8,7 +8,10 @@
     "audio",
     "ffmpeg",
     "transcoding",
-    "editing"
+    "editing",
+    "dubbing",
+    "voiceover",
+    "subtitles"
   ],
   "skills": "./skills/",
   "interface": {

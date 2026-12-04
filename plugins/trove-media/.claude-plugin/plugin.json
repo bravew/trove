@@ -14,6 +14,7 @@
     "./skills/trove-take-cut",
     "./skills/trove-broll-ingest",
     "./skills/trove-video-edit",
-    "./skills/trove-video-mapview"
+    "./skills/trove-video-mapview",
+    "./skills/trove-voice-dub"
   ]
 }

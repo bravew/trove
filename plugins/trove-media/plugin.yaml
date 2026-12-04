@@ -4,7 +4,7 @@ author:
   name: Trove Contributors
 homepage: https://github.com/bravew/trove
 license: MIT
-keywords: [media, video, audio, ffmpeg, transcoding, editing]
+keywords: [media, video, audio, ffmpeg, transcoding, editing, dubbing, voiceover, subtitles]
 category: designs-media
 logo: assets/logo.svg
 brandColor: "#7C3AED"
@@ -36,6 +36,9 @@ skills:
     platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-video-mapview
+    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    category: designs-media
+  - path: ./skills/trove-voice-dub
     platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
     category: designs-media
 
