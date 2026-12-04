@@ -67,8 +67,8 @@ Then confirm with the user before Stage 1. Do not pick silently.
    `--backend mlx-custom-voice` presets, or keyless `--backend edge-tts`
    anywhere (`zh-CN-YunjianNeural`, etc.). With confirmed permission, cloning
    uses Qwen3-TTS Base (`mlx-audio` on Apple Silicon, `qwen-tts` on CUDA) and
-   needs `--consent-confirmed` in Stage 4. The CLI refuses a cloning backend
-   without it.
+   needs `--consent-confirmed` on every Stage 4 run, `--only` patches
+   included. The CLI refuses a cloning backend without it.
 4. **Secrets** (only `HF_TOKEN`, for optional pyannote diarization): never ask
    for a key in chat, put it in a command, or write it to `dub.json` or the
    skill directory. Have the user run, in their own terminal,
@@ -103,6 +103,8 @@ uv run --project "[skill-dir]/scripts" voicedub prepare \
 
 In `full-dub`, `--separator auto` runs Demucs (`htdemucs`) so music and
 effects never bleed into speaker references. `--mode voiceover` skips ML.
+With `--separator voiceover`, nothing removes the original speech, so
+`full-dub` is downgraded to `voiceover` and `prepare` reports it in `warnings`.
 Writes `dub.json`, `audio/source.wav`, `audio/vocals.wav`, `audio/bgm.wav`,
 `speakers.json`, and initial speaker reference clips.
 

@@ -235,7 +235,7 @@ for job in cfg["jobs"]:
     ]
     if job.get("ref_text"):
         cmd.extend(["--ref_text", job["ref_text"]])
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, check=False, encoding="utf-8", errors="replace")
     if proc.returncode != 0 or not raw_file.exists():
         raise RuntimeError(f"f5-tts failed for {job['id']}: {(proc.stderr or proc.stdout)[-600:]}")
     generated.append({"id": job["id"]})
@@ -369,6 +369,8 @@ def _run_batched_cloning_worker(
                     kwargs["ref_text"] = job["ref_text"]
                 results = list(model.generate(**kwargs))
                 chunks = [np.asarray(getattr(r, "audio", r), dtype=np.float32).reshape(-1) for r in results]
+                if not results:
+                    raise RuntimeError(f"TTS produced empty output for {job['id']}")
                 sr = int(getattr(results[0], "sample_rate", None) or default_sr)
                 audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
                 sf.write(job["raw_out"], audio, sr)
@@ -399,6 +401,8 @@ def _run_batched_cloning_worker(
                     kwargs["instruct"] = job["instruct"]
                 results = list(model.generate_custom_voice(**kwargs))
                 chunks = [np.asarray(getattr(r, "audio", r), dtype=np.float32).reshape(-1) for r in results]
+                if not results:
+                    raise RuntimeError(f"TTS produced empty output for {job['id']}")
                 sr = int(getattr(results[0], "sample_rate", None) or default_sr)
                 audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
                 sf.write(job["raw_out"], audio, sr)
@@ -459,6 +463,8 @@ def _run_voice_design_batch(
                     )
                 )
                 chunks = [np.asarray(getattr(it, "audio", it), dtype=np.float32).reshape(-1) for it in results]
+                if not results:
+                    raise RuntimeError(f"Voice design produced empty output for {r['out']}")
                 sr = int(getattr(results[0], "sample_rate", None) or vd_sr)
                 audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
                 Path(r["out"]).parent.mkdir(parents=True, exist_ok=True)
@@ -477,6 +483,8 @@ def _run_voice_design_batch(
                 )
             )
             chunks = [np.asarray(getattr(it, "audio", it), dtype=np.float32).reshape(-1) for it in results]
+            if not results:
+                raise RuntimeError(f"TTS produced empty output for {job['id']}")
             sr = int(getattr(results[0], "sample_rate", None) or base_sr)
             audio = np.concatenate(chunks) if len(chunks) > 1 else chunks[0]
             sf.write(job["raw_out"], audio, sr)
@@ -529,13 +537,11 @@ def run_tts(
     hw = detect_hardware()
     backends = hw["backends"]
 
-    if consent_confirmed and not dub_cfg.get("voice_cloning_consent"):
-        dub_cfg["voice_cloning_consent"] = True
-        save_json(proj / "dub.json", dub_cfg)
-
+    # Consent authorizes this invocation only. dub.json keeps an audit record,
+    # but a stored flag never licenses a later run (including --only patches).
     chosen = backend
     if chosen == "auto":
-        if dub_cfg.get("voice_cloning_consent"):
+        if consent_confirmed:
             if hw.get("is_apple_silicon") and (backends.get("mlx_audio") or uv_available()):
                 chosen = "mlx-audio"
             elif hw.get("cuda_available") and (backends.get("qwen_tts") or uv_available()):
@@ -553,12 +559,15 @@ def run_tts(
                 "No TTS backend available. Install edge-tts or local ML extras, or pass --backend mock."
             )
 
-    if chosen in CLONING_BACKENDS and not dub_cfg.get("voice_cloning_consent"):
+    if chosen in CLONING_BACKENDS and not consent_confirmed:
         raise PermissionError(
             f"Voice cloning backend '{chosen}' requires explicit user consent. "
             "Confirm the user has rights/permission to clone the speaker's voice and pass --consent-confirmed, "
             "or use '--backend edge-tts' (non-cloned)."
         )
+    if chosen in CLONING_BACKENDS and not dub_cfg.get("voice_cloning_consent"):
+        dub_cfg["voice_cloning_consent"] = True  # audit record of a consented cloning run
+        save_json(proj / "dub.json", dub_cfg)
 
     chosen_model = model
     if not chosen_model:

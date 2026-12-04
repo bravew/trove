@@ -149,7 +149,7 @@ release process.
   synthetic voice on Apple Silicon (`mlx-voice-design`), presets, or keyless
   `edge-tts`. Heavy ML packages and models are not bundled: each backend runs
   in an isolated `uv` worker and downloads on first use. Keys go through the OS
-  credential store, never chat. The 28-test Python suite lives in
+  credential store, never chat. The Python suite lives in
   `tests/python/trove-voice-dub/` and runs in CI, which now installs ffmpeg and
   uv for it. `.venv`, `.pytest_cache`, `.ruff_cache`, and `*.egg-info` are no
   longer copied into skill bundles.

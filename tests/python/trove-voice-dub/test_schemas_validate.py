@@ -75,3 +75,43 @@ def test_validate_errors_on_empty_target_text(tmp_path: Path) -> None:
     _setup_project(tmp_path, "   ")
     with pytest.raises(ValueError, match="empty target_text"):
         run_validate(project_dir=tmp_path)
+
+
+def test_srt_cue_numbers_stay_contiguous_when_a_segment_is_empty(tmp_path: Path) -> None:
+    from voicedub.audio_utils import write_srt
+
+    out = write_srt(
+        [
+            {"start": 0.0, "end": 1.0, "text": "a"},
+            {"start": 1.0, "end": 2.0, "text": "  "},
+            {"start": 2.0, "end": 3.0, "text": "c"},
+        ],
+        tmp_path / "x.srt",
+    )
+    blocks = out.read_text(encoding="utf-8").strip().split("\n\n")
+    assert [b.splitlines()[0] for b in blocks] == ["1", "2"]
+
+
+def test_validate_rejects_a_translation_left_over_from_an_earlier_asr_run(tmp_path: Path) -> None:
+    save_json(tmp_path / "dub.json", {"target_language": "es"})
+    save_json(
+        tmp_path / "transcript.json",
+        {"segments": [{"id": "seg_001", "start": 4.0, "end": 6.0, "text": "New sentence."}]},
+    )
+    save_json(
+        tmp_path / "translation.json",
+        {
+            "target_language": "es",
+            "segments": [
+                {
+                    "id": "seg_001",
+                    "start": 0.5,
+                    "end": 2.0,
+                    "source_text": "Old sentence.",
+                    "target_text": "Frase vieja.",
+                }
+            ],
+        },
+    )
+    with pytest.raises(ValueError, match="no longer matches transcript.json"):
+        run_validate(project_dir=tmp_path)

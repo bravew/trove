@@ -41,14 +41,15 @@ def _read_credential_store(name: str) -> str | None:
             proc = subprocess.run(
                 ["security", "find-generic-password", "-s", CREDENTIAL_SERVICE, "-a", name, "-w"],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=5,
             )
             if proc.returncode == 0:
                 val = proc.stdout.strip()
                 return val or None
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             return None
     elif system == "Windows":
         file = _windows_secret_path(name)
@@ -64,7 +65,8 @@ def _read_credential_store(name: str) -> str | None:
             proc = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-Command", script],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 env={**os.environ, "VOICEDUB_SECRET_FILE": str(file)},
                 timeout=10,
@@ -72,30 +74,39 @@ def _read_credential_store(name: str) -> str | None:
             if proc.returncode == 0:
                 val = proc.stdout.strip()
                 return val or None
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             return None
     else:
         try:
             proc = subprocess.run(
                 ["secret-tool", "lookup", "service", CREDENTIAL_SERVICE, "account", name],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
                 timeout=5,
             )
             if proc.returncode == 0:
                 val = proc.stdout.strip()
                 return val or None
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             return None
     return None
+
+
+def _read_dotenv_text(env_path: Path) -> str:
+    """Decode a .env file, honoring the BOMs Windows editors and PowerShell write."""
+    raw = env_path.read_bytes()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    return raw.decode("utf-8-sig", errors="replace")
 
 
 def _parse_dotenv(env_path: Path) -> dict[str, str]:
     parsed: dict[str, str] = {}
     if not env_path.is_file():
         return parsed
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+    for raw_line in _read_dotenv_text(env_path).splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -104,8 +115,14 @@ def _parse_dotenv(env_path: Path) -> dict[str, str]:
         key, val = line.split("=", 1)
         key = key.strip()
         val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
-            val = val[1:-1]
+        if len(val) >= 2 and val[0] in ('"', "'") and val[0] in val[1:]:
+            # Quoted value: keep everything inside the quotes, drop any trailing comment.
+            val = val[1 : val.index(val[0], 1)]
+        else:
+            # Unquoted value: ` #` starts an inline comment, as in shell and python-dotenv.
+            hash_at = val.find(" #")
+            if hash_at != -1:
+                val = val[:hash_at].rstrip()
         if key:
             parsed[key] = val
     return parsed
@@ -120,7 +137,8 @@ def _env_file_warnings(env_path: Path) -> list[str]:
         in_repo = subprocess.run(
             ["git", "-C", str(parent), "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=5,
         )
@@ -135,7 +153,7 @@ def _env_file_warnings(env_path: Path) -> list[str]:
                 warnings.append(
                     f"{env_path} is inside a git repository and is NOT ignored. Add '.env' to .gitignore before committing."
                 )
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         pass
 
     if platform.system() != "Windows":
@@ -258,7 +276,7 @@ def set_key(name: str) -> int:
                 check=False,
             )
             rc = res.returncode
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             print(
                 "secret-tool not found. Install libsecret-tools or export the key in your shell profile.",
                 file=sys.stderr,
@@ -290,11 +308,14 @@ def delete_key(name: str) -> int:
         ok = res.returncode == 0
     elif system == "Windows":
         file = _windows_secret_path(name)
-        if file.exists():
+        try:
             file.unlink()
             ok = True
-        else:
+        except FileNotFoundError:
             ok = False
+        except OSError as exc:
+            print(f"Could not delete {name}: {exc}", file=sys.stderr)
+            return 1
     else:
         try:
             res = subprocess.run(
@@ -303,7 +324,7 @@ def delete_key(name: str) -> int:
                 check=False,
             )
             ok = res.returncode == 0
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             ok = False
 
     print(f"Deleted {name}." if ok else f"No stored entry found for {name}.")

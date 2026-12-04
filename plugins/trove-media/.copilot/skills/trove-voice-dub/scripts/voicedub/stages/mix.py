@@ -7,6 +7,7 @@ import math
 import os
 import shutil
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +90,34 @@ def _audio_codec_args(out_path: Path) -> list[str]:
     return ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
 
 
-def _read_pcm16_interleaved(path: Path) -> tuple[int, int, list[int]]:
+# Containers that hold the copied video plus a new dubbed track. Anything else
+# (avi, flv, ...) defaults to Matroska, which accepts every codec we copy.
+_TRACK_CONTAINERS = (".mp4", ".m4v", ".mov", ".mkv", ".webm")
+_MOV_FAMILY = (".mp4", ".m4v", ".mov", ".m4a")
+
+
+def _subtitle_codec(out_path: Path) -> str:
+    """Soft-subtitle codec the output container accepts (mov_text is MP4-only)."""
+    ext = out_path.suffix.lower()
+    if ext in (".mkv", ".mka"):
+        return "srt"
+    if ext == ".webm":
+        return "webvtt"
+    return "mov_text"
+
+
+def _track_audio_codec(out_path: Path) -> tuple[str, str]:
+    """(codec, bitrate) for a dubbed track muxed next to video; WebM forbids AAC."""
+    if out_path.suffix.lower() == ".webm":
+        return "libopus", "128k"
+    return "aac", "192k"
+
+
+def _movflags(out_path: Path) -> list[str]:
+    return ["-movflags", "+faststart"] if out_path.suffix.lower() in _MOV_FAMILY else []
+
+
+def _read_pcm16_interleaved(path: Path) -> tuple[int, int, array.array]:
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
         ch = wf.getnchannels()
@@ -99,12 +127,16 @@ def _read_pcm16_interleaved(path: Path) -> tuple[int, int, list[int]]:
         raise ValueError(f"Expected 16-bit PCM WAV at {path}, got {sw} bytes")
     arr = array.array("h")
     arr.frombytes(raw)
-    return sr, ch, list(arr)
+    # Keep the compact int16 array: list(arr) costs ~18x the memory.
+    return sr, ch, arr
 
 
-def _write_pcm16_interleaved(path: Path, samples: list[int], sr: int, ch: int) -> None:
+def _write_pcm16_interleaved(path: Path, samples: Sequence[int], sr: int, ch: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    arr = array.array("h", (max(-32768, min(32767, int(round(x)))) for x in samples))
+    if isinstance(samples, array.array) and samples.typecode == "h":
+        arr = samples
+    else:
+        arr = array.array("h", (max(-32768, min(32767, int(round(x)))) for x in samples))
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(ch)
         wf.setsampwidth(2)
@@ -112,7 +144,7 @@ def _write_pcm16_interleaved(path: Path, samples: list[int], sr: int, ch: int) -
         wf.writeframes(arr.tobytes())
 
 
-def _rms_dbfs_interleaved(samples: list[int], i0: int, i1: int) -> float:
+def _rms_dbfs_interleaved(samples: Sequence[int], i0: int, i1: int) -> float:
     if i1 <= i0:
         return -120.0
     sq = 0.0
@@ -231,7 +263,7 @@ def recover_ambient_bed(
     room_frames = max(1, len(room_slice) // ch)
     room_db = _rms_dbfs_interleaved(room_slice, 0, len(room_slice))
 
-    out_pcm = list(bgm_pcm[: total_frames * ch])
+    out_pcm = bgm_pcm[: total_frames * ch]
     bgm_overall_db = _rms_dbfs_interleaved(out_pcm, 0, len(out_pcm))
     if bgm_overall_db < -42.0 and room_frames > 0:
         # Keep continuous ambient bed gentle under speech (attenuated -4 dB and capped <= -42 dBFS)
@@ -424,7 +456,8 @@ def run_mix(
             raise ValueError(
                 "output_mode='add-track' requires a video source; use --output-mode audio-track for audio-only media."
             )
-        default_ext = source_video.suffix if source_video.suffix else ".mp4"
+        src_ext = source_video.suffix.lower()
+        default_ext = src_ext if src_ext in _TRACK_CONTAINERS else ".mkv"
         target_out = (
             Path(out_path)
             if out_path
@@ -442,15 +475,16 @@ def run_mix(
         n_existing_s = int(media_info.get("subtitle_count") or 0)
         inputs = ["-i", str(source_video), "-i", str(mix_wav)]
         maps = ["-map", "0:v", "-map", "0:a?", "-map", "1:a:0", "-map", "0:s?"]
+        track_codec, track_bitrate = _track_audio_codec(target_out)
         codec_args = [
             "-c:v",
             "copy",
             "-c:a",
             "copy",
             f"-c:a:{n_existing_a}",
-            "aac",
+            track_codec,
             f"-b:a:{n_existing_a}",
-            "192k",
+            track_bitrate,
         ]
         meta_args = [
             f"-metadata:s:a:{n_existing_a}",
@@ -469,7 +503,7 @@ def run_mix(
         if subtitles == "soft" and has_srt:
             inputs.extend(["-i", str(target_srt)])
             maps.extend(["-map", "2:0"])
-            sub_codec = "srt" if target_out.suffix.lower() == ".mkv" else "mov_text"
+            sub_codec = _subtitle_codec(target_out)
             sub_args = [
                 "-c:s",
                 "copy",
@@ -484,11 +518,7 @@ def run_mix(
         else:
             sub_args = ["-c:s", "copy"] if n_existing_s > 0 else []
 
-        mov_args = (
-            ["-movflags", "+faststart"]
-            if target_out.suffix.lower() in (".mp4", ".m4v", ".mov", ".m4a")
-            else []
-        )
+        mov_args = _movflags(target_out)
         try:
             run_ffmpeg(
                 [
@@ -512,6 +542,7 @@ def run_mix(
     else:
         target_out = Path(out_path) if out_path else (proj / "out.mp4")
         target_out.parent.mkdir(parents=True, exist_ok=True)
+        track_codec, track_bitrate = _track_audio_codec(target_out)
         inputs = ["-i", str(source_video), "-i", str(mix_wav)]
         maps = ["-map", "0:v:0", "-map", "1:a:0"]
         audio_meta = [
@@ -556,7 +587,7 @@ def run_mix(
             video_args = ["-c:v", "copy"]
             sub_args = [
                 "-c:s",
-                "mov_text",
+                _subtitle_codec(target_out),
                 "-metadata:s:s:0",
                 f"language={tgt_iso3}",
                 "-metadata:s:s:0",
@@ -573,13 +604,12 @@ def run_mix(
                 *maps,
                 *video_args,
                 "-c:a",
-                "aac",
+                track_codec,
                 "-b:a",
-                "192k",
+                track_bitrate,
                 *audio_meta,
                 *sub_args,
-                "-movflags",
-                "+faststart",
+                *_movflags(target_out),
                 str(target_out),
             ]
         )

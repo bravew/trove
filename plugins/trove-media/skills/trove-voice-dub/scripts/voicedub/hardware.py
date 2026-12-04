@@ -36,8 +36,10 @@ def _has_module(name: str) -> bool:
 
 def _run_version(cmd: list[str]) -> str | None:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=5)
-    except OSError:
+        proc = subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
@@ -52,11 +54,12 @@ def _ffmpeg_has_filter(ffmpeg_bin: str | None, filter_name: str) -> bool:
         proc = subprocess.run(
             [ffmpeg_bin, "-hide_banner", "-filters"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
             timeout=5,
         )
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return False
     if proc.returncode != 0:
         return False

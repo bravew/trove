@@ -48,3 +48,62 @@ def test_set_and_delete_key_refuse_non_tty(monkeypatch) -> None:
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     assert set_key("HF_TOKEN") == 2
     assert delete_key("HF_TOKEN") == 2
+
+
+def test_dotenv_handles_bom_utf16_and_inline_comments(tmp_path: Path) -> None:
+    from voicedub.secrets import _parse_dotenv
+
+    bom = tmp_path / "bom.env"
+    bom.write_bytes("HF_TOKEN=hf_bom1234\n".encode("utf-8-sig"))
+    assert _parse_dotenv(bom) == {"HF_TOKEN": "hf_bom1234"}
+
+    utf16 = tmp_path / "utf16.env"  # what PowerShell 5.1 `>` writes
+    utf16.write_bytes("HF_TOKEN=hf_wide5678\r\n".encode("utf-16"))
+    assert _parse_dotenv(utf16) == {"HF_TOKEN": "hf_wide5678"}
+
+    comments = tmp_path / "comments.env"
+    comments.write_text(
+        'OPENAI_API_KEY=sk-abc # personal key\nHF_TOKEN="hf_x#y" # quoted\nGEMINI_API_KEY=g#1\n',
+        encoding="utf-8",
+    )
+    assert _parse_dotenv(comments) == {
+        "OPENAI_API_KEY": "sk-abc",
+        "HF_TOKEN": "hf_x#y",
+        "GEMINI_API_KEY": "g#1",
+    }
+
+
+def test_credential_store_and_version_probe_timeouts_degrade_to_none(monkeypatch) -> None:
+    import subprocess
+
+    from voicedub import hardware, secrets
+
+    def hang(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 5))
+
+    monkeypatch.setattr(subprocess, "run", hang)
+    for system in ("Darwin", "Linux"):
+        monkeypatch.setattr(secrets.platform, "system", lambda system=system: system)
+        assert secrets._read_credential_store("HF_TOKEN") is None
+    assert hardware._run_version(["nvidia-smi"]) is None
+    assert hardware._ffmpeg_has_filter("ffmpeg", "rubberband") is False
+
+
+def test_ml_workers_never_inherit_managed_api_keys(monkeypatch) -> None:
+    from voicedub.runners import worker_env
+    from voicedub.secrets import SECRET_NAMES
+
+    for name in SECRET_NAMES:
+        monkeypatch.setenv(name, "secret-value")
+    monkeypatch.setenv("VIRTUAL_ENV", "/some/venv")
+    monkeypatch.setenv("VOICEDUB_KEEP_ME", "1")
+    env = worker_env()
+    assert not set(SECRET_NAMES) & set(env)
+    assert "VIRTUAL_ENV" not in env
+    assert env["VOICEDUB_KEEP_ME"] == "1"
+
+
+def test_pyannote_worker_is_pinned_below_4() -> None:
+    from voicedub.runners import ML_BACKEND_SPECS
+
+    assert ML_BACKEND_SPECS["pyannote"] == ["pyannote.audio>=3.3.0,<4"]

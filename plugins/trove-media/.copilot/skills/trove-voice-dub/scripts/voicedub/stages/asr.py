@@ -781,7 +781,8 @@ def run_asr(
 
     vocals_wav = proj / "audio" / "vocals.wav"
     vocals_16k = proj / "audio" / "vocals-16k.wav"
-    if not vocals_16k.exists():
+    # prepare rewrites vocals.wav on every run; rebuild the cache when it is older.
+    if not vocals_16k.exists() or vocals_16k.stat().st_mtime_ns < vocals_wav.stat().st_mtime_ns:
         convert_to_wav(vocals_wav, vocals_16k, sample_rate=16000, channels=1)
 
     chosen = backend

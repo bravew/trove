@@ -13,7 +13,7 @@ from typing import Any
 
 from ..audio_utils import convert_to_wav, extract_wav, probe_media, read_wav_mono, write_wav
 from ..hardware import detect_hardware, recommend_tier
-from ..runners import run_isolated_python, uv_available
+from ..runners import TEXT_IO, run_isolated_python, uv_available, worker_env
 from ..schemas import DubConfig, save_json
 from ..secrets import load_env
 
@@ -74,7 +74,10 @@ from pyannote.audio import Pipeline
 
 in_path, out_path = sys.argv[1], sys.argv[2]
 cfg = json.loads(Path(in_path).read_text(encoding="utf-8"))
-pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=cfg["hf_token"])
+try:
+    pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", token=cfg["hf_token"])
+except TypeError:  # pyannote.audio 3.x
+    pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=cfg["hf_token"])
 if cfg["device"] == "cuda" and torch.cuda.is_available():
     pipeline.to(torch.device("cuda"))
 elif cfg["device"] == "mps" and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
@@ -82,7 +85,8 @@ elif cfg["device"] == "mps" and getattr(torch.backends, "mps", None) and torch.b
 kwargs = {}
 if cfg.get("num_speakers"):
     kwargs["num_speakers"] = int(cfg["num_speakers"])
-diarization = pipeline(cfg["vocals_wav"], **kwargs)
+output = pipeline(cfg["vocals_wav"], **kwargs)
+diarization = getattr(output, "speaker_diarization", output)
 turns = []
 for turn, _, speaker in diarization.itertracks(yield_label=True):
     if turn.end - turn.start < 0.2:
@@ -127,10 +131,11 @@ def _separate_with_demucs(
                 tmpdir,
                 str(source_wav),
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            run_kw: dict[str, Any] = {"capture_output": True, "check": False, "env": worker_env(), **TEXT_IO}
+            proc = subprocess.run(cmd, **run_kw)
             if proc.returncode != 0 and device == "mps":
                 cmd[cmd.index("mps")] = "cpu"
-                proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                proc = subprocess.run(cmd, **run_kw)
             if proc.returncode != 0:
                 raise RuntimeError(f"Demucs failed (rc={proc.returncode}): {proc.stderr[-600:]}")
             stem_dir = tmp / "htdemucs" / source_wav.stem
@@ -168,8 +173,15 @@ def _energy_vad_turns(
     min_speech_sec: float = 0.25,
     merge_gap_sec: float = 0.30,
 ) -> list[dict[str, Any]]:
-    """Energy-based VAD + optional spectral-brightness clustering (keyless fallback)."""
-    sr, samples = read_wav_mono(vocals_wav)
+    """Energy-based VAD + optional spectral-brightness clustering (keyless fallback).
+
+    Works on a 16 kHz mono copy: a 48 kHz stereo stem read in full would need
+    six times the memory, and speech energy needs nothing above 8 kHz.
+    """
+    with tempfile.TemporaryDirectory(prefix="voicedub-vad-") as tmpdir:
+        vad_wav = Path(tmpdir) / "vad-16k.wav"
+        convert_to_wav(vocals_wav, vad_wav, sample_rate=16000, channels=1)
+        sr, samples = read_wav_mono(vad_wav)
     if not samples:
         return []
 
@@ -273,13 +285,18 @@ def _diarize_pyannote(
         from pyannote.audio import Pipeline  # type: ignore
         import torch  # type: ignore
 
-        pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=token)
+        try:
+            pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", token=token)
+        except TypeError:  # pyannote.audio 3.x
+            pipeline = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=token)
         if device in ("cuda", "mps"):
             pipeline.to(torch.device(device))
         kwargs: dict[str, Any] = {}
         if num_speakers and num_speakers > 0:
             kwargs["num_speakers"] = num_speakers
-        diarization = pipeline(str(vocals_wav), **kwargs)
+        output = pipeline(str(vocals_wav), **kwargs)
+        # 4.x wraps the Annotation in a DiarizeOutput; 3.x returns it directly.
+        diarization = getattr(output, "speaker_diarization", output)
         turns: list[dict[str, Any]] = []
         for turn, _, speaker in diarization.itertracks(yield_label=True):
             if turn.end - turn.start < 0.2:
@@ -391,6 +408,7 @@ def run_prepare(
     extract_wav(input_media, source_16k, sample_rate=16000, channels=1)
 
     backends = hw["backends"]
+    warnings: list[str] = []
     chosen_sep = separator
     if chosen_sep == "auto":
         chosen_sep = (
@@ -405,7 +423,14 @@ def run_prepare(
     else:
         shutil.copy2(source_wav, vocals_wav)
         shutil.copy2(source_wav, bgm_wav)
-        effective_mode = "voiceover" if mode == "full-dub" and separator == "auto" else mode
+        # Without separation bgm.wav is the full original mix, so a full-dub
+        # filter would leave the original voices audible under the dub.
+        effective_mode = "voiceover" if mode == "full-dub" else mode
+        if effective_mode != mode:
+            warnings.append(
+                "No stem separation ran (separator='voiceover'), so mode 'full-dub' was "
+                "downgraded to 'voiceover': the original speech is ducked, not removed."
+            )
 
     chosen_diarizer = diarizer
     if chosen_diarizer == "auto":
@@ -415,7 +440,14 @@ def run_prepare(
             chosen_diarizer = "energy"
 
     if chosen_diarizer == "pyannote":
-        turns = _diarize_pyannote(vocals_wav, hw, num_speakers=speakers)
+        try:
+            turns = _diarize_pyannote(vocals_wav, hw, num_speakers=speakers)
+        except Exception as exc:  # noqa: BLE001 - any backend failure falls back when auto chose it
+            if diarizer != "auto":
+                raise
+            warnings.append(f"pyannote diarization failed, fell back to energy VAD: {exc}"[:600])
+            chosen_diarizer = "energy"
+            turns = _energy_vad_turns(vocals_wav, num_speakers=speakers or 1)
     else:
         turns = _energy_vad_turns(vocals_wav, num_speakers=speakers or 1)
 
@@ -445,4 +477,5 @@ def run_prepare(
         "dub_config": cfg.to_dict(),
         "speakers_count": len(speaker_entries),
         "turns_count": len(turns),
+        "warnings": warnings,
     }

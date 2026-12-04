@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ def run_ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.Completed
     """Execute ffmpeg with standard non-interactive flags."""
     ffmpeg = _require_bin("ffmpeg")
     cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", *args]
-    proc = subprocess.run(cmd, capture_output=capture, text=True, check=False)
+    proc = subprocess.run(cmd, capture_output=capture, check=False, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         raise RuntimeError(f"ffmpeg failed (rc={proc.returncode}): {detail[-800:]}")
@@ -52,8 +53,9 @@ def probe_media(media_path: str | Path) -> dict[str, Any]:
             str(p),
         ],
         capture_output=True,
-        text=True,
         check=False,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         raise RuntimeError(f"ffprobe failed on {p}: {proc.stderr.strip()}")
@@ -155,8 +157,12 @@ def convert_to_wav(
     return extract_wav(input_path, out_wav, sample_rate=sample_rate, channels=channels)
 
 
-def read_wav_mono(path: str | Path) -> tuple[int, list[float]]:
-    """Read a PCM16 WAV file as normalized mono float samples in [-1.0, 1.0]."""
+def read_wav_mono(path: str | Path) -> tuple[int, array.array]:
+    """Read a PCM16 WAV file as normalized mono float samples in [-1.0, 1.0].
+
+    Returns a compact `array('f')` (4 bytes per sample). A Python list of floats
+    costs about 32 bytes per sample, which is gigabytes for a long video.
+    """
     with wave.open(str(path), "rb") as wf:
         channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
@@ -169,19 +175,19 @@ def read_wav_mono(path: str | Path) -> tuple[int, list[float]]:
 
     arr = array.array("h")
     arr.frombytes(raw)
+    del raw
     if channels == 1:
-        return sr, [s / 32768.0 for s in arr]
+        inv = 1.0 / 32768.0
+        return sr, array.array("f", (s * inv for s in arr))
 
-    mono: list[float] = []
     inv = 1.0 / (32768.0 * channels)
-    for i in range(0, len(arr), channels):
-        mono.append(sum(arr[i : i + channels]) * inv)
-    return sr, mono
+    lanes = [arr[c::channels] for c in range(channels)]
+    return sr, array.array("f", (sum(frame) * inv for frame in zip(*lanes)))
 
 
 def write_wav(
     path: str | Path,
-    samples: list[float],
+    samples: Sequence[float],
     *,
     sample_rate: int = 48000,
     channels: int = 1,
@@ -252,7 +258,7 @@ def trim_silence_wav(
 
 
 def compress_internal_silences(
-    samples: list[float],
+    samples: Sequence[float],
     sr: int,
     target_reduction_sec: float,
     *,
@@ -344,7 +350,7 @@ def compress_internal_silences(
 
 
 def normalize_and_gain_samples(
-    samples: list[float],
+    samples: Sequence[float],
     *,
     target_dbfs: float = -20.0,
     rel_gain_db: float = 0.0,
@@ -385,7 +391,7 @@ def compute_rms_envelope(path: str | Path, *, bins: int = 800) -> list[float]:
     return env
 
 
-def slice_rms_dbfs(samples: list[float], sr: int, start_sec: float, end_sec: float) -> float:
+def slice_rms_dbfs(samples: Sequence[float], sr: int, start_sec: float, end_sec: float) -> float:
     """Return RMS energy in dBFS for a time range in a mono sample buffer."""
     i0 = max(0, int(round(start_sec * sr)))
     i1 = min(len(samples), int(round(end_sec * sr)))
@@ -497,12 +503,13 @@ def write_srt(
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
-    for idx, seg in enumerate(segments, start=1):
+    for seg in segments:
         text = str(seg.get(text_key) or "").strip()
         if not text:
             continue
         start = format_srt_timestamp(float(seg[start_key]))
         end = format_srt_timestamp(float(seg[end_key]))
-        lines.append(f"{idx}\n{start} --> {end}\n{text}\n")
+        # Number written cues, not input rows: SRT cue numbers must be contiguous.
+        lines.append(f"{len(lines) + 1}\n{start} --> {end}\n{text}\n")
     out.write_text("\n".join(lines), encoding="utf-8")
     return out

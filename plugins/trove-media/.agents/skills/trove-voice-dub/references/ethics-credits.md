@@ -2,10 +2,11 @@
 
 ## Voice Cloning Consent Gate
 
-VoiceDub enforces an explicit consent check (`voice_cloning_consent` in `dub.json` / `--consent-confirmed` in `voicedub tts`) whenever a real-speaker voice-cloning backend (`mlx-audio`, `qwen-tts`, `f5-tts`, `chatterbox`) is selected:
+VoiceDub requires `--consent-confirmed` on every `voicedub tts` run, including `--only` patches, whenever a real-speaker voice-cloning backend (`mlx-audio`, `qwen-tts`, `f5-tts`, `chatterbox`) is selected:
 
 - Only clone voices when the user owns the content, has explicit speaker permission, or is dubbing licensed/synthetic characters.
 - Never bypass or auto-confirm consent on behalf of the user.
+- `voice_cloning_consent` in `dub.json` is an audit record of a consented run. It does not authorize later runs, and setting it by hand does nothing.
 - When consent is absent or uncertain (e.g., dubbing third-party creator videos), use consent-safe non-cloned backends: `--backend mlx-voice-design` (synthetic VoiceDesign ref -> Base consistency pass), `--backend mlx-custom-voice`, or `--backend edge-tts`.
 
 ## Disclosure & Credits (`PROJECT/CREDITS.txt`)

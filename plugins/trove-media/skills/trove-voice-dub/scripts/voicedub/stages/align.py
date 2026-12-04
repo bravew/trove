@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 from pathlib import Path
 from typing import Any
 
@@ -99,7 +100,9 @@ def compute_slot_plan(
         target_text = str(seg.get("target_text") or "")
 
         if needed_tempo <= max_tempo:
-            applied_tempo = max(min_tempo, needed_tempo)
+            # The clip is longer than its slot, so it is never slowed down: when
+            # the borrowed pause already fits it (needed_tempo < 1), play it at 1x.
+            applied_tempo = max(1.0, needed_tempo)
             status = "ok"
             rec_chars = None
         else:
@@ -161,101 +164,110 @@ def run_align(
     aligned_dir = proj / "segments_aligned"
     aligned_dir.mkdir(parents=True, exist_ok=True)
 
-    raw_durations: dict[str, float] = {}
-    pre_stretch_paths: dict[str, Path] = {}
     temp_pre_paths: list[Path] = []
-    silence_trimmed: dict[str, float] = {}
+    try:
+        raw_durations: dict[str, float] = {}
+        pre_stretch_paths: dict[str, Path] = {}
+        silence_trimmed: dict[str, float] = {}
 
-    for i, seg in enumerate(ordered_segs):
-        sid = seg["id"]
-        entry = tts_by_id.get(sid)
-        if not entry:
-            raise KeyError(f"Missing synthesized clip for '{sid}' in tts-manifest.json")
-        clip_path = proj / entry["audio_path"]
-        raw_dur = wav_duration(clip_path)
+        for i, seg in enumerate(ordered_segs):
+            sid = seg["id"]
+            entry = tts_by_id.get(sid)
+            if not entry:
+                raise KeyError(f"Missing synthesized clip for '{sid}' in tts-manifest.json")
+            clip_path = proj / entry["audio_path"]
+            raw_dur = wav_duration(clip_path)
 
-        _, _, effective_slot, _ = _slot_limits(
+            _, _, effective_slot, _ = _slot_limits(
+                ordered_segs,
+                i,
+                total_duration_sec=total_dur,
+                max_borrow_sec=eff_max_borrow,
+                min_gap_sec=eff_min_gap,
+            )
+            if raw_dur > effective_slot:
+                clip_sr, clip_samples = read_wav_mono(clip_path)
+                compressed_samples, reduced_sec = compress_internal_silences(
+                    clip_samples, clip_sr, raw_dur - effective_slot
+                )
+                if reduced_sec > 0.01:
+                    pre_path = aligned_dir / f"{sid}_pre.wav"
+                    write_wav(pre_path, compressed_samples, sample_rate=clip_sr, channels=1)
+                    temp_pre_paths.append(pre_path)
+                    pre_stretch_paths[sid] = pre_path
+                    raw_durations[sid] = len(compressed_samples) / float(clip_sr)
+                    silence_trimmed[sid] = round(reduced_sec, 4)
+                    continue
+
+            pre_stretch_paths[sid] = clip_path
+            raw_durations[sid] = raw_dur
+            silence_trimmed[sid] = 0.0
+
+        plan = compute_slot_plan(
             ordered_segs,
-            i,
+            raw_durations,
             total_duration_sec=total_dur,
+            min_tempo=eff_min_tempo,
+            max_tempo=eff_max_tempo,
             max_borrow_sec=eff_max_borrow,
             min_gap_sec=eff_min_gap,
         )
-        if raw_dur > effective_slot:
-            clip_sr, clip_samples = read_wav_mono(clip_path)
-            compressed_samples, reduced_sec = compress_internal_silences(
-                clip_samples, clip_sr, raw_dur - effective_slot
+
+        sr = 48000
+        total_samples = int(round(total_dur * sr))
+        # Zero-filled float32 buffer: 4 bytes per sample instead of a Python list's ~32.
+        dialogue_buf = array.array("f", bytes(4 * total_samples))
+        fade_samples = int(0.010 * sr)
+
+        outliers: list[dict[str, Any]] = []
+        for item in plan:
+            sid = item["id"]
+            src_clip = pre_stretch_paths[sid]
+            aligned_clip = aligned_dir / f"{sid}.wav"
+            time_stretch_wav(
+                src_clip,
+                aligned_clip,
+                item["applied_tempo"],
+                use_rubberband=use_rubberband,
+                sample_rate=sr,
             )
-            if reduced_sec > 0.01:
-                pre_path = aligned_dir / f"{sid}_pre.wav"
-                write_wav(pre_path, compressed_samples, sample_rate=clip_sr, channels=1)
-                temp_pre_paths.append(pre_path)
-                pre_stretch_paths[sid] = pre_path
-                raw_durations[sid] = len(compressed_samples) / float(clip_sr)
-                silence_trimmed[sid] = round(reduced_sec, 4)
-                continue
+            _, clip_samples = read_wav_mono(aligned_clip)
 
-        pre_stretch_paths[sid] = clip_path
-        raw_durations[sid] = raw_dur
-        silence_trimmed[sid] = 0.0
+            rel_db = float((seg_by_id[sid].get("prosody") or {}).get("energy_rel_db", 0.0))
+            clip_samples, applied_gain_db = normalize_and_gain_samples(
+                clip_samples, target_dbfs=-20.0, rel_gain_db=rel_db, max_abs_gain_db=3.5
+            )
 
-    plan = compute_slot_plan(
-        ordered_segs,
-        raw_durations,
-        total_duration_sec=total_dur,
-        min_tempo=eff_min_tempo,
-        max_tempo=eff_max_tempo,
-        max_borrow_sec=eff_max_borrow,
-        min_gap_sec=eff_min_gap,
-    )
+            start_idx = max(0, int(round(item["placed_start"] * sr)))
+            # Never paste past the planned end: the 0.2 s slot floor and stretch
+            # rounding can leave the clip longer than the room before the next line.
+            # The fade-out below then lands on the cut.
+            planned_len = int(round((item["placed_end"] - item["placed_start"]) * sr))
+            max_len = max(0, min(len(clip_samples), planned_len, total_samples - start_idx))
+            for j in range(max_len):
+                env = 1.0
+                if j < fade_samples:
+                    env = j / float(max(1, fade_samples))
+                elif j > max_len - fade_samples:
+                    env = (max_len - j) / float(max(1, fade_samples))
+                val = dialogue_buf[start_idx + j] + clip_samples[j] * env
+                dialogue_buf[start_idx + j] = max(-1.0, min(1.0, val))
 
-    sr = 48000
-    total_samples = int(round(total_dur * sr))
-    dialogue_buf = [0.0] * total_samples
-    fade_samples = int(0.010 * sr)
+            item["silence_trimmed_sec"] = silence_trimmed[sid]
+            item["applied_gain_db"] = applied_gain_db
+            item["audio_path"] = f"segments_aligned/{sid}.wav"
+            item["aligned_duration_sec"] = round(len(clip_samples) / float(sr), 4)
+            # placed_end records where the audio really stops, so QA overlap checks see it.
+            item["placed_end"] = round(item["placed_start"] + max_len / float(sr), 4)
+            item["truncated_sec"] = round(max(0, len(clip_samples) - max_len) / float(sr), 4)
+            if item["status"] == "needs_retranslation":
+                outliers.append(item)
 
-    outliers: list[dict[str, Any]] = []
-    for item in plan:
-        sid = item["id"]
-        src_clip = pre_stretch_paths[sid]
-        aligned_clip = aligned_dir / f"{sid}.wav"
-        time_stretch_wav(
-            src_clip,
-            aligned_clip,
-            item["applied_tempo"],
-            use_rubberband=use_rubberband,
-            sample_rate=sr,
-        )
-        _, clip_samples = read_wav_mono(aligned_clip)
-
-        rel_db = float((seg_by_id[sid].get("prosody") or {}).get("energy_rel_db", 0.0))
-        clip_samples, applied_gain_db = normalize_and_gain_samples(
-            clip_samples, target_dbfs=-20.0, rel_gain_db=rel_db, max_abs_gain_db=3.5
-        )
-
-        start_idx = max(0, int(round(item["placed_start"] * sr)))
-        max_len = min(len(clip_samples), max(0, total_samples - start_idx))
-        for j in range(max_len):
-            env = 1.0
-            if j < fade_samples:
-                env = j / float(max(1, fade_samples))
-            elif j > max_len - fade_samples:
-                env = (max_len - j) / float(max(1, fade_samples))
-            val = dialogue_buf[start_idx + j] + clip_samples[j] * env
-            dialogue_buf[start_idx + j] = max(-1.0, min(1.0, val))
-
-        item["silence_trimmed_sec"] = silence_trimmed[sid]
-        item["applied_gain_db"] = applied_gain_db
-        item["audio_path"] = f"segments_aligned/{sid}.wav"
-        item["aligned_duration_sec"] = round(len(clip_samples) / float(sr), 4)
-        if item["status"] == "needs_retranslation":
-            outliers.append(item)
-
-    for p in temp_pre_paths:
-        p.unlink(missing_ok=True)
-
-    dialogue_out = proj / "audio" / "dialogue-dub.wav"
-    write_wav(dialogue_out, dialogue_buf, sample_rate=sr, channels=2)
+        dialogue_out = proj / "audio" / "dialogue-dub.wav"
+        write_wav(dialogue_out, dialogue_buf, sample_rate=sr, channels=2)
+    finally:
+        for p in temp_pre_paths:
+            p.unlink(missing_ok=True)
 
     timeline = {
         "duration_sec": total_dur,

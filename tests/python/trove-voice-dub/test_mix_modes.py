@@ -154,3 +154,45 @@ def test_mix_add_track_in_place_is_safe(tmp_path: Path) -> None:
     assert info["has_video"] is True
     assert len(info["audio_tracks"]) == 2
     assert [t["language"] for t in info["audio_tracks"]] == ["eng", "zho"]
+
+
+def test_mix_video_mode_writes_soft_subtitles_into_mkv(tmp_path: Path) -> None:
+    src_video = tmp_path / "clip.mp4"
+    _make_sample_video(src_video, duration=4.5)
+    proj = tmp_path / "proj-es"
+    _setup_mock_project(src_video, proj, "es", "Hola a todos, bienvenidos.")
+
+    out = tmp_path / "dubbed.mkv"
+    mix_res = run_mix(project_dir=proj, out_path=out, subtitles="soft")
+    assert mix_res["subtitles"] == "soft"
+    info = probe_media(out)
+    assert info["subtitle_count"] == 1
+    assert info["audio_tracks"][0]["codec"] == "aac"
+
+
+def test_mix_add_track_into_webm_uses_opus_and_qa_accepts_explicit_path(tmp_path: Path) -> None:
+    src_video = tmp_path / "clip.webm"
+    run_ffmpeg(
+        [
+            "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=4.5",
+            "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=4.5",
+            "-c:v", "libvpx", "-deadline", "realtime", "-b:v", "200k",
+            "-c:a", "libopus", "-metadata:s:a:0", "language=eng",
+            "-shortest", str(src_video),
+        ]
+    )
+    proj = tmp_path / "proj-zh"
+    _setup_mock_project(src_video, proj, "zh", "你好，这是一条附加的中文音轨。")
+
+    mix_res = run_mix(project_dir=proj, output_mode="add-track")
+    out = Path(mix_res["out_path"])
+    assert out.suffix == ".webm"
+    info = probe_media(out)
+    assert [t["codec"] for t in info["audio_tracks"]] == ["opus", "opus"]
+    assert [t["language"] for t in info["audio_tracks"]] == ["eng", "zho"]
+
+    # Naming the output explicitly must not switch QA to the replace-audio rules.
+    qa_res = run_qa(project_dir=proj, video_path=out)
+    assert qa_res["report"]["metrics"]["output_mode"] == "add-track"
+    streams = next(c for c in qa_res["report"]["checks"] if c["name"] == "streams_valid")
+    assert streams["passed"] is True, streams

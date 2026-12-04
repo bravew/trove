@@ -133,3 +133,49 @@ class _noop_ctx:
 
     def __exit__(self, *args):
         return False
+
+
+def test_prepare_without_separation_downgrades_full_dub_to_voiceover(two_speaker_mp4: Path, tmp_path: Path) -> None:
+    from voicedub.stages.prepare import run_prepare
+
+    res = run_prepare(
+        input_media=two_speaker_mp4,
+        project_dir=tmp_path / "proj",
+        mode="full-dub",
+        separator="voiceover",
+        diarizer="energy",
+    )
+    assert res["dub_config"]["mode"] == "voiceover"
+    assert any("downgraded" in w for w in res["warnings"])
+
+
+def test_prepare_auto_diarizer_falls_back_to_energy_when_pyannote_fails(
+    two_speaker_mp4: Path, tmp_path: Path, monkeypatch
+) -> None:
+    from voicedub.stages import prepare as prepare_stage
+
+    def broken_pyannote(*args, **kwargs):
+        raise TypeError("from_pretrained() got an unexpected keyword argument 'use_auth_token'")
+
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    monkeypatch.setattr(prepare_stage, "uv_available", lambda: True)
+    monkeypatch.setattr(prepare_stage, "_diarize_pyannote", broken_pyannote)
+    res = prepare_stage.run_prepare(
+        input_media=two_speaker_mp4,
+        project_dir=tmp_path / "proj",
+        mode="voiceover",
+        separator="voiceover",
+        diarizer="auto",
+    )
+    assert res["dub_config"]["diarizer"] == "energy"
+    assert res["turns_count"] > 0
+    assert any("fell back to energy" in w for w in res["warnings"])
+
+    with pytest.raises(TypeError):
+        prepare_stage.run_prepare(
+            input_media=two_speaker_mp4,
+            project_dir=tmp_path / "proj2",
+            mode="voiceover",
+            separator="voiceover",
+            diarizer="pyannote",
+        )

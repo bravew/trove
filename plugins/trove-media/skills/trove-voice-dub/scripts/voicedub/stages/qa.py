@@ -17,6 +17,8 @@ from ..audio_utils import (
 from ..schemas import load_json, save_json
 
 
+# Codecs mix writes for a dub track muxed with video (Opus only for WebM).
+DUB_TRACK_CODECS = {"aac", "opus"}
 AUDIO_ONLY_EXTS = {".m4a", ".aac", ".wav", ".mp3", ".opus", ".ogg", ".flac"}
 
 SPEAKER_PALETTE = [
@@ -256,21 +258,27 @@ def run_qa(
     track0_codec = audio_tracks[0].get("codec") if audio_tracks else (probe.get("audio") or {}).get("codec")
     is_audio_only = target_media.suffix.lower() in AUDIO_ONLY_EXTS
     last_mode = str(dub_cfg.get("last_mix_mode") or "video")
+    last_output = dub_cfg.get("last_mix_output")
+    checking_last_output = not video_path or (
+        bool(last_output) and Path(str(last_output)).resolve() == target_media.resolve()
+    )
     if is_audio_only:
         output_mode = "audio-track"
         streams_ok = bool(probe["has_audio"]) and track0_codec in {"aac", "pcm_s16le", "mp3", "opus", "flac"}
-    elif not video_path and last_mode == "add-track":
+    elif checking_last_output and last_mode == "add-track":
+        # The source's own tracks stay first and keep their codecs (AC3, Opus, ...);
+        # only the appended dub track is ours.
         output_mode = "add-track"
         streams_ok = (
             bool(probe["has_audio"])
             and (not has_video_src or bool(probe["has_video"]))
-            and any(t.get("codec") == "aac" for t in audio_tracks)
+            and any(t.get("codec") in DUB_TRACK_CODECS for t in audio_tracks)
         )
     else:
         output_mode = "video"
         streams_ok = bool(probe["has_audio"]) and (not has_video_src or bool(probe["has_video"]))
         if has_video_src:
-            streams_ok = streams_ok and (track0_codec == "aac")
+            streams_ok = streams_ok and (track0_codec in DUB_TRACK_CODECS)
 
     checks = [
         {

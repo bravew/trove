@@ -11,6 +11,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .secrets import SECRET_NAMES
+
 
 ISOLATED_PYTHON_VERSION = "3.12"
 
@@ -19,10 +21,34 @@ ML_BACKEND_SPECS: dict[str, list[str]] = {
     "mlx-whisper": ["mlx-whisper>=0.4.0"],
     "mlx-audio": ["mlx-audio>=0.1.0", "soundfile>=0.12.1"],
     "faster-whisper": ["faster-whisper>=1.1.0"],
-    "pyannote": ["pyannote.audio>=3.3.0"],
+    # pyannote.audio 4 renamed `use_auth_token` and changed the pipeline output;
+    # the worker code targets the 3.x API.
+    "pyannote": ["pyannote.audio>=3.3.0,<4"],
     "qwen-tts": ["qwen-tts>=0.1.0", "soundfile>=0.12.1"],
     "f5-tts": ["f5-tts>=1.0.0"],
 }
+
+
+# Decode child output as UTF-8 on every OS. Without this, Windows decodes with
+# the ANSI code page and a CJK path or metadata tag raises UnicodeDecodeError.
+TEXT_IO: dict[str, Any] = {"text": True, "encoding": "utf-8", "errors": "replace"}
+
+_ENV_DROP = frozenset(("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", *SECRET_NAMES))
+
+
+def worker_env() -> dict[str, str]:
+    """Return the environment for a third-party ML subprocess.
+
+    Drops the managed API keys (a worker that needs one gets it through its
+    payload) and any active virtualenv, so `uv --with` builds a clean one.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _ENV_DROP}
+    # Avoid numba OpenMP/TBB threading errors on macOS arm64 during word-timestamp DTW
+    if platform.system() == "Darwin":
+        env["NUMBA_THREADING_LAYER"] = "workqueue"
+    else:
+        env.setdefault("NUMBA_THREADING_LAYER", "workqueue")
+    return env
 
 
 def uv_path() -> str | None:
@@ -70,23 +96,12 @@ def run_isolated_python(
             cmd.extend(["--with", pkg])
         cmd.extend(["python", str(worker_py), str(in_json), str(out_json)])
 
-        # Strip VIRTUAL_ENV / CONDA_PREFIX so uv uses the clean ephemeral --with environment
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME")
-        }
-        # Avoid numba OpenMP/TBB threading errors on macOS arm64 during word-timestamp DTW
-        if platform.system() == "Darwin":
-            env["NUMBA_THREADING_LAYER"] = "workqueue"
-        else:
-            env.setdefault("NUMBA_THREADING_LAYER", "workqueue")
         proc = subprocess.run(
             cmd,
             capture_output=True,
-            text=True,
             check=False,
-            env=env,
+            env=worker_env(),
+            **TEXT_IO,
             timeout=timeout,
         )
         if proc.returncode != 0:

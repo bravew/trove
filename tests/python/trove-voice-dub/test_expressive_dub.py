@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import pytest
+
 from voicedub.audio_utils import (
     compress_internal_silences,
     normalize_and_gain_samples,
@@ -290,3 +292,18 @@ def test_mlx_voice_design_requires_no_real_speaker_consent(tmp_path: Path, monke
     assert manifest["segments"][0]["ref_audio_path"] == "refs/synthetic_SPEAKER_00.wav"
     assert tts_stage.EDGE_VOICE_CATALOG["zh"][0] == "zh-CN-YunjianNeural"
     assert "叹气" not in tts_stage._default_instruct("soft", "zh")
+
+
+def test_stored_consent_does_not_authorize_a_later_cloning_run(tmp_path: Path) -> None:
+    save_json(tmp_path / "dub.json", {"target_language": "zh", "voice_cloning_consent": True})
+    save_json(
+        tmp_path / "translation.json",
+        {
+            "target_language": "zh",
+            "segments": [
+                {"id": "seg_001", "speaker": "SPEAKER_00", "start": 0.0, "end": 2.0, "target_text": "你好。"}
+            ],
+        },
+    )
+    with pytest.raises(PermissionError, match="--consent-confirmed"):
+        run_tts(project_dir=tmp_path, backend="mlx-audio", only=["seg_001"])

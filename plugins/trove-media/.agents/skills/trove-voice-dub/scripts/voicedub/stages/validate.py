@@ -9,6 +9,22 @@ from ..audio_utils import write_srt
 from ..schemas import estimate_char_budget, estimate_spoken_duration, load_json
 
 
+# asr writes start/end/source_text into translation.json and keeps an existing
+# file on re-run, so a mismatch means the ids now name different speech.
+_TIME_TOLERANCE_SEC = 0.01
+
+
+def _stale_fields(src: dict[str, Any], tseg: dict[str, Any]) -> list[str]:
+    stale = [
+        key
+        for key in ("start", "end")
+        if key in tseg and abs(float(tseg[key]) - float(src[key])) > _TIME_TOLERANCE_SEC
+    ]
+    if "source_text" in tseg and str(tseg["source_text"]).strip() != str(src.get("text") or "").strip():
+        stale.append("source_text")
+    return stale
+
+
 def run_validate(*, project_dir: str | Path) -> dict[str, Any]:
     """Validate translation.json against transcript.json and generate target.srt + bilingual.srt."""
     proj = Path(project_dir)
@@ -30,6 +46,14 @@ def run_validate(*, project_dir: str | Path) -> dict[str, Any]:
         tseg = trans_by_id.get(seg_id)
         if not tseg:
             errors.append(f"Missing segment '{seg_id}' in translation.json")
+            continue
+
+        stale = _stale_fields(src, tseg)
+        if stale:
+            errors.append(
+                f"Segment '{seg_id}' no longer matches transcript.json ({', '.join(stale)} changed). "
+                "translation.json predates the last asr run: move it aside, re-run asr, and translate again."
+            )
             continue
 
         target_text = str(tseg.get("target_text") or "").strip()
