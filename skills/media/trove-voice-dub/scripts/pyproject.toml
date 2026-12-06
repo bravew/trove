@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 # an isolated `uv run --no-project --with ...` worker on first use.
 [project]
 name = "voicedub"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic voice dubbing with stem separation, diarization, ASR, duration-budgeted translation, TTS or consented cloning, bounded alignment, and measured QA."
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }
