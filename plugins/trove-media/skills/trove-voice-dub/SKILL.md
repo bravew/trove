@@ -151,9 +151,14 @@ uv run --project "${CLAUDE_SKILL_DIR}/scripts" voicedub tts --dir "$PROJECT" --b
 uv run --project "${CLAUDE_SKILL_DIR}/scripts" voicedub tts --dir "$PROJECT" --ref-mode auto --consent-confirmed
 ```
 
-`mlx-voice-design` designs one synthetic reference per speaker (override with
-`speaker_casting[spk]["voice_design"]` or `--voice`) and renders every line
-from it. For cloning, `--ref-mode auto` uses each eligible segment's own clip
+`mlx-voice-design` designs one synthetic reference per speaker and energy
+(`soft`, `normal`, `emphatic`) and clones each line from the one that matches
+its `prosody.energy_tag`. Qwen3-TTS Base takes no delivery instruction, so the
+reference carries the emotion. Describe each speaker in
+`speaker_casting[spk]["voice_design"]` (age, gender, pitch, texture); uncast
+speakers get distinct defaults, and `--voice` sets one description for every
+uncast speaker. References are keyed by their description, so an edit
+re-designs only that speaker. For cloning, `--ref-mode auto` uses each eligible segment's own clip
 for local emotion and falls back to the speaker reference on short or quiet
 lines, while automatic **voice-lock** (`--no-voice-lock` to opt out) re-renders
 any clip whose spectral timbre drifts from its speaker's reference. Re-synthesize

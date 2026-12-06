@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import shutil
 import subprocess
@@ -260,39 +261,108 @@ def _qwen_language_name(lang: str) -> str:
     return QWEN_LANGUAGE_NAMES.get(base, "Auto")
 
 
+def _lang_base(lang: str) -> str:
+    return lang.split("-")[0].split("_")[0].lower()
+
+
+ENERGY_TAGS = ("soft", "normal", "emphatic")
+
+
+def _energy(tag: str | None) -> str:
+    return tag if tag in ENERGY_TAGS else "normal"
+
+
+# Delivery cues for instruct-capable models (CustomVoice). They describe how a
+# line is said, never who says it, so they fit any preset or designed voice.
+_DELIVERY: dict[str, dict[str, str]] = {
+    "zh": {
+        "soft": "声音放轻、语气克制低缓，像在低声说心里话",
+        "normal": "自然的日常对话语气，语速平稳",
+        "emphatic": "情绪激动、语气强烈，重音明显，音量提高",
+    },
+    "en": {
+        "soft": "Speak softly and quietly, restrained and low-key.",
+        "normal": "Speak in a natural, everyday conversational tone.",
+        "emphatic": "Speak with strong emotion and force, loud with heavy emphasis.",
+    },
+}
+
+
 def _default_instruct(energy_tag: str, target_lang: str) -> str:
-    base = target_lang.split("-")[0].split("_")[0].lower()
-    if base == "zh":
-        if energy_tag == "soft":
-            return "声音略轻、平实诚恳的日常口语，自然克制，语速平稳"
-        if energy_tag == "emphatic":
-            return "语气直白坚定、重音清晰，像平时跟朋友聊认真话题一样自然表达"
-        return "自然平实的日常口语叙述，像户外随口聊天一样轻松稳重"
-    if energy_tag == "soft":
-        return "Speak in a low, soft, grounded everyday conversational tone."
-    if energy_tag == "emphatic":
-        return "Speak in a deep, firm, candid conversational tone with clear emphasis."
-    return "Speak in a deep, calm, natural everyday conversational tone."
+    cues = _DELIVERY.get(_lang_base(target_lang), _DELIVERY["en"])
+    return cues[_energy(energy_tag)]
 
 
-def _default_voice_design_prompt(target_lang: str, override: str | None) -> tuple[str, str]:
-    base = target_lang.split("-")[0].split("_")[0].lower()
-    if base == "zh":
-        ref_text = "今天在户外随便聊聊。我个人一向比较务实，不喜欢搞那些虚头巴脑的东西，有什么说什么。"
-        default_inst = (
-            "一位四十岁左右成熟男性的声音，音色低沉浑厚、微带一点自然颗粒感，"
-            "在户外边走边随口跟朋友聊天，语气平实克制、接地气、自然松弛。"
-        )
-        return ref_text, (override.strip() if override and override.strip() else default_inst)
-    ref_text = (
-        "Just walking outside and sharing a few candid thoughts today. "
-        "I like keeping things practical and straightforward."
-    )
-    default_inst = (
-        "A 40-year-old man with a deep, warm, slightly gravelly baritone voice, speaking casually "
-        "outdoors in a grounded, matter-of-fact conversational tone with zero theatricality."
-    )
-    return ref_text, (override.strip() if override and override.strip() else default_inst)
+# Voice design builds a reference per (speaker, energy) and Qwen3-TTS Base
+# clones every line from the matching one. Base ignores `instruct`, so delivery
+# can only come from the reference audio: a calm reference makes every line
+# calm. Each energy therefore gets its own script and delivery cue, and the
+# speaker's voice description stays identical across them to keep the timbre.
+_DESIGN_REF_SCRIPTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "soft": "其实我也不太确定，就是心里有点没底，想慢慢跟你说说。",
+        "normal": "这件事我是这么看的，先把情况讲清楚，再一起想想怎么办。",
+        "emphatic": "这简直太过分了！我绝对不能接受，你必须马上给我一个说法！",
+    },
+    "en": {
+        "soft": "Honestly, I'm not so sure about it. I just wanted to tell you quietly.",
+        "normal": "Here's how I see it. Let's lay out the facts first, then decide together.",
+        "emphatic": "That is completely unacceptable! I want an answer, and I want it right now!",
+    },
+}
+
+_DESIGN_DELIVERY: dict[str, dict[str, str]] = {
+    "zh": {
+        "soft": "此刻声音轻柔、低沉克制，语速稍慢。",
+        "normal": "此刻是自然放松的日常对话语气。",
+        "emphatic": "此刻情绪激动、愤怒高亢，音量大，重音强烈。",
+    },
+    "en": {
+        "soft": "Right now they speak softly and quietly, slow and restrained.",
+        "normal": "Right now they speak in a relaxed, natural conversational tone.",
+        "emphatic": "Right now they are agitated and forceful, loud with strong emphasis.",
+    },
+}
+
+# Rotated by speaker index so speakers without casting still sound distinct.
+# Neutral on accent and persona; cast a real description per speaker with
+# speaker_casting[spk]["voice_design"] for anything specific.
+_DEFAULT_VOICE_DESIGNS: dict[str, list[str]] = {
+    "zh": [
+        "一位四十多岁的男性，中低音，音色温和清晰。",
+        "一位四十多岁的女性，中音，音色清亮干净。",
+        "一位六十岁左右的男性，低音，音色略带沙哑。",
+        "一位二十多岁的女性，中高音，音色明亮轻快。",
+    ],
+    "en": [
+        "A man in his forties with a clear, warm mid-low voice.",
+        "A woman in her forties with a clear, bright mid-range voice.",
+        "A man around sixty with a low, slightly husky voice.",
+        "A woman in her twenties with a light, bright, higher voice.",
+    ],
+}
+
+
+def _speaker_index(speaker: str) -> int:
+    digits = "".join(ch for ch in speaker if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def _voice_design_prompt(
+    target_lang: str, speaker: str, energy_tag: str, override: str | None
+) -> tuple[str, str]:
+    """Return (reference script, design instruct) for one speaker at one energy."""
+    base = "zh" if _lang_base(target_lang) == "zh" else "en"
+    energy = _energy(energy_tag)
+    pool = _DEFAULT_VOICE_DESIGNS[base]
+    voice = override.strip() if override and override.strip() else pool[_speaker_index(speaker) % len(pool)]
+    return _DESIGN_REF_SCRIPTS[base][energy], f"{voice}{'' if base == 'zh' else ' '}{_DESIGN_DELIVERY[base][energy]}"
+
+
+def _design_ref_rel(speaker: str, energy_tag: str, design_model: str, ref_text: str, instruct: str) -> str:
+    """Reference path keyed by its inputs, so editing a voice description re-designs it."""
+    key = hashlib.sha256(f"{design_model}\x1f{ref_text}\x1f{instruct}".encode()).hexdigest()[:10]
+    return f"refs/synthetic_{speaker}_{_energy(energy_tag)}_{key}.wav"
 
 
 def _pick_edge_voice(target_lang: str, speaker: str, override: str | None) -> str:
@@ -734,11 +804,17 @@ def run_tts(
             ref_rel = f"preset:{preset}"
             design_instruct = ""
         elif chosen == "mlx-voice-design":
-            synth_ref_text, design_instruct = _default_voice_design_prompt(
-                target_lang, spk_cast.get("voice_design") or voice
+            synth_ref_text, design_instruct = _voice_design_prompt(
+                target_lang, speaker, energy_tag, spk_cast.get("voice_design") or voice
             )
             ref_used = "synthetic"
-            ref_rel = f"refs/synthetic_{speaker}.wav"
+            ref_rel = _design_ref_rel(
+                speaker,
+                energy_tag,
+                chosen_model or DEFAULT_MLX_VOICE_DESIGN_MODEL,
+                synth_ref_text,
+                design_instruct,
+            )
             ref_text = synth_ref_text
             preset = ""
         else:
@@ -757,6 +833,7 @@ def run_tts(
                 "global_ref_wav": proj / global_ref_rel,
                 "global_ref_text": global_ref_text,
                 "speaker_preset": preset,
+                "energy_tag": _energy(energy_tag),
                 "instruct": instruct,
                 "design_instruct": design_instruct,
                 "voice_override": voice_override,
@@ -766,12 +843,12 @@ def run_tts(
 
     if chosen == "mlx-voice-design" and pending_segments:
         lang_name = _qwen_language_name(target_lang)
-        synth_by_speaker: dict[str, dict[str, Any]] = {}
+        # One designed reference per (speaker, energy), keyed by its path.
+        synth_by_ref: dict[str, dict[str, Any]] = {}
         for p in pending_segments:
-            spk = p["speaker"]
-            if spk not in synth_by_speaker:
-                synth_by_speaker[spk] = {
-                    "speaker": spk,
+            if p["ref_rel"] not in synth_by_ref:
+                synth_by_ref[p["ref_rel"]] = {
+                    "speaker": p["speaker"],
                     "out": str((proj / p["ref_rel"]).resolve()),
                     "text": p["ref_text"],
                     "language_name": lang_name,
@@ -792,7 +869,7 @@ def run_tts(
             _run_voice_design_batch(
                 chosen_model or DEFAULT_MLX_VOICE_DESIGN_MODEL,
                 DEFAULT_MLX_AUDIO_MODEL,
-                list(synth_by_speaker.values()),
+                list(synth_by_ref.values()),
                 jobs,
                 hw,
             )
@@ -860,7 +937,12 @@ def run_tts(
             "model": chosen_model,
             "ref_used": p["ref_used"],
             "ref_audio_path": p["ref_rel"],
+            "energy_tag": p["energy_tag"],
         }
+        if p["design_instruct"]:
+            manifest_by_id[seg_id]["design_instruct"] = p["design_instruct"]
+        elif chosen == "mlx-custom-voice":
+            manifest_by_id[seg_id]["instruct"] = p["instruct"]
 
     lock_report: dict[str, Any] = {}
     if voice_lock and chosen in VOICE_LOCK_BACKENDS and pending_segments:

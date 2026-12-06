@@ -291,9 +291,101 @@ def test_mlx_voice_design_requires_no_real_speaker_consent(tmp_path: Path, monke
     assert res["backend"] == "mlx-voice-design"
     manifest = load_json(tmp_path / "tts-manifest.json")
     assert manifest["segments"][0]["ref_used"] == "synthetic"
-    assert manifest["segments"][0]["ref_audio_path"] == "refs/synthetic_SPEAKER_00.wav"
+    assert manifest["segments"][0]["ref_audio_path"].startswith("refs/synthetic_SPEAKER_00_normal_")
     assert tts_stage.EDGE_VOICE_CATALOG["zh"][0] == "zh-CN-YunjianNeural"
     assert "叹气" not in tts_stage._default_instruct("soft", "zh")
+
+
+def _voice_design_project(tmp_path: Path, casting: dict) -> None:
+    from voicedub.schemas import save_json
+
+    def seg(i: int, spk: str, tag: str, text: str) -> dict:
+        return {
+            "id": f"seg_00{i}",
+            "speaker": spk,
+            "start": float(i),
+            "end": float(i) + 0.9,
+            "target_text": text,
+            "prosody": {"energy_tag": tag},
+        }
+
+    save_json(tmp_path / "dub.json", {"target_language": "zh"})
+    save_json(
+        tmp_path / "translation.json",
+        {
+            "target_language": "zh",
+            "speaker_casting": casting,
+            "segments": [
+                seg(1, "SPEAKER_00", "normal", "你好。"),
+                seg(2, "SPEAKER_00", "emphatic", "该死的你！"),
+                seg(3, "SPEAKER_01", "normal", "我不知道。"),
+            ],
+        },
+    )
+
+
+def _run_voice_design(tmp_path: Path, monkeypatch) -> list[dict]:
+    from voicedub.stages import tts as tts_stage
+
+    captured: list[dict] = []
+
+    def fake_worker(design_model: str, base_model: str, synthetic_refs: list, jobs: list, hw: dict) -> None:
+        captured[:] = synthetic_refs
+        samples = [0.2 * math.sin(2.0 * math.pi * 140.0 * (i / 48000)) for i in range(48000)]
+        for r in synthetic_refs:
+            write_wav(Path(r["out"]), samples, sample_rate=48000, channels=1)
+        for j in jobs:
+            write_wav(Path(j["clip_path"]), samples, sample_rate=48000, channels=1)
+
+    monkeypatch.setattr(tts_stage, "_run_voice_design_batch", fake_worker)
+    run_tts(project_dir=tmp_path, backend="mlx-voice-design")
+    return captured
+
+
+def test_voice_design_clones_each_line_from_a_reference_in_its_own_energy(tmp_path: Path, monkeypatch) -> None:
+    # Base cloning ignores `instruct`, so an angry line cloned from a calm
+    # reference comes out calm. The emphatic line must get its own reference.
+    from voicedub.schemas import load_json
+
+    _voice_design_project(tmp_path, {})
+    refs = _run_voice_design(tmp_path, monkeypatch)
+    by_id = {s["id"]: s for s in load_json(tmp_path / "tts-manifest.json")["segments"]}
+
+    assert by_id["seg_001"]["energy_tag"] == "normal"
+    assert by_id["seg_002"]["energy_tag"] == "emphatic"
+    assert by_id["seg_001"]["ref_audio_path"] != by_id["seg_002"]["ref_audio_path"]
+    emphatic = next(r for r in refs if "_emphatic_" in r["out"])
+    normal = next(r for r in refs if r["speaker"] == "SPEAKER_00" and "_normal_" in r["out"])
+    assert emphatic["text"] != normal["text"]
+    assert "激动" in emphatic["instruct"]
+    assert len(refs) == 3  # (SPEAKER_00, normal), (SPEAKER_00, emphatic), (SPEAKER_01, normal)
+
+
+def test_voice_design_gives_uncast_speakers_different_voices(tmp_path: Path, monkeypatch) -> None:
+    _voice_design_project(tmp_path, {})
+    refs = _run_voice_design(tmp_path, monkeypatch)
+    spk0 = next(r for r in refs if r["speaker"] == "SPEAKER_00" and "_normal_" in r["out"])
+    spk1 = next(r for r in refs if r["speaker"] == "SPEAKER_01")
+    assert spk0["instruct"] != spk1["instruct"]
+    assert "户外" not in spk0["instruct"]
+
+
+def test_editing_a_voice_design_redesigns_instead_of_reusing_the_old_reference(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from voicedub.schemas import load_json
+
+    _voice_design_project(tmp_path, {"SPEAKER_01": {"voice_design": "一位七十岁的女性，声音清亮。"}})
+    _run_voice_design(tmp_path, monkeypatch)
+    first = {s["id"]: s["ref_audio_path"] for s in load_json(tmp_path / "tts-manifest.json")["segments"]}
+
+    _voice_design_project(tmp_path, {"SPEAKER_01": {"voice_design": "一位三十岁的女性，声音低沉。"}})
+    refs = _run_voice_design(tmp_path, monkeypatch)
+    second = {s["id"]: s["ref_audio_path"] for s in load_json(tmp_path / "tts-manifest.json")["segments"]}
+
+    assert second["seg_003"] != first["seg_003"]
+    assert any("三十岁" in r["instruct"] for r in refs)
+    assert second["seg_001"] == first["seg_001"]  # unchanged speaker keeps its cached reference
 
 
 def test_stored_consent_does_not_authorize_a_later_cloning_run(tmp_path: Path) -> None:
