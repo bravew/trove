@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..audio_utils import write_srt
-from ..schemas import estimate_char_budget, estimate_spoken_duration, load_json
+from ..schemas import estimate_char_budget, estimate_spoken_duration, load_json, parse_keep_source
 
 
 # asr writes start/end/source_text into translation.json and keeps an existing
@@ -120,6 +120,18 @@ def run_validate(*, project_dir: str | Path) -> dict[str, Any]:
             }
         )
 
+    keep_source, keep_errors = parse_keep_source(
+        translation, duration_sec=float(dub_cfg.get("source_duration_sec") or float("inf"))
+    )
+    errors.extend(keep_errors)
+    if keep_source and str(dub_cfg.get("mode") or "full-dub") == "voiceover":
+        warnings.append(
+            {
+                "type": "keep_source_ignored",
+                "message": "keep_source has no effect in voiceover mode: the original audio already plays under the dub.",
+            }
+        )
+
     if errors:
         raise ValueError("Translation validation failed:\n- " + "\n- ".join(errors))
 
@@ -128,6 +140,7 @@ def run_validate(*, project_dir: str | Path) -> dict[str, Any]:
     return {
         "valid": True,
         "segments_count": len(srt_segments),
+        "keep_source": keep_source,
         "warnings": warnings,
         "target_srt": str(srt_path),
         "bilingual_srt": str(bilingual_path),

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import array
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from ..audio_utils import (
     active_spans,
     compress_internal_silences,
+    convert_to_wav,
     normalize_and_gain_samples,
     read_wav_mono,
     time_stretch_wav,
@@ -16,7 +18,7 @@ from ..audio_utils import (
     write_wav,
 )
 from ..hardware import detect_hardware
-from ..schemas import load_json, save_json
+from ..schemas import load_json, parse_keep_source, save_json
 
 
 PACING_UNDERFILL_RATIO = 0.85
@@ -216,6 +218,33 @@ def distribute_on_islands(
     return pieces
 
 
+KEEP_SOURCE_FADE_SEC = 0.03
+
+
+def render_kept_source(
+    vocals_wav: Path, ranges: list[dict[str, Any]], *, total_samples: int, sr: int
+) -> array.array:
+    """Lay the original vocal stem into a silent track for each `keep_source` range."""
+    out = array.array("f", bytes(4 * total_samples))
+    if not ranges:
+        return out
+    v_sr, vocals = read_wav_mono(vocals_wav)
+    if v_sr != sr:
+        with tempfile.TemporaryDirectory(prefix="voicedub-keep-") as tmp:
+            resampled = Path(tmp) / "vocals.wav"
+            convert_to_wav(vocals_wav, resampled, sample_rate=sr, channels=1)
+            _, vocals = read_wav_mono(resampled)
+    fade = max(1, int(KEEP_SOURCE_FADE_SEC * sr))
+    for r in ranges:
+        a = max(0, round(float(r["start"]) * sr))
+        b = min(total_samples, len(vocals), round(float(r["end"]) * sr))
+        n = b - a
+        for j in range(max(0, n)):
+            env = min(1.0, j / fade, (n - j) / fade)
+            out[a + j] = vocals[a + j] * env
+    return out
+
+
 def run_align(
     *,
     project_dir: str | Path,
@@ -238,6 +267,13 @@ def run_align(
     eff_min_gap = float(dub_cfg.get("min_gap_sec", 0.06))
 
     tts_by_id = {s["id"]: s for s in tts_manifest.get("segments", [])}
+    # Fail before any stretching if keep_source is malformed. Voiceover mode
+    # already plays the original audio, so the ranges have nothing to add.
+    keep_source, keep_errors = parse_keep_source(translation, duration_sec=total_dur)
+    if keep_errors:
+        raise ValueError("Invalid keep_source in translation.json:\n- " + "\n- ".join(keep_errors))
+    if str(dub_cfg.get("mode") or "full-dub") == "voiceover":
+        keep_source = []
     ordered_segs = sorted(
         translation.get("segments", []), key=lambda s: (float(s["start"]), float(s["end"]))
     )
@@ -385,6 +421,20 @@ def run_align(
             if item["status"] == "needs_retranslation":
                 outliers.append(item)
 
+        # Non-verbal original vocals (laughs, screams) the user chose to keep.
+        # They join the dialogue track, not the bed, so they duck the music the
+        # same way speech does.
+        kept_buf: array.array | None = None
+        kept_path = proj / "audio" / "source-kept.wav"
+        if keep_source:
+            vocals_wav = proj / "audio" / "vocals.wav"
+            if not vocals_wav.exists():
+                raise FileNotFoundError(f"keep_source needs the separated vocal stem: {vocals_wav}")
+            kept_buf = render_kept_source(vocals_wav, keep_source, total_samples=total_samples, sr=sr)
+            write_wav(kept_path, kept_buf, sample_rate=sr, channels=2)
+        else:
+            kept_path.unlink(missing_ok=True)
+
         merged = array.array("f", bytes(4 * total_samples))
         stems: dict[str, str] = {}
         for spk, buf in sorted(speaker_bufs.items()):
@@ -393,6 +443,9 @@ def run_align(
             stems[spk] = f"audio/dialogue-{spk}.wav"
             for i in range(total_samples):
                 merged[i] += buf[i]
+        if kept_buf is not None:
+            for i in range(total_samples):
+                merged[i] += kept_buf[i]
         peak = max((abs(x) for x in merged), default=0.0)
         if peak > 0.98:
             scale = 0.98 / peak
@@ -419,6 +472,7 @@ def run_align(
         "time_stretch_engine": "rubberband" if use_rubberband else "atempo",
         "outliers_count": len(outliers),
         "speaker_tracks": stems,
+        "keep_source": keep_source,
         "cross_speaker_overlap_sec": round(cross_overlap_sec, 3),
         "segments": plan,
     }
@@ -428,6 +482,7 @@ def run_align(
         "timeline_path": str(proj / "timeline.json"),
         "dialogue_wav": str(dialogue_out),
         "speaker_tracks": stems,
+        "keep_source": keep_source,
         "segments_count": len(plan),
         "outliers": outliers,
     }

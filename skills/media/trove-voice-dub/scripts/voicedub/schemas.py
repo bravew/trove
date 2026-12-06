@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -108,3 +109,51 @@ def validate_dub_config(data: dict[str, Any]) -> list[str]:
     if float(data.get("max_tempo", 1.25)) < 1.0:
         errors.append("dub.json 'max_tempo' must be >= 1.0")
     return errors
+
+
+def parse_keep_source(
+    translation: dict[str, Any], *, duration_sec: float
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse translation.json `keep_source`: original vocal sounds kept undubbed.
+
+    A laugh, gasp, scream, or other sound with no words has nothing to
+    translate, but full-dub strips it with the rest of the vocals. Each entry
+    names a range of the original vocals that stays in the dub. Returns the
+    ranges sorted by start, and errors for malformed entries or for ranges
+    that overlap a dubbed line, which would let original words leak through.
+    """
+    raw = translation.get("keep_source") or []
+    if not isinstance(raw, list):
+        return [], ["keep_source must be a list of {start, end, reason} objects"]
+    ranges: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for i, item in enumerate(raw):
+        label = f"keep_source[{i}]"
+        if not isinstance(item, dict):
+            errors.append(f"{label} must be an object with start, end, and reason")
+            continue
+        try:
+            start, end = float(item["start"]), float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            errors.append(f"{label} needs numeric start and end (seconds)")
+            continue
+        reason = str(item.get("reason") or "").strip()
+        if not reason:
+            errors.append(f"{label} needs a reason, e.g. 'laugh' or 'scream, no words'")
+        if not 0.0 <= start < end <= duration_sec + 1e-3:
+            errors.append(f"{label} {start:.2f}-{end:.2f}s must satisfy 0 <= start < end <= {duration_sec:.2f}")
+            continue
+        for seg in translation.get("segments", []):
+            s_start, s_end = float(seg["start"]), float(seg["end"])
+            if start < s_end and end > s_start:
+                errors.append(
+                    f"{label} {start:.2f}-{end:.2f}s overlaps dubbed line {seg['id']} "
+                    f"({s_start:.2f}-{s_end:.2f}s); original words would play under the dub"
+                )
+        ranges.append({"start": round(start, 3), "end": round(end, 3), "reason": reason})
+    ranges.sort(key=lambda r: r["start"])
+    for prev, cur in pairwise(ranges):
+        if cur["start"] < prev["end"]:
+            errors.append(f"keep_source ranges {prev['start']:.2f}-{prev['end']:.2f}s and "
+                          f"{cur['start']:.2f}-{cur['end']:.2f}s overlap")
+    return ranges, errors

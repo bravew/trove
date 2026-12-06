@@ -140,3 +140,90 @@ def test_per_speaker_tracks_written_and_overlap_reported(tmp_path: Path) -> None
     assert (tmp_path / "audio" / "dialogue-SPEAKER_01.wav").exists()
     timeline = load_json(tmp_path / "timeline.json")
     assert timeline["cross_speaker_overlap_sec"] > 0.4
+
+
+def _keep_source_project(tmp_path: Path, keep_source: list | None, mode: str = "full-dub") -> None:
+    from voicedub.schemas import save_json
+
+    # Speech at 0.5-3.5 s is dubbed; a 2.5 s non-verbal shout at 4.5-7.0 s is not.
+    vocals = _silence(0.5) + _tone(3.0) + _silence(1.0) + _tone(2.5, amp=0.4) + _silence(1.0)
+    write_wav(tmp_path / "audio" / "vocals.wav", vocals, sample_rate=SR, channels=2)
+    write_wav(tmp_path / "segments" / "seg_001.wav", _tone(3.0) * 3, sample_rate=SR * 3, channels=1)
+    save_json(tmp_path / "dub.json", {"source_duration_sec": 8.0, "target_language": "zh", "mode": mode})
+    translation = {
+        "segments": [
+            {
+                "id": "seg_001",
+                "speaker": "SPEAKER_00",
+                "start": 0.5,
+                "end": 3.5,
+                "target_text": "x",
+                "prosody": {"energy_rel_db": 0.0},
+            }
+        ]
+    }
+    if keep_source is not None:
+        translation["keep_source"] = keep_source
+    save_json(tmp_path / "translation.json", translation)
+    save_json(
+        tmp_path / "tts-manifest.json",
+        {"segments": [{"id": "seg_001", "audio_path": "segments/seg_001.wav"}]},
+    )
+
+
+def _coverage_gaps(tmp_path: Path) -> list:
+    from voicedub.audio_utils import read_wav_mono
+
+    v_sr, vocals = read_wav_mono(tmp_path / "audio" / "vocals.wav")
+    d_sr, dub = read_wav_mono(tmp_path / "audio" / "dialogue-dub.wav")
+    return silent_dub_gaps(vocals, v_sr, dub, d_sr, min_gap_sec=2.0)
+
+
+def test_unkept_non_verbal_vocal_is_a_coverage_gap(tmp_path: Path) -> None:
+    from voicedub.stages.align import run_align
+
+    _keep_source_project(tmp_path, None)
+    run_align(project_dir=tmp_path)
+    assert _coverage_gaps(tmp_path)
+    assert not (tmp_path / "audio" / "source-kept.wav").exists()
+
+
+def test_keep_source_lays_the_original_vocal_into_the_dialogue_track(tmp_path: Path) -> None:
+    from voicedub.audio_utils import read_wav_mono, slice_rms_dbfs
+    from voicedub.schemas import load_json
+    from voicedub.stages.align import run_align
+
+    _keep_source_project(tmp_path, [{"start": 4.4, "end": 7.1, "reason": "shout, no words"}])
+    res = run_align(project_dir=tmp_path)
+    assert res["keep_source"] == [{"start": 4.4, "end": 7.1, "reason": "shout, no words"}]
+    assert set(res["speaker_tracks"]) == {"SPEAKER_00"}  # kept audio is not a speaker
+    assert _coverage_gaps(tmp_path) == []
+    sr, kept = read_wav_mono(tmp_path / "audio" / "source-kept.wav")
+    assert slice_rms_dbfs(kept, sr, 5.0, 6.5) > -20.0
+    assert slice_rms_dbfs(kept, sr, 1.0, 3.0) < -80.0  # dubbed speech never leaks
+    assert load_json(tmp_path / "timeline.json")["keep_source"] == res["keep_source"]
+
+
+def test_keep_source_is_ignored_in_voiceover_mode(tmp_path: Path) -> None:
+    from voicedub.stages.align import run_align
+
+    _keep_source_project(tmp_path, [{"start": 4.4, "end": 7.1, "reason": "shout"}], mode="voiceover")
+    assert run_align(project_dir=tmp_path)["keep_source"] == []
+
+
+def test_keep_source_rejects_ranges_that_would_leak_original_words() -> None:
+    from voicedub.schemas import parse_keep_source
+
+    translation = {
+        "segments": [{"id": "seg_001", "start": 0.5, "end": 3.5}],
+        "keep_source": [
+            {"start": 3.0, "end": 4.0, "reason": "laugh"},  # overlaps seg_001
+            {"start": 5.0, "end": 6.0},  # no reason
+            {"start": 7.5, "end": 9.0, "reason": "gasp"},  # past the end
+        ],
+    }
+    _, errors = parse_keep_source(translation, duration_sec=8.0)
+    assert any("overlaps dubbed line seg_001" in e for e in errors)
+    assert any("needs a reason" in e for e in errors)
+    assert any("keep_source[2]" in e for e in errors)
+    assert parse_keep_source({"segments": []}, duration_sec=8.0) == ([], [])

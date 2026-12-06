@@ -29,7 +29,9 @@ When editing `PROJECT/translation.json`:
 
 1. **Pass 1 — Glossary & Tone:**
    - Fill `glossary` with consistent translations for product names, proper nouns, and technical terms.
-   - Review `speaker_casting` (`ref_audio`, `ref_text`, optional `voice_override`).
+   - Review `speaker_casting` (`ref_audio`, `ref_text`, optional `voice_override`, and `voice_design` for `--backend mlx-voice-design`).
+   - Check speaker assignment. Energy diarization (no `HF_TOKEN`) can label a whole dialogue `SPEAKER_00`; reassign each segment's `speaker` from the content and add a `speaker_casting` entry for each new id. Cloning backends also need that entry's `ref_audio` to point at a clip of that speaker.
+   - List non-verbal vocal sounds (laughs, screams, gasps) that ASR skipped in `keep_source`: `[{"start": 16.6, "end": 19.4, "reason": "shout, no words"}]`. In full-dub, `align` lays the original vocal stem into the dialogue track for those ranges. `validate` rejects a range without a `reason`, past the end of the source, or overlapping a dubbed line, since original words would play under the dub. Voiceover mode ignores the list.
 2. **Pass 2 — Meaning + Duration Budget:**
    - Translate for spoken rhythm and intent, not word-for-word structure.
    - Keep each `target_text` at or below `target_char_budget`.

@@ -331,7 +331,9 @@ def run_qa(
             "passed": len(hard_gaps) == 0,
             "detail": (
                 f"source speaks while dub is silent for >= {MAX_SILENT_DUB_GAP_SEC:.1f}s: "
-                f"{[f'{a:.1f}-{b:.1f}s' for a, b in hard_gaps]}"
+                f"{[f'{a:.1f}-{b:.1f}s' for a, b in hard_gaps]}. Missed words: add a segment and "
+                "translate it. A laugh, scream, or other sound with no words: list the range in "
+                "translation.json keep_source, then re-run validate and align."
                 if hard_gaps
                 else f"no silent-lip gaps >= {MAX_SILENT_DUB_GAP_SEC:.1f}s"
             ),
@@ -385,6 +387,7 @@ def run_qa(
             "cross_speaker_overlaps": len(cross_speaker_overlaps),
             "speaker_tracks": len(timeline.get("speaker_tracks") or {}),
             "silent_dub_gaps": [list(g) for g in silent_gaps],
+            "keep_source": timeline.get("keep_source") or [],
             "silence_trimmed_total_sec": round(
                 sum(float(s.get("silence_trimmed_sec") or 0.0) for s in segments), 3
             ),

@@ -127,8 +127,13 @@ and annotates `prosody`, `internal_pauses`, and acoustic `source_islands`,
 Fill `PROJECT/translation.json`: `glossary`, optional `speaker_casting`, and
 every segment's `target_text`. Keep the meaning, the energy
 (`prosody.energy_tag`), and the pause rhythm (`internal_pauses`, via
-punctuation), within each `target_char_budget`. Then write `target.srt` and
-`bilingual.srt`:
+punctuation), within each `target_char_budget`. Without `HF_TOKEN`, energy
+diarization can merge a dialogue into one speaker: when the content shows two
+voices, set each segment's `speaker` (for example `SPEAKER_01`) and cast it in
+`speaker_casting`. A laugh, scream, or gasp with no words has nothing to
+translate; list its range in `keep_source` (`[{"start": 16.6, "end": 19.4,
+"reason": "shout, no words"}]`) so full-dub keeps the original sound. Then
+write `target.srt` and `bilingual.srt`:
 
 ```bash
 uv run --project "[skill-dir]/scripts" voicedub validate --dir "$PROJECT"

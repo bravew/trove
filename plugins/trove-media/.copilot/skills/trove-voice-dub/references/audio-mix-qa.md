@@ -45,7 +45,7 @@ All seven automated checks must pass:
 4. `zero_overlaps`: No same-speaker segment overlaps the following segment (`> 5 ms`); cross-speaker overlaps live on separate per-speaker stems (`audio/dialogue-{speaker}.wav`) and are reported in `metrics.cross_speaker_overlaps`.
 5. `stretch_bounds`: Every segment `applied_tempo` is within `0.85x–1.25x` and `status != "needs_retranslation"`.
 6. `no_unexpected_dead_air`: Every active dubbed segment window has RMS energy `> -50 dBFS`.
-7. `speech_coverage`: No stretch `>= 2.0 s` where the source speaker is audibly talking (`>= -38 dBFS`) while `dialogue-dub.wav` is silent (`< -48 dBFS`).
+7. `speech_coverage`: No stretch `>= 2.0 s` where the source speaker is audibly talking (`>= -38 dBFS`) while `dialogue-dub.wav` is silent (`< -48 dBFS`). Check what the gap holds before fixing it: missed words need a new segment and translation; a laugh, scream, or other sound with no words belongs in `translation.json` `keep_source`, which `align` renders into `audio/source-kept.wav` and the dialogue track. `metrics.keep_source` lists the kept ranges. Never patch `bgm.wav` by hand to silence this check.
 
 Advisory `warnings[]` also flag severe under-fill (`fill_ratio < 0.60` on talking-head slots `>= 2.5 s`) so overly brief translations can be expanded if tighter visual sync is needed.
 
