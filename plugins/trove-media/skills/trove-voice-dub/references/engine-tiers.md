@@ -2,6 +2,8 @@
 
 VoiceDub keeps its core environment ultra-lean (`pillow`, `edge-tts`) on Python `3.12` (`.python-version`) and launches heavy Tier 1 ML backends in isolated `uv run --no-project --python 3.12 --with ...` workers (`voicedub/runners.py`). That prevents `torch`, `transformers`, `mlx`, and `pyannote.audio` version conflicts while loading each model once per stage.
 
+Workers start with a clean environment: `worker_env()` drops managed API keys, any active virtualenv, and `PYTHONPATH`, `PYTHONSTARTUP`, and `PYTHONUSERBASE`. An inherited `PYTHONPATH` with an empty entry puts the current directory on `sys.path`, and from inside the package that let `voicedub/secrets.py` shadow the standard library `secrets` module.
+
 ## Tier Summary
 
 | Stage | Tier 0 (Zero-Key / Universal) | Tier 1A (macOS Apple Silicon) | Tier 1B (CUDA Linux) |

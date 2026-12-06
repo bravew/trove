@@ -103,6 +103,20 @@ def test_ml_workers_never_inherit_managed_api_keys(monkeypatch) -> None:
     assert env["VOICEDUB_KEEP_ME"] == "1"
 
 
+def test_ml_workers_never_inherit_the_callers_python_path(monkeypatch) -> None:
+    # An empty PYTHONPATH entry is the current directory: from inside the
+    # voicedub package it shadowed stdlib `secrets` in the mlx-audio worker.
+    from voicedub.runners import worker_env
+
+    monkeypatch.setenv("PYTHONPATH", ":/some/other/project")
+    monkeypatch.setenv("PYTHONSTARTUP", "/home/me/.pythonrc")
+    monkeypatch.setenv("PYTHONUSERBASE", "/home/me/.local")
+    env = worker_env()
+    assert "PYTHONPATH" not in env
+    assert "PYTHONSTARTUP" not in env
+    assert "PYTHONUSERBASE" not in env
+
+
 def test_pyannote_worker_is_pinned_below_4() -> None:
     from voicedub.runners import ML_BACKEND_SPECS
 

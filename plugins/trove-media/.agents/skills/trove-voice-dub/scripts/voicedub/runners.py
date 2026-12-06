@@ -34,7 +34,22 @@ ML_BACKEND_SPECS: dict[str, list[str]] = {
 # the ANSI code page and a CJK path or metadata tag raises UnicodeDecodeError.
 TEXT_IO: dict[str, Any] = {"text": True, "encoding": "utf-8", "errors": "replace"}
 
-_ENV_DROP = frozenset(("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", *SECRET_NAMES))
+# PYTHONPATH must not reach a worker: an empty entry (a leading or trailing
+# `:`) means "the current directory", so a worker started from inside the
+# voicedub package imports voicedub/secrets.py in place of the stdlib module
+# and breaks huggingface_hub. PYTHONSTARTUP and PYTHONUSERBASE likewise inject
+# the caller's code and packages into an environment meant to be clean.
+_ENV_DROP = frozenset(
+    (
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        *SECRET_NAMES,
+    )
+)
 
 
 def worker_env() -> dict[str, str]:
