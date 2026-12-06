@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -517,6 +518,95 @@ def _synth_chatterbox(text: str, ref_wav: Path, out_wav: Path, hw: dict[str, Any
         convert_to_wav(raw_out, out_wav, sample_rate=48000, channels=1)
 
 
+VOICE_LOCK_BACKENDS = {"mlx-audio", "qwen-tts", "f5-tts"}
+MIN_VOICE_LOCK_CLIP_SEC = 1.5
+VOICE_LOCK_RETRIES = 2
+
+
+def _enforce_voice_lock(
+    *,
+    pending: list[dict[str, Any]],
+    manifest_by_id: dict[str, dict[str, Any]],
+    chosen: str,
+    chosen_model: str,
+    target_lang: str,
+    hw: dict[str, Any],
+    retries: int = VOICE_LOCK_RETRIES,
+) -> dict[str, Any]:
+    """Keep one voice per speaker: re-render clips whose timbre drifted from the speaker."""
+    from .voicecheck import analyze_clips, drifting_clips, timbre_distance
+
+    by_id = {p["id"]: p for p in pending}
+    refs = {f"ref:{p['speaker']}": p["global_ref_wav"] for p in pending}
+    res = analyze_clips({**refs, **{p["id"]: p["clip_path"] for p in pending}})
+    rerolls = {pid: 0 for pid in by_id}
+
+    def distances() -> dict[str, dict[str, float]]:
+        out: dict[str, dict[str, float]] = {}
+        for pid, p in by_id.items():
+            if manifest_by_id[pid]["raw_duration_sec"] < MIN_VOICE_LOCK_CLIP_SEC:
+                continue
+            ref = (res.get(f"ref:{p['speaker']}") or {}).get("ltas")
+            out.setdefault(p["speaker"], {})[pid] = timbre_distance(
+                (res.get(pid) or {}).get("ltas"), ref
+            )
+        return out
+
+    for _ in range(retries):
+        current = distances()
+        flagged = [pid for dists in current.values() for pid in drifting_clips(dists)]
+        if not flagged:
+            break
+        with tempfile.TemporaryDirectory(prefix="voicedub-voicelock-") as tmp:
+            tmp_dir = Path(tmp)
+            jobs = []
+            for pid in flagged:
+                p = by_id[pid]
+                jobs.append(
+                    {
+                        "id": pid,
+                        "text": p["text"],
+                        "language": target_lang,
+                        "ref_audio": str(Path(p["global_ref_wav"]).resolve()),
+                        "ref_text": p["global_ref_text"],
+                        "raw_out": str(tmp_dir / f"{pid}.raw.wav"),
+                        "clip_path": str(tmp_dir / f"{pid}.wav"),
+                    }
+                )
+            _run_batched_cloning_worker(chosen, chosen_model, jobs, hw)
+            for job in jobs:
+                trim_silence_wav(job["clip_path"], job["clip_path"])
+            cand = analyze_clips({j["id"]: j["clip_path"] for j in jobs})
+            for job in jobs:
+                pid = job["id"]
+                p = by_id[pid]
+                ref = (res.get(f"ref:{p['speaker']}") or {}).get("ltas")
+                new_d = timbre_distance((cand.get(pid) or {}).get("ltas"), ref)
+                old_d = current[p["speaker"]][pid]
+                rerolls[pid] += 1
+                if new_d < old_d:
+                    shutil.move(job["clip_path"], p["clip_path"])
+                    res[pid] = cand[pid]
+                    manifest_by_id[pid]["raw_duration_sec"] = round(wav_duration(p["clip_path"]), 4)
+                    manifest_by_id[pid]["ref_used"] = "speaker-lock"
+                    manifest_by_id[pid]["ref_audio_path"] = str(
+                        Path(p["global_ref_wav"]).relative_to(p["global_ref_wav"].parents[1])
+                    )
+
+    final = distances()
+    still_drifting = sorted(pid for dists in final.values() for pid in drifting_clips(dists))
+    for dists in final.values():
+        for pid, d in dists.items():
+            manifest_by_id[pid]["timbre_distance_db"] = round(d, 2) if d != float("inf") else None
+    for pid, n in rerolls.items():
+        if n:
+            manifest_by_id[pid]["voice_lock_rerolls"] = n
+    return {
+        "rerendered": sorted(pid for pid, n in rerolls.items() if n),
+        "still_drifting": still_drifting,
+    }
+
+
 def run_tts(
     *,
     project_dir: str | Path,
@@ -526,6 +616,7 @@ def run_tts(
     voice: str | None = None,
     ref_mode: str = "auto",
     consent_confirmed: bool = False,
+    voice_lock: bool = True,
 ) -> dict[str, Any]:
     """Run Stage 4: synthesize translated segments (batched single-load for cloning)."""
     if ref_mode not in ("auto", "segment", "speaker"):
@@ -663,6 +754,8 @@ def run_tts(
                 "ref_rel": ref_rel,
                 "ref_text": ref_text,
                 "ref_used": ref_used,
+                "global_ref_wav": proj / global_ref_rel,
+                "global_ref_text": global_ref_text,
                 "speaker_preset": preset,
                 "instruct": instruct,
                 "design_instruct": design_instruct,
@@ -769,11 +862,23 @@ def run_tts(
             "ref_audio_path": p["ref_rel"],
         }
 
+    lock_report: dict[str, Any] = {}
+    if voice_lock and chosen in VOICE_LOCK_BACKENDS and pending_segments:
+        lock_report = _enforce_voice_lock(
+            pending=pending_segments,
+            manifest_by_id=manifest_by_id,
+            chosen=chosen,
+            chosen_model=chosen_model or "",
+            target_lang=target_lang,
+            hw=hw,
+        )
+
     ordered_manifest = [manifest_by_id[s["id"]] for s in translation.get("segments", []) if s["id"] in manifest_by_id]
     manifest = {
         "backend": chosen,
         "model": chosen_model,
         "ref_mode": ref_mode,
+        "voice_lock": bool(voice_lock and chosen in VOICE_LOCK_BACKENDS),
         "target_language": target_lang,
         "segments": ordered_manifest,
     }
@@ -785,5 +890,6 @@ def run_tts(
         "ref_mode": ref_mode,
         "synthesized_count": len(pending_segments),
         "total_segments": len(ordered_manifest),
+        "voice_lock": lock_report,
         "manifest_path": str(manifest_path),
     }

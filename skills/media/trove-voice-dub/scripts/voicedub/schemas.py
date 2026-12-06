@@ -48,6 +48,15 @@ def estimate_char_budget(slot_sec: float, target_lang: str | None, max_tempo: fl
     return max(4, int(round(slot_sec * cps * min(max_tempo, 1.15))))
 
 
+def estimate_char_goal(speech_sec: float, target_lang: str | None) -> int:
+    """Characters needed to fill the speaker's real speaking time at a natural pace.
+
+    `speech_sec` is acoustically measured (pauses excluded), so a slow, hesitant
+    speaker gets a larger goal than the raw slot would suggest.
+    """
+    return max(2, int(round(speech_sec * chars_per_sec(target_lang))))
+
+
 @dataclass
 class DubConfig:
     source_media: str

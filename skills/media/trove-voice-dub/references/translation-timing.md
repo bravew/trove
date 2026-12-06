@@ -19,6 +19,7 @@ Each segment in `PROJECT/translation.json` includes acoustic hints extracted by 
 
 - `prosody`: `energy_rel_db`, `energy_tag` (`soft`, `normal`, `emphatic`), and `source_cps`.
   - Match the speaker's register (`soft` → calm/intimate phrasing; `emphatic` → punchy/decisive wording). Stage 5 mirrors `energy_rel_db` (`±3.5 dB` bounded) in the final mix.
+- `speech_sec`, `source_islands`, `target_char_goal`: acoustically measured active speaking spans from `vocals.wav`. Aim near `target_char_goal` (within `target_char_budget`) so speakers' mouths do not move in silence during long pauses.
 - `internal_pauses`: pauses `>= 0.35 s` detected inside the source utterance (`after_word`, `at_sec`, `duration_sec`).
   - Place natural punctuation (`，`, `——`, `…`, `;`) at equivalent syntactic breaks in `target_text` so TTS mirrors the source cadence instead of rushing through dramatic beats.
 

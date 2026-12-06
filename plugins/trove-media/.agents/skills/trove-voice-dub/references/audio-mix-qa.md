@@ -37,14 +37,15 @@ In Stage 5 (`voicedub align`):
 
 ## QA Pass Criteria (`qa/qa-report.json`)
 
-All six automated checks must pass:
+All seven automated checks must pass:
 
 1. `streams_valid`: Output contains valid audio stream (`aac` / PCM / MP3 / Opus / FLAC in `audio-track` mode, or `aac` + video stream in `video`/`add-track` modes).
 2. `av_duration_sync`: `|out_duration - source_duration| < 50 ms`.
 3. `loudness_compliance`: Integrated loudness between `-18.0` and `-11.0 LUFS`; true peak `<= -0.5 dBTP`.
-4. `zero_overlaps`: No dubbed segment overlaps the following segment (`> 5 ms`).
+4. `zero_overlaps`: No same-speaker segment overlaps the following segment (`> 5 ms`); cross-speaker overlaps live on separate per-speaker stems (`audio/dialogue-{speaker}.wav`) and are reported in `metrics.cross_speaker_overlaps`.
 5. `stretch_bounds`: Every segment `applied_tempo` is within `0.85x–1.25x` and `status != "needs_retranslation"`.
 6. `no_unexpected_dead_air`: Every active dubbed segment window has RMS energy `> -50 dBFS`.
+7. `speech_coverage`: No stretch `>= 2.0 s` where the source speaker is audibly talking (`>= -38 dBFS`) while `dialogue-dub.wav` is silent (`< -48 dBFS`).
 
 Advisory `warnings[]` also flag severe under-fill (`fill_ratio < 0.60` on talking-head slots `>= 2.5 s`) so overly brief translations can be expanded if tighter visual sync is needed.
 

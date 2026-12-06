@@ -349,6 +349,87 @@ def compress_internal_silences(
     return out, max(0.0, reduced_sec)
 
 
+def active_spans(
+    samples: Sequence[float],
+    sr: int,
+    start_sec: float,
+    end_sec: float,
+    *,
+    thresh_db: float = -42.0,
+    win_sec: float = 0.05,
+    min_pause_sec: float = 0.45,
+    min_span_sec: float = 0.12,
+) -> list[tuple[float, float]]:
+    """Return absolute-time (start, end) spans of audible speech inside [start_sec, end_sec]."""
+    if sr <= 0 or end_sec <= start_sec:
+        return []
+    win = max(1, int(win_sec * sr))
+    i0 = max(0, int(round(start_sec * sr)))
+    i1 = min(len(samples), int(round(end_sec * sr)))
+    thresh = 10.0 ** (thresh_db / 20.0)
+
+    flags: list[bool] = []
+    for i in range(i0, i1, win):
+        chunk = samples[i : min(i + win, i1)]
+        if not chunk:
+            break
+        flags.append(math.sqrt(sum(x * x for x in chunk) / len(chunk)) >= thresh)
+
+    spans: list[list[int]] = []
+    for idx, active in enumerate(flags):
+        if not active:
+            continue
+        if spans and (idx - spans[-1][1]) * win_sec < min_pause_sec:
+            spans[-1][1] = idx + 1
+        else:
+            spans.append([idx, idx + 1])
+    return [
+        (round(start_sec + a * win_sec, 3), round(min(end_sec, start_sec + b * win_sec), 3))
+        for a, b in spans
+        if (b - a) * win_sec >= min_span_sec
+    ]
+
+
+def silent_dub_gaps(
+    src_samples: Sequence[float],
+    src_sr: int,
+    dub_samples: Sequence[float],
+    dub_sr: int,
+    *,
+    win_sec: float = 0.1,
+    src_thresh_db: float = -38.0,
+    dub_thresh_db: float = -48.0,
+    min_gap_sec: float = 1.0,
+) -> list[tuple[float, float]]:
+    """Find stretches where the source speaker is audibly talking but the dub is silent."""
+
+    def rms_db(samples: Sequence[float], sr: int, i: int) -> float:
+        a = int(i * win_sec * sr)
+        chunk = samples[a : a + max(1, int(win_sec * sr))]
+        if not chunk:
+            return -120.0
+        rms = math.sqrt(sum(x * x for x in chunk) / len(chunk))
+        return -120.0 if rms <= 1e-9 else 20.0 * math.log10(rms)
+
+    n = int(min(len(src_samples) / src_sr, len(dub_samples) / dub_sr) / win_sec)
+    gaps: list[tuple[float, float]] = []
+    run_start: int | None = None
+    for i in range(n):
+        uncovered = (
+            rms_db(src_samples, src_sr, i) >= src_thresh_db
+            and rms_db(dub_samples, dub_sr, i) < dub_thresh_db
+        )
+        if uncovered and run_start is None:
+            run_start = i
+        elif not uncovered and run_start is not None:
+            if (i - run_start) * win_sec >= min_gap_sec:
+                gaps.append((round(run_start * win_sec, 2), round(i * win_sec, 2)))
+            run_start = None
+    if run_start is not None and (n - run_start) * win_sec >= min_gap_sec:
+        gaps.append((round(run_start * win_sec, 2), round(n * win_sec, 2)))
+    return gaps
+
+
 def normalize_and_gain_samples(
     samples: Sequence[float],
     *,

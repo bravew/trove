@@ -57,7 +57,9 @@ def test_full_pipeline_e2e_and_partial_patch(two_speaker_mp4: Path, tmp_path: Pa
     assert all(v.get("ref_text") for v in trans["speaker_casting"].values())
     assert len(trans["segments"]) >= 2
     for idx, seg in enumerate(trans["segments"], start=1):
-        seg["target_text"] = f"Línea corta {idx}."
+        phrase = f"Línea corta {idx}. "
+        goal = int(seg.get("target_char_goal") or len(phrase))
+        seg["target_text"] = (phrase * (goal // len(phrase) + 1))[: max(len(phrase), goal)].strip()
     save_json(proj / "translation.json", trans)
 
     rc = main(["validate", "--dir", str(proj)])

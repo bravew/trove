@@ -12,6 +12,7 @@ from ..audio_utils import (
     measure_loudness,
     probe_media,
     read_wav_mono,
+    silent_dub_gaps,
     slice_rms_dbfs,
 )
 from ..schemas import load_json, save_json
@@ -20,6 +21,7 @@ from ..schemas import load_json, save_json
 # Codecs mix writes for a dub track muxed with video (Opus only for WebM).
 DUB_TRACK_CODECS = {"aac", "opus"}
 AUDIO_ONLY_EXTS = {".m4a", ".aac", ".wav", ".mp3", ".opus", ".ogg", ".flac"}
+MAX_SILENT_DUB_GAP_SEC = 2.0
 
 SPEAKER_PALETTE = [
     (76, 175, 255),
@@ -229,11 +231,16 @@ def run_qa(
 
     segments = sorted(timeline.get("segments", []), key=lambda s: float(s["placed_start"]))
     overlaps: list[dict[str, Any]] = []
-    for i in range(1, len(segments)):
-        prev = segments[i - 1]
-        cur = segments[i]
-        if float(prev["placed_end"]) > float(cur["placed_start"]) + 0.005:
-            overlaps.append({"prev": prev["id"], "next": cur["id"]})
+    cross_speaker_overlaps: list[dict[str, Any]] = []
+    for i, cur in enumerate(segments):
+        for prev in segments[:i]:
+            if float(prev["placed_end"]) <= float(cur["placed_start"]) + 0.005:
+                continue
+            pair = {"prev": prev["id"], "next": cur["id"]}
+            if prev.get("speaker") == cur.get("speaker"):
+                overlaps.append(pair)
+            else:
+                cross_speaker_overlaps.append(pair)
 
     max_tempo = float(dub_cfg.get("max_tempo", 1.25))
     min_tempo = float(dub_cfg.get("min_tempo", 0.85))
@@ -246,12 +253,17 @@ def run_qa(
     ]
 
     dead_air_segments: list[str] = []
+    silent_gaps: list[tuple[float, float]] = []
     if dialogue_wav.exists():
         sr, dlg_samples = read_wav_mono(dialogue_wav)
         for s in segments:
             dbfs = slice_rms_dbfs(dlg_samples, sr, float(s["placed_start"]), float(s["placed_end"]))
             if dbfs < -50.0:
                 dead_air_segments.append(s["id"])
+        if vocals_wav.exists():
+            v_sr, v_samples = read_wav_mono(vocals_wav)
+            silent_gaps = silent_dub_gaps(v_samples, v_sr, dlg_samples, sr)
+    hard_gaps = [g for g in silent_gaps if g[1] - g[0] >= MAX_SILENT_DUB_GAP_SEC]
 
     has_video_src = bool(dub_cfg.get("video_info"))
     audio_tracks = probe.get("audio_tracks") or []
@@ -314,6 +326,16 @@ def run_qa(
             "passed": len(dead_air_segments) == 0,
             "detail": f"silent_segments={dead_air_segments}",
         },
+        {
+            "name": "speech_coverage",
+            "passed": len(hard_gaps) == 0,
+            "detail": (
+                f"source speaks while dub is silent for >= {MAX_SILENT_DUB_GAP_SEC:.1f}s: "
+                f"{[f'{a:.1f}-{b:.1f}s' for a, b in hard_gaps]}"
+                if hard_gaps
+                else f"no silent-lip gaps >= {MAX_SILENT_DUB_GAP_SEC:.1f}s"
+            ),
+        },
     ]
 
     passed = all(c["passed"] for c in checks)
@@ -360,6 +382,9 @@ def run_qa(
             "true_peak_dbtp": loudness["true_peak_dbtp"],
             "audio_track_count": len(audio_tracks),
             "segments_count": len(segments),
+            "cross_speaker_overlaps": len(cross_speaker_overlaps),
+            "speaker_tracks": len(timeline.get("speaker_tracks") or {}),
+            "silent_dub_gaps": [list(g) for g in silent_gaps],
             "silence_trimmed_total_sec": round(
                 sum(float(s.get("silence_trimmed_sec") or 0.0) for s in segments), 3
             ),

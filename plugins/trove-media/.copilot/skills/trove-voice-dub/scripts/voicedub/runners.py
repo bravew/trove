@@ -26,6 +26,7 @@ ML_BACKEND_SPECS: dict[str, list[str]] = {
     "pyannote": ["pyannote.audio>=3.3.0,<4"],
     "qwen-tts": ["qwen-tts>=0.1.0", "soundfile>=0.12.1"],
     "f5-tts": ["f5-tts>=1.0.0"],
+    "audio-analysis": ["numpy>=1.26.0", "soundfile>=0.12.1"],
 }
 
 

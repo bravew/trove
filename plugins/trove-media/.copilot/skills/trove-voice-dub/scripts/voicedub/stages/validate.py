@@ -83,6 +83,23 @@ def run_validate(*, project_dir: str | Path) -> dict[str, Any]:
                 }
             )
 
+        goal = tseg.get("target_char_goal")
+        speech_sec = float(tseg.get("speech_sec") or 0.0)
+        if goal and speech_sec >= 2.5 and len(target_text) < 0.75 * int(goal):
+            warnings.append(
+                {
+                    "id": seg_id,
+                    "type": "underfill",
+                    "speech_sec": round(speech_sec, 2),
+                    "current_chars": len(target_text),
+                    "target_char_goal": int(goal),
+                    "message": (
+                        f"{seg_id}: {len(target_text)} chars will leave the speaker's mouth moving "
+                        f"in silence ({speech_sec:.1f}s of real speech). Expand toward ~{int(goal)} chars."
+                    ),
+                }
+            )
+
         start = float(tseg.get("start", src["start"]))
         end = float(tseg.get("end", src["end"]))
         srt_segments.append(

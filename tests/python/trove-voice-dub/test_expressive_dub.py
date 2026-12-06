@@ -181,9 +181,11 @@ def test_ref_mode_auto_and_underfill_qa_warning(tmp_path: Path) -> None:
     run_mix(project_dir=tmp_path, out_path=tmp_path / "out.m4a", keep_original_track=False)
     qa_res = run_qa(project_dir=tmp_path, video_path=tmp_path / "out.m4a")
     report = qa_res["report"]
-    assert report["passed"] is True
     assert report["metrics"]["segment_ref_count"] == 1
     assert any(w["id"] == "seg_001" and w["type"] == "underfill" for w in report["warnings"])
+    coverage = next(c for c in report["checks"] if c["name"] == "speech_coverage")
+    assert coverage["passed"] is False
+    assert report["passed"] is False
 
 
 def test_split_segment_on_long_pauses() -> None:

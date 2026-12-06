@@ -138,8 +138,8 @@ Transcribes with word timestamps (`mlx-whisper` on Apple Silicon,
 (`resegment_by_sentences`; `--no-merge` opts out) so no line is cut
 mid-sentence, while pauses of 0.75 s or more stay as breaks. Extracts a global
 reference per speaker plus per-segment emotion clips (eligible at 2.5–12.0 s)
-and annotates `prosody` and `internal_pauses` in `transcript.json` and
-`translation.json`.
+and annotates `prosody`, `internal_pauses`, and acoustic `source_islands`,
+`speech_sec`, and `target_char_goal` in `transcript.json` and `translation.json`.
 
 ### Stage 3: translate and validate
 
@@ -170,7 +170,9 @@ uv run --project "${CLAUDE_SKILL_DIR}/scripts" voicedub tts --dir "$PROJECT" --r
 `speaker_casting[spk]["voice_design"]` or `--voice`) and renders every line
 from it. For cloning, `--ref-mode auto` uses each eligible segment's own clip
 for local emotion and falls back to the speaker reference on short or quiet
-lines. Re-synthesize specific lines with `--only seg_004,seg_011`.
+lines, while automatic **voice-lock** (`--no-voice-lock` to opt out) re-renders
+any clip whose spectral timbre drifts from its speaker's reference. Re-synthesize
+specific lines with `--only seg_004,seg_011`.
 
 ### Stage 5: align timing
 
@@ -179,8 +181,11 @@ uv run --project "${CLAUDE_SKILL_DIR}/scripts" voicedub align --dir "$PROJECT"
 ```
 
 Compresses internal TTS silences first, borrows trailing pauses (up to
-0.35 s), applies pitch-preserving stretch within 0.85x–1.25x, and mirrors the
-source's per-line loudness (±3.5 dB). For each line `timeline.json` marks
+0.35 s), applies pitch-preserving stretch within 0.85x–1.25x, slows underfilled
+lines toward `speech_sec` (bounded by `min_tempo`), maps multi-clause dubs onto
+the speaker's acoustic pauses (`--no-distribute` to opt out), mirrors per-line
+loudness (±3.5 dB), and renders per-speaker stems (`audio/dialogue-{speaker}.wav`)
+summed into `dialogue-dub.wav` so cross-speaker overlaps stay intact. For each line `timeline.json` marks
 `"status": "needs_retranslation"`, shorten it in `translation.json` to
 `recommended_max_chars`, then re-run `validate`, `tts --only {seg_id}`, and
 `align` until `outliers_count` is 0. Do not re-run `prepare` or `asr` for this.

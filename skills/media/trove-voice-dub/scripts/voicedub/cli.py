@@ -94,16 +94,26 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Cloning reference mode: auto (per-segment >=2.5s else global), segment, or speaker.",
     )
     p_tts.add_argument(
+        "--no-voice-lock",
+        action="store_true",
+        help="Skip the post-synthesis timbre check that re-renders clips drifting from the speaker's voice.",
+    )
+    p_tts.add_argument(
         "--consent-confirmed",
         action="store_true",
         help="Confirm explicit speaker consent before running voice cloning.",
     )
 
     # align
-    p_aln = sub.add_parser("align", help="Stage 5: bounded time-stretch & dialogue track assembly.")
+    p_aln = sub.add_parser("align", help="Stage 5: bounded time-stretch & per-speaker dialogue track assembly.")
     p_aln.add_argument("--dir", required=True, help="Project directory.")
     p_aln.add_argument("--max-tempo", type=float, default=None, help="Maximum stretch speed (default 1.25).")
     p_aln.add_argument("--max-borrow", type=float, default=None, help="Max pause borrowing in sec (default 0.35).")
+    p_aln.add_argument(
+        "--no-distribute",
+        action="store_true",
+        help="Do not map dubbed phrases onto the source speaker's pauses (place each line at its start only).",
+    )
 
     # lipsync
     p_lip = sub.add_parser("lipsync", help="Optional v0.3 lip-sync plug-in dispatch.")
@@ -228,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                 voice=args.voice,
                 ref_mode=args.ref_mode,
                 consent_confirmed=args.consent_confirmed,
+                voice_lock=not args.no_voice_lock,
             )
             print(json.dumps(res, indent=2))
             return 0
@@ -237,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
                 project_dir=args.dir,
                 max_tempo=args.max_tempo,
                 max_borrow=args.max_borrow,
+                distribute=not args.no_distribute,
             )
             print(json.dumps(res, indent=2))
             return 0

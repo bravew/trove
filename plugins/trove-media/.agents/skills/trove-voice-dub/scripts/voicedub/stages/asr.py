@@ -7,10 +7,17 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from ..audio_utils import convert_to_wav, read_wav_mono, slice_rms_dbfs, write_srt, write_wav
+from ..audio_utils import (
+    active_spans,
+    convert_to_wav,
+    read_wav_mono,
+    slice_rms_dbfs,
+    write_srt,
+    write_wav,
+)
 from ..hardware import detect_hardware
 from ..runners import run_isolated_python, uv_available
-from ..schemas import estimate_char_budget, load_json, save_json
+from ..schemas import estimate_char_budget, estimate_char_goal, load_json, save_json
 
 
 TERMINAL_PUNCTUATION = (".", "!", "?", "。", "！", "？", "…")
@@ -624,6 +631,33 @@ def extract_segment_refs(
     return refs_out
 
 
+def annotate_speech_islands(project_dir: str | Path) -> dict[str, Any]:
+    """Measure each segment's real speaking time and pause layout from `vocals.wav`."""
+    proj = Path(project_dir)
+    vocals_wav = proj / "audio" / "vocals.wav"
+    if not vocals_wav.exists():
+        return {"annotated": 0}
+    dub_cfg = load_json(proj / "dub.json")
+    target_lang = str(dub_cfg.get("target_language") or "en")
+    sr, samples = read_wav_mono(vocals_wav)
+
+    annotated = 0
+    for name in ("transcript.json", "translation.json"):
+        path = proj / name
+        if not path.exists():
+            continue
+        doc = load_json(path)
+        for seg in doc.get("segments", []):
+            islands = active_spans(samples, sr, float(seg["start"]), float(seg["end"]))
+            speech = round(sum(b - a for a, b in islands), 3)
+            seg["source_islands"] = [[a, b] for a, b in islands]
+            seg["speech_sec"] = speech
+            seg["target_char_goal"] = estimate_char_goal(speech, target_lang)
+            annotated += 1
+        save_json(path, doc)
+    return {"annotated": annotated}
+
+
 MLX_WHISPER_REPOS: dict[str, str] = {
     "tiny": "mlx-community/whisper-tiny-mlx",
     "base": "mlx-community/whisper-base-mlx",
@@ -909,6 +943,7 @@ def run_asr(
     translation_path = proj / "translation.json"
     if not translation_path.exists():
         save_json(translation_path, translation_skeleton)
+    annotate_speech_islands(proj)
 
     return {
         "backend": chosen,
