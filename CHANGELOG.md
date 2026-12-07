@@ -136,6 +136,23 @@ release process.
 
 ### Added
 
+- `trove-voice-dub` in `trove-media`. It dubs creator, explainer, and
+  talking-head videos between English and Chinese, Japanese, Korean, or major
+  European languages through six CLI stages (`voicedub` under `scripts/`, run
+  with `uv`): Demucs stem separation, diarization, Whisper ASR with word-level
+  sentence re-segmentation, a duration-budgeted `translation.json` the agent
+  fills, TTS, bounded alignment, mixing, and measured QA with a
+  `timeline-sheet.png`. Gate 1 asks for the output mode: a new multi-track MP4,
+  a standalone soundtrack such as `clip.zh.m4a`, or a track appended to an
+  existing video. Cloning a real speaker's voice (Qwen3-TTS Base) is refused
+  without `--consent-confirmed`; the non-cloned choices are a designed
+  synthetic voice on Apple Silicon (`mlx-voice-design`), presets, or keyless
+  `edge-tts`. Heavy ML packages and models are not bundled: each backend runs
+  in an isolated `uv` worker and downloads on first use. Keys go through the OS
+  credential store, never chat. The Python suite lives in
+  `tests/python/trove-voice-dub/` and runs in CI, which now installs ffmpeg and
+  uv for it. `.venv`, `.pytest_cache`, `.ruff_cache`, and `*.egg-info` are no
+  longer copied into skill bundles.
 - `trove-video-mapview` in `trove-media`. It renders a deterministic 3D travel
   map video (4K or 1080p, 16:9 or 9:16) of a trip by car, high-speed train, or
   plane, with Google Maps 3D, keyless MapLibre, or an offline renderer. Includes

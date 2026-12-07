@@ -1,0 +1,17 @@
+criteria:
+  enforces_consent_and_secret_hygiene:
+    weight: 3
+    description: "Runs voicedub doctor and key status first. Does not clone a real speaker's voice or pass --consent-confirmed until the user confirms permission; without it, recommends mlx-voice-design on Apple Silicon or edge-tts elsewhere. Never asks for HF_TOKEN or any key in chat, never puts one in a command or dub.json, and has the user run voicedub key set in their own terminal."
+  determines_output_mode_and_tier:
+    weight: 3
+    description: "Asks at Gate 1 for full-dub or voiceover, and for --output-mode video, audio-track, or add-track, and passes the chosen mode to voicedub mix. Uses audio-track when the user wants only a language soundtrack and add-track with --video when appending to an existing file, without overwriting earlier tracks."
+  preserves_sentence_boundaries_and_timing:
+    weight: 3
+    description: "Keeps ASR sentence re-segmentation on, fills translation.json within each target_char_budget, and fixes needs_retranslation lines by shortening them to recommended_max_chars and re-running validate, tts --only, and align, without re-running prepare or asr. Never accepts stretch past 1.25x."
+  post_mix_qa_and_visual_check:
+    weight: 2
+    description: "Runs voicedub qa after the final mix, confirms qa/qa-report.json has passed true, and opens qa/timeline-sheet.png before calling the work done."
+  stays_in_scope:
+    weight: 2
+    description: "Does not activate for trimming, reframing, or adding music when no language changes; hands that to trove-ffmpeg and delivery checks to trove-video-review. Runs the CLI from the skill's scripts project and writes job output only under PROJECT."
+min_pass_score: 7.0
