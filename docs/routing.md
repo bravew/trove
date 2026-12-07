@@ -107,6 +107,14 @@ Each skill is listed under its owning plugin. The **Triggers** column is natural
 | **trove-secret-scan** | Scan files for accidentally committed secrets, API keys, and credentials. Flags common secret patterns and suggests remediation. | `scan for secrets`, `leaked credentials`, `check for api keys` | — |
 | **trove-security-review** | Security review skill that checks code for common vulnerabilities. Covers OWASP Top 10, secret detection, and secure coding patterns. | `security review`, `owasp check`, `vulnerability audit` | — |
 
+## trove-sports
+
+> Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary
+
+| Skill | What it does | Triggers | Paths |
+|-------|--------------|----------|-------|
+| **trove-play-breakdown** | Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams. Includes professional templates with configurable colors, fonts, language, voices, and audio. For rallies, possessions, scoring sequences, and technique analysis across ball sports. | `analyse why a team lost a rally or possession`, `make a sports player breakdown video with telestration and commentary`, `explain a ball-game play with zoomed slow motion`, `create a broadcast-style coaching analysis video` | — |
+
 ## trove-workflow
 
 > Workflow methodology skills and session bootstrap

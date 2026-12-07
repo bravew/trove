@@ -1,0 +1,7 @@
+name: table-tennis
+label: Table tennis
+court: {length: 2.74, width: 1.525, divider: net, divider_at: 1.37}
+lines: [[0, 0.7625, 2.74, 0.7625]]
+rects: []
+arcs: []
+ball: {hsv_lo: [0, 0, 190], hsv_hi: [30, 255, 255], min_area: 3, max_area: 200, diff: 22}       # white or orange

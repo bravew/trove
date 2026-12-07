@@ -102,6 +102,11 @@ plugins:
       - dev
       - design
       - pm
+  - name: trove-sports
+    source: trove-sports
+    description: "Sports video analysis: player and team breakdowns with telestration, slow motion, and commentary"
+    tags: [sports, coaching, video, analysis, telestration, commentary]
+    roles: [dev, design, pm]
   - name: trove-media
     source: trove-media
     description: "Media skills: video and audio editing, transcoding, delivery checks, and production workflows"

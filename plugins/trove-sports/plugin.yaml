@@ -1,0 +1,22 @@
+name: trove-sports
+description: "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary"
+author:
+  name: Trove Contributors
+homepage: https://github.com/bravew/trove
+license: MIT
+keywords: [sports, ball-games, analysis, coaching, video, telestration, slow-motion, commentary]
+category: sports
+logo: assets/logo.svg
+brandColor: "#D62638"
+roles: [dev, design, pm]
+skills:
+  - path: ./skills/trove-play-breakdown
+    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    category: sports
+platforms:
+  claude:
+    strict: true
+  cursor:
+    rules_dir: ./rules/
+  codex:
+    apps: []

@@ -1,0 +1,24 @@
+{
+  "name": "trove-sports",
+  "description": "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary",
+  "version": "2026.12.7",
+  "author": {
+    "name": "Trove Contributors"
+  },
+  "homepage": "https://github.com/bravew/trove",
+  "license": "MIT",
+  "keywords": [
+    "sports",
+    "ball-games",
+    "analysis",
+    "coaching",
+    "video",
+    "telestration",
+    "slow-motion",
+    "commentary"
+  ],
+  "category": "Sports",
+  "skills": [
+    "./.copilot/skills/trove-play-breakdown"
+  ]
+}

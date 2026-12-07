@@ -61,6 +61,10 @@
     "trove-plan": [
       "trove-brainstorm"
     ],
+    "trove-play-breakdown": [
+      "trove-ffmpeg",
+      "trove-video-review"
+    ],
     "trove-principle-data-shape": [],
     "trove-principle-encode-in-structure": [],
     "trove-principle-idempotency": [],
@@ -188,6 +192,7 @@
     "trove-ffmpeg": [
       "trove-beat-sync",
       "trove-broll-ingest",
+      "trove-play-breakdown",
       "trove-product-video",
       "trove-take-cut",
       "trove-video-edit",
@@ -270,6 +275,7 @@
       "trove-tdd"
     ],
     "trove-video-review": [
+      "trove-play-breakdown",
       "trove-product-video",
       "trove-video-edit",
       "trove-video-mapview",

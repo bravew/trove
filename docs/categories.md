@@ -27,6 +27,7 @@ to filter on these labels; that is verified separately in each client.
 | trove-infra | Servers & cloud | `servers-cloud` | `infrastructure` |
 | trove-research | Research | `research` | `research` |
 | trove-doc | Notes & memory | `notes-memory` | `documentation` |
+| trove-sports | Sports | `sports` | `sports` |
 | trove-media | Designs & media | `designs-media` | `media` |
 
 A legacy selector is the category a plugin had before this taxonomy.
@@ -169,6 +170,12 @@ A legacy selector is the category a plugin had before this taxonomy.
 | trove-lambda | trove-dev |
 | trove-terraform | trove-infra |
 
+### Sports (`sports`)
+
+| Skill | Plugin |
+| --- | --- |
+| trove-play-breakdown | trove-sports |
+
 ### Writing (`writing`)
 
 | Skill | Plugin |
@@ -178,6 +185,6 @@ A legacy selector is the category a plugin had before this taxonomy.
 
 ## Unused categories
 
-43 categories in the vocabulary have no plugin or skill yet:
+42 categories in the vocabulary have no plugin or skill yet:
 
-Tickets & tasks (`tickets-tasks`), Pipelines & jobs (`pipelines-jobs`), APIs (`apis`), Websites (`websites`), Claude history (`claude-history`), Databases (`databases`), Contacts & leads (`contacts-leads`), Finance (`finance`), Logs & errors (`logs-errors`), Marketing (`marketing`), Email & messages (`email-messages`), Sales (`sales`), Operations (`operations`), Claude settings (`claude-settings`), Financial services (`financial-services`), Dependencies & packages (`dependencies-packages`), Learning (`learning`), Data (`data`), Legal (`legal`), Jobs & career (`jobs-career`), Retail & e-commerce (`retail-ecommerce`), HR (`hr`), Music (`music`), Personal finance (`personal-finance`), Customer support (`customer-support`), Events (`events`), Healthcare & life sciences (`healthcare-life-sciences`), Travel (`travel`), Puzzles (`puzzles`), Health & fitness (`health-fitness`), Games (`games`), Shopping (`shopping`), Government (`government`), Media & entertainment (`media-entertainment`), Family & relationships (`family-relationships`), Education (`education`), Food (`food`), Sports (`sports`), Faith (`faith`), Home (`home`), Travel & hospitality (`travel-hospitality`), Books (`books`), Nonprofit (`nonprofit`).
+Tickets & tasks (`tickets-tasks`), Pipelines & jobs (`pipelines-jobs`), APIs (`apis`), Websites (`websites`), Claude history (`claude-history`), Databases (`databases`), Contacts & leads (`contacts-leads`), Finance (`finance`), Logs & errors (`logs-errors`), Marketing (`marketing`), Email & messages (`email-messages`), Sales (`sales`), Operations (`operations`), Claude settings (`claude-settings`), Financial services (`financial-services`), Dependencies & packages (`dependencies-packages`), Learning (`learning`), Data (`data`), Legal (`legal`), Jobs & career (`jobs-career`), Retail & e-commerce (`retail-ecommerce`), HR (`hr`), Music (`music`), Personal finance (`personal-finance`), Customer support (`customer-support`), Events (`events`), Healthcare & life sciences (`healthcare-life-sciences`), Travel (`travel`), Puzzles (`puzzles`), Health & fitness (`health-fitness`), Games (`games`), Shopping (`shopping`), Government (`government`), Media & entertainment (`media-entertainment`), Family & relationships (`family-relationships`), Education (`education`), Food (`food`), Faith (`faith`), Home (`home`), Travel & hospitality (`travel-hospitality`), Books (`books`), Nonprofit (`nonprofit`).

@@ -1,0 +1,8 @@
+# Fallback profile: plain rectangle with a halfway line. Copy and edit for any other ball game.
+name: generic
+label: Ball game
+court: {length: 40, width: 20, divider: line, divider_at: 20}
+lines: []
+rects: []
+arcs: []
+ball: {hsv_lo: [0, 0, 170], hsv_hi: [180, 70, 255], min_area: 12, max_area: 1200, diff: 18}

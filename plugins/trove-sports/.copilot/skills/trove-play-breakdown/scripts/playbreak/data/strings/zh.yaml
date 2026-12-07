@@ -1,0 +1,23 @@
+ui:
+  analysis: 战术分析
+  vs: 对
+  live: 直播
+  replay: 回放
+  slomo: 回放  ·  慢动作
+  super_slomo: 超级慢动作
+  freeze: 定格  ·  触球
+  tactical_view: 战术视图
+  side_view: 侧视图
+  illustrative: （示意）
+  play_breakdown: 比赛解析
+  keys_title: 本球要点
+  rally: 回合
+  clock: 时间
+  point: 得分
+  ball_up: "球  ^"
+  net: 球网
+  diagram_note: "位置为根据转播角度估算的近似值。"
+voice:
+  roles:
+    pbp:     {voice: zh-CN-YunjianNeural, rate: "+12%", pitch: "+3Hz", say_voice: Tingting}
+    analyst: {voice: zh-CN-YunxiNeural,   rate: "+6%",  pitch: "+0Hz", say_voice: Tingting}

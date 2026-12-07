@@ -117,6 +117,20 @@
       ]
     },
     {
+      "name": "trove-sports",
+      "source": "./plugins/trove-sports",
+      "description": "Sports video analysis: player and team breakdowns with telestration, slow motion, and commentary",
+      "category": "Sports",
+      "keywords": [
+        "sports",
+        "coaching",
+        "video",
+        "analysis",
+        "telestration",
+        "commentary"
+      ]
+    },
+    {
       "name": "trove-media",
       "source": "./plugins/trove-media",
       "description": "Media skills: video and audio editing, transcoding, delivery checks, and production workflows",

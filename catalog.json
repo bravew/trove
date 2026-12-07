@@ -313,6 +313,41 @@
       "categoryLabel": "Notes & memory"
     },
     {
+      "name": "trove-sports",
+      "description": "Sports video analysis: player and team breakdowns with telestration, slow motion, and commentary",
+      "category": "sports",
+      "tags": [
+        "sports",
+        "coaching",
+        "video",
+        "analysis",
+        "telestration",
+        "commentary"
+      ],
+      "roles": [
+        "dev",
+        "design",
+        "pm"
+      ],
+      "version": "2026.12.7",
+      "source": "./plugins/trove-sports",
+      "logo": "assets/logo.svg",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
+        "copilot"
+      ],
+      "skills": [
+        "trove-play-breakdown"
+      ],
+      "categoryId": "sports",
+      "categoryLabel": "Sports"
+    },
+    {
       "name": "trove-media",
       "description": "Media skills: video and audio editing, transcoding, delivery checks, and production workflows",
       "category": "media",
@@ -534,6 +569,16 @@
         "trove-docker",
         "trove-lambda",
         "trove-terraform"
+      ]
+    },
+    {
+      "id": "sports",
+      "label": "Sports",
+      "plugins": [
+        "trove-sports"
+      ],
+      "skills": [
+        "trove-play-breakdown"
       ]
     },
     {
@@ -948,6 +993,22 @@
         "agents",
         "opencode",
         "gemini",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-play-breakdown",
+      "plugin": "trove-sports",
+      "categoryId": "sports",
+      "categoryLabel": "Sports",
+      "description": "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams. Includes professional templates with configurable colors, fonts, language, voices, and audio. For rallies, possessions, scoring sequences, and technique analysis across ball sports.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
         "copilot"
       ]
     },

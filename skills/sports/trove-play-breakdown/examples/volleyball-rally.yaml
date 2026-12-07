@@ -1,0 +1,89 @@
+# Fictional presentation example. Replace source/times/positions after reviewing footage.
+source: match.mp4
+sport: volleyball
+language: en
+theme: broadcast-pro
+teams:
+  home: {name: Harbour Hawks, color: '#18243A'}
+  away: {name: Valley Storm, color: '#D62638'}
+enhance:
+  upscale: lanczos
+  interpolate: flow
+  sharpen: 0.35
+segments:
+  - id: intro
+    type: title
+    title: PLAY BREAKDOWN
+    subtitle: Harbour Hawks vs Valley Storm
+    vo:
+      role: pbp
+      text: 'A long rally, and one final contact decides it. Let us follow the whole sequence.'
+  - id: live
+    type: live
+    duration: 24
+    time: [[0, 0], [24, 24]]
+    tag: live
+    calls:
+      - {at: 0.1, role: pbp, text: 'Number twenty-three back to serve.'}
+      - {at: 3, role: pbp, text: 'Serve in play, and the rally is on!'}
+      - {at: 20, role: pbp, text: 'High dig. Two converge. Into the net!'}
+  - id: serve
+    type: breakdown
+    chapter: {title: THE SERVE}
+    tag: slomo
+    time: [[0, 0.3], [2, 0.9], [4, 1.2], [end, 1.6]]
+    view: [[0, [960, 540, 1]], [1, [250, 600, 2]]]
+    vo: 'Start with the serve. It is in play. The loss comes later in the rally.'
+    overlays:
+      - {type: ring, at: 0.5, target: [250, 740], color: positive}
+      - {type: banner, at: '@play', text: SERVE IN PLAY, color: positive}
+  - id: dig
+    type: breakdown
+    chapter: {title: THE DIG}
+    tag: slomo
+    time: [[0, 20.2], [2, 20.9], [end, 21.4]]
+    view: [[0, [480, 400, 1.7]]]
+    vo: 'The dig keeps the ball alive, but sends it high and deep. That leaves the team out of system.'
+    overlays:
+      - {type: callout, at: '@deep', target: [550, 430], box: [1150, 200], text: HIGH AND DEEP, color: accent}
+  - id: contact
+    type: breakdown
+    chapter: {title: THE SECOND CONTACT}
+    tag: freeze
+    freeze: 22.4
+    view: [[0, [350, 545, 2]], [1, [350, 545, 3]]]
+    enhance: {interpolate: nearest}
+    vo: 'At contact, the ball is behind the player. The feet are still moving, and the shoulders are not square to the target.'
+    overlays:
+      - {type: ring, at: 0.3, target: [350, 680], color: highlight}
+      - {type: callout, at: '@behind', target: [334, 452], box: [1250, 180], text: BALL BEHIND THE BODY}
+      - {type: callout, at: '@moving', target: [350, 680], box: [1250, 340], text: NO STABLE BASE}
+  - id: result
+    type: breakdown
+    chapter: {title: THE RESULT}
+    tag: slomo
+    time: [[0, 22.4], [3, 23], [end, 23.6]]
+    vo: 'The flat set goes tight to the net and drops on the same side. This contact ends the rally, after the difficult dig and converging movement.'
+    overlays:
+      - {type: arrow, at: 1, from: [350, 452], to: [944, 450], color: accent}
+      - {type: cross, at: '@drops', target: [888, 675], color: negative}
+  - id: alternative
+    type: diagram
+    chapter: {title: A SAFER OPTION}
+    tag: tactical_view
+    diagram:
+      note: 'Illustrative positions and alternative path'
+      players:
+        - {label: '23', at: [3.6, 2], color: highlight}
+        - {label: '25', at: [3, 3.1], color: secondary}
+    vo: 'An earlier call creates space. From an unstable position, a higher ball off the net gives the team time to attack.'
+    overlays:
+      - {type: arrow, at: '@higher', from: [3.6, 2], to: [7.6, 1.2], color: positive}
+  - id: keys
+    type: keys
+    title: KEYS TO THE PLAY
+    items:
+      - {title: TALK EARLY, text: Call the second ball and let the partner clear.}
+      - {title: FEET FIRST, text: Get under the ball and square to the target.}
+      - {title: CREATE TIME, text: Use a high off-net option when out of system.}
+    vo: 'Three cues. Talk early. Set your feet. When out of system, create time with height.'

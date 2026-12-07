@@ -1,0 +1,9 @@
+{
+  "name": "trove-sports",
+  "description": "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary",
+  "version": "2026.12.7",
+  "skills": [
+    "./.agents/skills/trove-play-breakdown"
+  ],
+  "logo": "assets/logo.svg"
+}

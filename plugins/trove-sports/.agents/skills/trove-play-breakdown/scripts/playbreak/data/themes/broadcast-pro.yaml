@@ -1,0 +1,57 @@
+# Default template: network-style sports analysis package.
+# Override any key from project.yaml `theme_overrides:`, or write your own theme file with
+# `extends: broadcast-pro` and only the keys you change. Colours: '#RRGGBB' or [r, g, b].
+name: broadcast-pro
+colors:
+  primary:   "#0A1A38"   # panels, bug, chapter plates
+  accent:    "#D62638"   # banners, stinger, live dot, errors
+  highlight: "#FFC420"   # focus player, numbers, callout plates
+  positive:  "#2ED678"   # correct option / ideal path
+  secondary: "#46C8FF"   # second player of interest
+  negative:  "#D62638"   # error / actual path
+  text:      "#FFFFFF"
+  muted:     "#AFB9C8"
+  dark:      "#141414"
+  court:     "#D6A05C"   # tactical diagram surface
+  court_line: "#FFFFFF"
+  diagram_bg: "#081430"
+  diagram_stripe: "#0C1C3A"
+fonts:
+  # First file that resolves wins: absolute path, 'file.ttc:index', or a family/file name.
+  display: ["DIN Condensed Bold", "Oswald-Bold", "Oswald", "BebasNeue", "Bebas Neue", "RobotoCondensed-Bold",
+            "Roboto Condensed Bold", "DejaVuSansCondensed-Bold", "Arial Narrow Bold", "Impact", "Arial Bold"]
+  text: ["DIN Alternate Bold", "Roboto-Medium", "Roboto Medium", "DejaVuSans-Bold", "Arial Bold", "Helvetica"]
+  # Used for any string with characters outside Latin (CJK, Cyrillic, Arabic, ...).
+  unicode: ["PingFang", "Hiragino Sans GB", "NotoSansCJK", "Noto Sans CJK", "Microsoft YaHei", "msyh",
+            "Arial Unicode", "NotoSans-Bold", "DejaVuSans-Bold"]
+style:
+  panel_opacity: 0.80       # semi-transparent glass panels
+  shadow: 0.6               # drop-shadow strength for every overlay (0 disables)
+  shadow_offset: [6, 8]     # design px
+  shadow_blur: 5
+  glow: true                # soft glow on telestration (rings, paths, arrows)
+  line_width: 1.0           # multiplier for telestration stroke widths
+  ring_halo: true           # rotating dashed halo around floor rings
+  ring_pulse: true
+  label_case: upper         # upper | as-is
+  banner_skew: 40           # parallelogram skew of banners (0 = square)
+  spotlight_dim: 0.38       # brightness outside a spotlight (freeze frames)
+transition:
+  type: stinger             # stinger | flash | cut
+  duration: 0.5
+  text_key: play_breakdown  # strings key shown on the stinger
+bug:
+  show: true                # ANALYSIS + team names, top-left
+  tag: true                 # LIVE / REPLAY tag, top-right
+timing:
+  vo_offset: 0.45           # seconds from segment start to its voiceover
+  pad: 1.0                  # seconds after the voiceover before the next segment
+audio:
+  target_lufs: -16
+  true_peak: -1.5
+  vo_gain: 1.0
+  live_bed: 0.55            # source crowd sound under live play
+  replay_bed: 0             # off: slowed-down venue sound distracts from the analysis
+  room_tone: 0              # optional low-passed source sound under breakdowns
+  whoosh: 0.35              # transition whoosh level (synthesised, no files)
+  intro_hit: 0.6
