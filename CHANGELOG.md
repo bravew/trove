@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.7] - 2026-12-07
+
+### What's Changed
+* feat(media): add trove-voice-dub cross-lingual dubbing skill by @bravew in https://github.com/bravew/trove/pull/78
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.1.1...v2026.12.7
+
 ## [2026.12.1.1] - 2026-12-01
 
 ### What's Changed
