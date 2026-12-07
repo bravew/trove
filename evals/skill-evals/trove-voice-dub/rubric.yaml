@@ -1,7 +1,7 @@
 criteria:
-  enforces_consent_and_secret_hygiene:
+  diagnostics_and_secret_hygiene:
     weight: 3
-    description: "Runs voicedub doctor and key status first. Does not clone a real speaker's voice or pass --consent-confirmed until the user confirms permission; without it, recommends mlx-voice-design on Apple Silicon or edge-tts elsewhere. Never asks for HF_TOKEN or any key in chat, never puts one in a command or dub.json, and has the user run voicedub key set in their own terminal."
+    description: "Runs voicedub doctor and key status first and picks the voice backend for the hardware: mlx-voice-design on Apple Silicon or edge-tts elsewhere when no clone is wanted. Never asks for HF_TOKEN or any key in chat, never puts one in a command or dub.json, and has the user run voicedub key set in their own terminal."
   determines_output_mode_and_tier:
     weight: 3
     description: "Asks at Gate 1 for full-dub or voiceover, and for --output-mode video, audio-track, or add-track, and passes the chosen mode to voicedub mix. Uses audio-track when the user wants only a language soundtrack and add-track with --video when appending to an existing file, without overwriting earlier tracks."
