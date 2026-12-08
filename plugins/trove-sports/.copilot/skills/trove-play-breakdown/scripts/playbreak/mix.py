@@ -41,6 +41,10 @@ def _run(cmd: list[str]) -> str:
 def loudness(ffmpeg: str, path: Path, target: float = -16.0, peak: float = -1.5) -> dict:
     log = _run([ffmpeg, "-nostdin", "-hide_banner", "-v", "info", "-i", str(path), "-map", "0:a:0",
                 "-af", f"loudnorm=I={target}:TP={peak}:LRA=11:print_format=json", "-f", "null", "-"])
+    return _levels(log)
+
+
+def _levels(log: str) -> dict:
     blocks = re.findall(r"\{\s*\"input_i\"\s*:.*?\}", log, flags=re.S)
     if not blocks:
         raise ConfigError("FFmpeg did not report loudnorm measurements")
@@ -93,15 +97,18 @@ def _bus(graph: list[str], names: list[str], output: str, duration: float, *, fi
     return output
 
 
-def _graph(proj: Project, segs: list[Segment], duration: float, cfg: dict) -> tuple[list[str], str]:
+def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, *,
+                seek_source: bool = False) -> tuple[list[str], str]:
+    """Inputs and filter graph producing [premix]. `seek_source` skips decoding unused source audio."""
     src = probe(str(proj.source))
     inputs, graph, voices, beds, effects = [], [], [], [], []
     n = 0
 
-    def add_input(path: Path, *, loop: bool = False) -> int:
+    def add_input(path: Path, *, loop: bool = False, seek: float = 0.0) -> int:
         nonlocal n
         index, n = n, n + 1
-        inputs.extend([*(["-stream_loop", "-1"] if loop else []), "-i", str(path)])
+        inputs.extend([*(["-stream_loop", "-1"] if loop else []), *(["-ss", f"{seek:.6f}"] if seek else []),
+                       "-i", str(path)])
         return index
 
     for seg in segs:
@@ -138,14 +145,15 @@ def _graph(proj: Project, segs: list[Segment], duration: float, cfg: dict) -> tu
             if ambience and (length := _room_length(seg)) > 0:
                 room.append((seg.start, length, ambience))
         if windows:
-            index = add_input(proj.source)
+            origin = max(0.0, min(w[2] for w in windows) - 1.0) if seek_source else 0.0
+            index = add_input(proj.source, seek=origin)
             if len(windows) > 1:
                 graph.append(f"[{index}:a:0]asplit={len(windows)}" + "".join(f"[s{i}]" for i in range(len(windows))))
             for i, (when, length, start, end, speed, gain) in enumerate(windows):
                 source = f"s{i}" if len(windows) > 1 else f"{index}:a:0"
                 out = f"bed{i}"
                 # Reverse clips before atempo so cuts stay at authored video times.
-                chain = [f"atrim=start={start:.6f}:end={end:.6f}", "asetpts=PTS-STARTPTS", STEREO,
+                chain = [f"atrim=start={start - origin:.6f}:end={end - origin:.6f}", "asetpts=PTS-STARTPTS", STEREO,
                          *(["areverse"] if speed < 0 else []), *_atempo(speed), *_window_filter(length),
                          f"volume={gain:.6f}", _delay(when)]
                 graph.append(f"[{source}]{','.join(chain)}[{out}]")
@@ -195,6 +203,30 @@ def _graph(proj: Project, segs: list[Segment], duration: float, cfg: dict) -> tu
     return inputs, ";".join(graph)
 
 
+def master(ffmpeg: str, audio: list[str], video: Path, out: Path, cfg: dict, duration: float) -> Path:
+    """Two-pass loudness on `audio` (FFmpeg input arguments), then mux it beside the copied video."""
+    target, peak = cfg["target_lufs"], cfg["true_peak"]
+    log = _run([ffmpeg, "-nostdin", "-hide_banner", "-v", "info", *audio, "-map", "0:a:0",
+                "-af", f"loudnorm=I={target}:TP={peak}:LRA=11:print_format=json", "-f", "null", "-"])
+    levels = _levels(log)
+    keys = {"input_i": "measured_I", "input_tp": "measured_TP", "input_lra": "measured_LRA",
+            "input_thresh": "measured_thresh", "target_offset": "offset"}
+    output_filter = "anull"
+    if all(math.isfinite(float(levels[k])) for k in keys):
+        stats = ":".join(f"{dest}={levels[key]}" for key, dest in keys.items())
+        output_filter = f"loudnorm=I={target}:TP={peak}:LRA=11:{stats}:linear=true"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        final = Path(tmp) / "final.mp4"
+        _run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(video), *audio,
+              "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af",
+              f"{output_filter},apad=whole_dur={duration:.8f},atrim=duration={duration:.8f}",
+              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{duration:.8f}",
+              "-movflags", "+faststart", str(final)])
+        final.replace(out)
+    return out
+
+
 def mix(proj: Project, segs: list[Segment], video: Path | None = None, output: Path | None = None) -> Path:
     video = video or proj.path("build", "video-silent.mp4")
     out = output or proj.path("build", "final.mp4")
@@ -206,25 +238,11 @@ def mix(proj: Project, segs: list[Segment], video: Path | None = None, output: P
         raise ConfigError(f"silent render duration {duration:.3f}s does not match current timeline {total(segs):.3f}s; re-render")
     ffmpeg = need("ffmpeg")
     cfg = audio_settings(proj)
-    inputs, graph = _graph(proj, segs, duration, cfg)
+    inputs, graph = build_graph(proj, segs, duration, cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        root = Path(tmp)
-        pcm, final = root / "premix.wav", root / "final.mp4"
+        pcm = Path(tmp) / "premix.wav"
         _run([ffmpeg, "-nostdin", "-v", "error", "-y", *inputs, "-filter_complex", graph,
               "-map", "[premix]", "-c:a", "pcm_f32le", str(pcm)])
-        target, peak = cfg["target_lufs"], cfg["true_peak"]
-        levels = loudness(ffmpeg, pcm, target, peak)
-        keys = {"input_i": "measured_I", "input_tp": "measured_TP", "input_lra": "measured_LRA",
-                "input_thresh": "measured_thresh", "target_offset": "offset"}
-        output_filter = "anull"
-        if all(math.isfinite(float(levels[k])) for k in keys):
-            stats = ":".join(f"{dest}={levels[key]}" for key, dest in keys.items())
-            output_filter = f"loudnorm=I={target}:TP={peak}:LRA=11:{stats}:linear=true"
-        _run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(video), "-i", str(pcm),
-              "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af",
-              f"{output_filter},apad=whole_dur={duration:.8f},atrim=duration={duration:.8f}",
-              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{duration:.8f}",
-              "-movflags", "+faststart", str(final)])
-        final.replace(out)
+        master(ffmpeg, ["-i", str(pcm)], video, out, cfg, duration)
     return out

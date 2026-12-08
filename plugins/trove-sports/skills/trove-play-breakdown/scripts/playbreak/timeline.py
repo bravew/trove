@@ -189,8 +189,13 @@ def _src_value(v, fps: float) -> float:
     return float(v)
 
 
-def build(proj: Project, fps: float, need_voice: bool = True) -> list[Segment]:
-    """Lay the segments out end to end. Requires `playbreak voice` output unless need_voice=False."""
+def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tuple[str, ...] = (),
+          frame_grid: float | None = None) -> list[Segment]:
+    """Lay the segments out end to end. Requires `playbreak voice` output unless need_voice=False.
+
+    `extra_types` admits card types that a Renderer subclass paints. `frame_grid` (output fps)
+    rounds each duration up to whole frames, so a segment renders identically wherever it sits.
+    """
     specs = proj.spec.get("segments") or []
     if not specs:
         raise ConfigError("project.yaml has no `segments:`")
@@ -202,6 +207,7 @@ def build(proj: Project, fps: float, need_voice: bool = True) -> list[Segment]:
     except ConfigError:
         proj.source_duration = None  # Render/probe will report an unreadable source with full context.
     segs, t0, chap = [], 0.0, 0
+    frames = 0
     seen = set()
     clip_ids = set()
     for i, spec in enumerate(specs):
@@ -210,8 +216,8 @@ def build(proj: Project, fps: float, need_voice: bool = True) -> list[Segment]:
             raise ConfigError(f"duplicate segment id '{sid}'")
         seen.add(sid)
         typ = spec.get("type", "breakdown")
-        if typ not in TYPES:
-            raise ConfigError(f"segment '{sid}': unknown type '{typ}' ({', '.join(TYPES)})")
+        if typ not in TYPES + tuple(extra_types):
+            raise ConfigError(f"segment '{sid}': unknown type '{typ}' ({', '.join(TYPES + tuple(extra_types))})")
         seg = Segment(sid, typ, spec, i, start=t0, source_duration=proj.source_duration)
         if spec.get("chapter"):
             chap += 1
@@ -281,6 +287,10 @@ def build(proj: Project, fps: float, need_voice: bool = True) -> list[Segment]:
         if not math_ok(seg.dur) or seg.dur <= 0:
             raise ConfigError(f"segment '{sid}': duration must be finite and positive")
         seg.dur = round(seg.dur, 3)
+        if frame_grid:
+            count = max(1, math.ceil(seg.dur * frame_grid - 0.05))
+            seg.dur, seg.start = count / frame_grid, frames / frame_grid
+            frames += count
         for c in seg.clips:
             if c.id in measured and c.end > seg.dur + 0.002:
                 raise ConfigError(f"voice clip '{c.id}' ends at {c.end:.2f}s, past segment end {seg.dur:.2f}s; extend or shorten it")

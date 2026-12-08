@@ -64,7 +64,8 @@ def _number(value: str | float | None) -> float | None:
 
 def verify(proj: Project, segs: list[Segment], video: Path | None = None, *,
            size: tuple[int, int] | None = None, fps: float | None = None, hwaccel: str = "auto",
-           samples: int = 12, min_silence: float = 1.25, noise: float = -48.0) -> dict:
+           samples: int = 12, min_silence: float = 1.25, noise: float = -48.0,
+           sheet_segments: list[Segment] | None = None) -> dict:
     if not math.isfinite(min_silence) or min_silence <= 0 or not math.isfinite(noise) or noise >= 0:
         raise ConfigError("QA needs a positive silence duration and negative dB threshold")
     path = video or proj.path("build", "final.mp4")
@@ -123,7 +124,7 @@ def verify(proj: Project, segs: list[Segment], video: Path | None = None, *,
         try:
             frame_labels = {min(info.frames - 1, max(0, round(t * info.fps))): ""
                             for t in frame_times(info, samples=samples)}
-            for s in segs:
+            for s in segs if sheet_segments is None else sheet_segments:
                 f = min(info.frames - 1, max(0, round((s.start + s.dur * 0.56) * info.fps)))
                 frame_labels[f] = s.id
             sheet = contact_sheet(((image_from_bgr(src.frame(f)), f"{f / info.fps:07.2f}s  {label}")

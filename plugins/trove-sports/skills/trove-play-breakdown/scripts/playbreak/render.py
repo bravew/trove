@@ -155,6 +155,8 @@ def _trail(draw: Draw, path: list[Point], color: Color, opacity: float, width: f
 
 
 class Renderer:
+    TRANSITIONS: tuple[str, ...] = ("cut", "flash", "stinger")
+
     def __init__(self, proj: Project, segs: list[Segment], size: tuple[int, int], hwaccel: str = "auto"):
         self.proj, self.segs, self.size = proj, segs, size
         self.s = size[0] / W
@@ -591,27 +593,34 @@ class Renderer:
                 self._write(d, (x + 130, y + h * 0.63), item["text"], 33, w - 162,
                             role="text", color=self.palette["muted"], a=a)
 
+    def _card(self, base: Image.Image, d: Draw, seg: Segment, t: float) -> None:
+        """Paint a segment type added through `timeline.build(extra_types=...)`."""
+
+    def _base(self, seg: Segment, local: float, source_time: float, window: Window) -> Image.Image:
+        if seg.type in FOOTAGE:
+            return self._footage(seg, source_time, window)
+        if seg.spec.get("background") is not None:
+            second = float(seg.spec["background"])
+            if not 0 <= second <= self.src.info.duration:
+                raise ConfigError(f"segment '{seg.id}': background source time is outside the video")
+            return self._footage(seg, second, window)
+        return self._board(seg)
+
     def frame(self, t: float, transitions: bool = True) -> Image.Image:
         i = max(0, bisect_right(self.starts, t + 1e-8) - 1)
         seg = self.segs[i]
         local = _clamp(t - seg.start, 0.0, seg.dur)
         source_time = seg.src_at(local)
         window = Window.of(*seg.view_at(local))
-        if seg.type in FOOTAGE:
-            base = self._footage(seg, source_time, window)
-        elif seg.spec.get("background") is not None:
-            second = float(seg.spec["background"])
-            if not 0 <= second <= self.src.info.duration:
-                raise ConfigError(f"segment '{seg.id}': background source time is outside the video")
-            base = self._footage(seg, second, window)
-        else:
-            base = self._board(seg)
+        base = self._base(seg, local, source_time, window)
         graphics, labels = self._canvas(), self._canvas()
         g, d = Draw(graphics, self.s), Draw(labels, self.s)
         if seg.type in ("title", "outro"):
             self._title(d, seg, local)
         elif seg.type == "keys":
             self._keys(d, seg, local)
+        else:
+            self._card(base, d, seg, local)
         if seg.type not in ("title", "outro"):
             self._hud(d, seg, local)
         for start, stop, op in self.operations[seg.id]:
@@ -623,23 +632,32 @@ class Renderer:
             self._transition(base, i, t)
         return base
 
+    def transition_config(self, j: int) -> dict:
+        """Resolved transition for the boundary entering segment j (type and duration)."""
+        spec = self.segs[j].spec.get("transition", {})
+        spec = {"type": spec} if isinstance(spec, str) else (spec or {})
+        cfg = {**self.proj.theme.get("transition", {}), **spec}
+        cfg.setdefault("type", "cut")
+        cfg["duration"] = float(cfg.get("duration", 0.5))
+        if cfg["type"] not in self.TRANSITIONS:
+            raise ConfigError(f"unknown transition {cfg['type']!r}; choose {', '.join(self.TRANSITIONS)}")
+        return cfg
+
     def _transition(self, image: Image.Image, i: int, t: float) -> None:
         nearby = [j for j in (i, i + 1) if 0 < j < len(self.segs)]
         if not nearby:
             return
         j = min(nearby, key=lambda j: abs(t - self.starts[j]))
-        spec = self.segs[j].spec.get("transition", {})
-        spec = {"type": spec} if isinstance(spec, str) else (spec or {})
-        cfg = {**self.proj.theme.get("transition", {}), **spec}
-        kind, dur = cfg.get("type", "cut"), float(cfg.get("duration", 0.5))
-        if kind not in ("cut", "flash", "stinger"):
-            raise ConfigError(f"unknown transition {kind!r}; choose cut, flash, or stinger")
-        if kind == "cut" or dur <= 0:
+        cfg = self.transition_config(j)
+        if cfg["type"] == "cut" or cfg["duration"] <= 0:
             return
-        u = 2 * (t - self.starts[j]) / dur
-        if abs(u) >= 1:
-            return
-        if kind == "flash":
+        u = 2 * (t - self.starts[j]) / cfg["duration"]
+        if abs(u) < 1:
+            self._paint_transition(image, j, u, cfg)
+
+    def _paint_transition(self, image: Image.Image, j: int, u: float, cfg: dict) -> None:
+        """Draw one transition frame; u runs from -1 to 1 and is 0 on the cut."""
+        if cfg["type"] == "flash":
             image.alpha_composite(self._canvas((255, 255, 255, round(185 * ease(1 - abs(u))))))
             return
         d = Draw(image, self.s)
@@ -654,8 +672,9 @@ def frame_count(segs: list[Segment], fps: float) -> int:
     return max(1, math.ceil(total(segs) * fps - 1e-8))
 
 
-def preview(proj: Project, segs: list[Segment], size: tuple[int, int] = (960, 540), hwaccel: str = "auto") -> Path:
-    renderer = Renderer(proj, segs, size, hwaccel)
+def preview(proj: Project, segs: list[Segment], size: tuple[int, int] = (960, 540), hwaccel: str = "auto",
+            renderer_cls: type[Renderer] = Renderer) -> Path:
+    renderer = renderer_cls(proj, segs, size, hwaccel)
     folder = proj.path("build", "preview")
     folder.mkdir(exist_ok=True)
     try:
@@ -680,7 +699,9 @@ class EncodeError(ConfigError):
     """FFmpeg exited while encoding an otherwise valid frame stream."""
 
 
-def _encode(renderer: Renderer, out: Path, encoder: str, fps: float, quality: str) -> None:
+def encode(renderer: Renderer, out: Path, encoder: str, fps: float, quality: str,
+           frames: range | None = None) -> None:
+    """Pipe frames (the whole timeline, or one range of it) into an FFmpeg encoder."""
     w, h = renderer.size
     cmd = [need("ffmpeg"), "-v", "error", "-y", *encoder_pre(encoder), "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-video_size", f"{w}x{h}", "-framerate", f"{fps:.12g}", "-i", "-", "-an",
@@ -689,7 +710,7 @@ def _encode(renderer: Renderer, out: Path, encoder: str, fps: float, quality: st
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=log)
         try:
             try:
-                for i in range(frame_count(renderer.segs, fps)):
+                for i in frames if frames is not None else range(frame_count(renderer.segs, fps)):
                     proc.stdin.write(renderer.frame(i / fps).convert("RGB").tobytes())
                 proc.stdin.close()
             except BrokenPipeError:
@@ -727,7 +748,7 @@ def render(proj: Project, segs: list[Segment], *, size: tuple[int, int], fps: fl
             renderer = Renderer(proj, segs, size, hwaccel)
             try:
                 print(f"Rendering {frame_count(segs, fps)} frames at {size[0]}x{size[1]} / {fps:g} fps using {enc}", file=sys.stderr)
-                _encode(renderer, temp_out, enc, fps, quality)
+                encode(renderer, temp_out, enc, fps, quality)
             except EncodeError as exc:
                 if enc == choices[-1]:
                     raise
