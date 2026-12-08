@@ -1,0 +1,154 @@
+"""Merge the rundown with the dialogue into project.yaml, and connect other voice sources."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import yaml
+from playbreak.config import ConfigError, deep_merge, read_yaml
+from playbreak.timeline import clip_paths
+
+from . import script
+from .match import Match
+from .project import language_pack, load_theme
+
+EXTENDABLE = ("card", "footage", "keys", "outro", "title")
+TAIL = 0.6
+
+
+def roles(match: Match, theme: dict, language: str) -> dict:
+    packs = language_pack(language)["hosts"]
+    out = {}
+    for index, host in enumerate(match.hosts):
+        pack = packs[index % len(packs)]
+        voice = {"voice": host.get("voice") or pack["voice"], "say_voice": host.get("say_voice") or pack["say_voice"]}
+        for energy, delivery in theme["energy"].items():
+            out[f"{host['id']}.{energy}"] = {**voice, **delivery}
+    return out
+
+
+def theme_of(match: Match) -> dict:
+    return deep_merge(load_theme(str(match.get("theme") or "live-broadcast"), match.root),
+                      match.get("theme_overrides", {}) or {})
+
+
+def load_rundown(root: Path) -> dict:
+    path = root / "build" / "rundown.yaml"
+    if not path.is_file():
+        raise ConfigError("run `gamecast rundown` first")
+    return read_yaml(path)
+
+
+def provider_of(match: Match, override: str | None = None) -> str:
+    return override or (match.get("voice", {}) or {}).get("provider", "edge")
+
+
+class _Job:
+    """Just enough of a Project to locate synthesised clips."""
+
+    def __init__(self, root: Path):
+        self.root = root
+
+    def path(self, *parts) -> Path:
+        return self.root.joinpath(*parts)
+
+
+def measured(root: Path, expected: dict[str, tuple[str, str]]) -> dict[str, float]:
+    """Speech length of every cached clip that still matches its text and role."""
+    out = {}
+    for clip, (text, role) in expected.items():
+        audio, meta = clip_paths(_Job(root), clip)
+        if audio.is_file() and meta.is_file():
+            data = json.loads(meta.read_text(encoding="utf-8"))
+            if data.get("text") == text and data.get("role") == role:
+                out[clip] = float(data["speech_end"])
+    return out
+
+
+def compose(match: Match, ctx: script.Context, rundown: dict, turns: list[script.Turn], *, root: Path | None = None,
+            provider: str | None = None, fixed: bool = False, recordings: bool = False) -> tuple[dict, list[script.Line], list[script.Issue]]:
+    """project.yaml content, the placed lines, and scheduling problems.
+
+    `fixed` keeps every segment length (a second-language track over finished video).
+    """
+    root = root or match.root
+    theme = theme_of(match)
+    offset = float(theme.get("timing", {}).get("vo_offset", 0.3))
+    lines, issues = script.schedule(match, turns, ctx, vo_offset=offset)
+    known = measured(root, {x.clip: (x.spoken, f"{x.turn.host}.{x.turn.energy}") for x in lines})
+    if known:
+        lines, issues = script.schedule(match, turns, ctx, measured=known, vo_offset=offset)
+    project = {**rundown, "segments": []}
+    for segment in rundown["segments"]:
+        segment = dict(segment)
+        own = [x for x in lines if x.turn.at == segment["id"]]
+        if own:
+            needed = max(x.end for x in own) + TAIL
+            if segment["type"] in EXTENDABLE and needed > segment["duration"]:
+                if fixed:
+                    issues.append(script.Issue("error", segment["id"], f"lines run {needed - segment['duration']:.1f}s "
+                                               "past the finished video; shorten them"))
+                else:
+                    segment["duration"] = round(needed, 3)      # cards wait; a replay holds its last frame
+            segment["calls"] = [{"text": x.spoken, "role": f"{x.turn.host}.{x.turn.energy}", "at": x.start} for x in own]
+        project["segments"].append(segment)
+    voice = deep_merge(match.get("voice", {}) or {}, {"provider": provider_of(match, provider),
+                                                      "roles": roles(match, theme, ctx.language)})
+    if voice["provider"] == "file" and recordings:
+        voice["files"] = {}
+        for x in lines:
+            found = sorted((match.root / "recordings").glob(f"{x.clip}.*"))
+            audio = [f for f in found if f.suffix.lower() in (".wav", ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".aif", ".aiff")]
+            if not audio:
+                raise ConfigError(f"no recording for line {x.clip!r}: add recordings/{x.clip}.wav "
+                                  "(`gamecast script JOB export` lists every line)")
+            voice["files"][x.clip] = {"audio": str(audio[0])}
+    project["voice"] = voice
+    return project, lines, issues
+
+
+def write_project(project: dict, root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "project.yaml"
+    path.write_text("# Generated by gamecast. Edit match.yaml, events.yaml or script.yaml instead.\n"
+                    + yaml.safe_dump(project, sort_keys=False, allow_unicode=True, width=110), encoding="utf-8")
+    return path
+
+
+def export_lines(match: Match, lines: list[script.Line]) -> Path:
+    out = match.root / "recordings" / "lines.tsv"
+    out.parent.mkdir(exist_ok=True)
+    rows = ["clip\thost\tenergy\tseconds\tsay"] + [
+        f"{x.clip}\t{x.turn.host}\t{x.turn.energy}\t{x.length:.1f}\t{x.spoken}" for x in lines]
+    out.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return out
+
+
+def export_voicedub(match: Match, lines: list[script.Line], language: str, duration: float) -> Path:
+    """Write the files `voicedub tts --dir` reads. Cloning consent stays with voicedub."""
+    out = match.root / "build" / "voicedub"
+    out.mkdir(parents=True, exist_ok=True)
+    speakers = {h["id"]: f"SPEAKER_{i:02d}" for i, h in enumerate(match.hosts)}
+    energy = {"calm": "soft", "normal": "normal", "peak": "emphatic"}
+    casting = {speakers[h["id"]]: {"voice_design": h["voice_design"]} for h in match.hosts if h.get("voice_design")}
+    translation = {"target_language": language, "speaker_casting": casting, "segments": [
+        {"id": x.clip, "speaker": speakers[x.turn.host], "start": x.start, "end": round(x.end, 3),
+         "target_text": x.spoken, "prosody": {"energy_tag": energy[x.turn.energy]}} for x in lines]}
+    config = {"source_media": str(match.source), "source_duration_sec": duration, "target_language": language,
+              "mode": "voiceover"}
+    for name, data in (("translation.json", translation), ("dub.json", config)):
+        (out / name).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def import_voicedub(match: Match, lines: list[script.Line]) -> int:
+    source = match.root / "build" / "voicedub" / "segments"
+    missing = [x.clip for x in lines if not (source / f"{x.clip}.wav").is_file()]
+    if missing:
+        raise ConfigError(f"voicedub has not produced {len(missing)} line(s): {', '.join(missing[:6])}")
+    dest = match.root / "recordings"
+    dest.mkdir(exist_ok=True)
+    for x in lines:
+        shutil.copyfile(source / f"{x.clip}.wav", dest / f"{x.clip}.wav")
+    return len(lines)

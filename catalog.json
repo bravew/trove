@@ -314,10 +314,13 @@
     },
     {
       "name": "trove-sports",
-      "description": "Sports video analysis: player and team breakdowns with telestration, slow motion, and commentary",
+      "description": "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based play breakdowns",
       "category": "sports",
       "tags": [
         "sports",
+        "broadcast",
+        "replay",
+        "scoreboard",
         "coaching",
         "video",
         "analysis",
@@ -342,7 +345,8 @@
         "copilot"
       ],
       "skills": [
-        "trove-play-breakdown"
+        "trove-play-breakdown",
+        "trove-game-broadcast"
       ],
       "categoryId": "sports",
       "categoryLabel": "Sports"
@@ -578,6 +582,7 @@
         "trove-sports"
       ],
       "skills": [
+        "trove-game-broadcast",
         "trove-play-breakdown"
       ]
     },
@@ -876,6 +881,22 @@
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media",
       "description": "Edit video and audio locally with the vendored ffmpeg engine: cut, trim, and join clips; reframe and resize to 9:16 or 1:1; change speed; burn in captions, subtitles, logos, and titles; remove silence; sync multicam and external mics; normalise loudness; convert HDR to SDR; apply LUTs; mix background music with ducking; export for YouTube, Reels, TikTok, and X; run delivery compliance checks; detect scenes and build highlight reels, contact sheets, and whole-edit project files. Use when the request names an actual media file, a delivery target, or an edit ffmpeg performs. Do not use it for questions that merely mention video in passing.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-game-broadcast",
+      "plugin": "trove-sports",
+      "categoryId": "sports",
+      "categoryLabel": "Sports",
+      "description": "Produce a TV-style broadcast of a recorded ball game: a scoreboard, team and player labels, one or two live-show hosts, real-footage slow-motion replays, game/team-logo transitions, match intro and closing score summary. Uses a confirmed event ledger. Optional gflow images and video for decorative plates.",
       "platforms": [
         "claude",
         "cursor",

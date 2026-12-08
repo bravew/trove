@@ -1,0 +1,16 @@
+name: volleyball
+profile: volleyball          # playbreak sport profile (court, ball)
+period_name: set
+sets: {points: 25, deciding_points: 15, win_by: 2, best_of: 5}
+events:                      # `team` is who made the play; `to: opponent` awards the other side
+  kill: {points: 1, stat: kills}
+  ace: {points: 1, stat: aces}
+  block: {points: 1, stat: blocks}
+  point: {points: 1}
+  attack_error: {points: 1, to: opponent}
+  serve_error: {points: 1, to: opponent}
+  error: {points: 1, to: opponent}
+  dig: {points: 0, stat: digs}
+  play: {points: 0}
+outcome_words: [point, scores, scored, ace, kill, blocked, stuffed, wins, "puts it away", "takes the set", "into the net", "out of bounds"]
+window: {before: 7.0, after: 2.5}   # footage kept around a bare timestamp

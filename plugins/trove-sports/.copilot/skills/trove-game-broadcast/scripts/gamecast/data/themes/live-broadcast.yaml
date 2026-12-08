@@ -1,0 +1,20 @@
+# Live-show package: scoreboard bug, logo transitions, energetic two-host voices.
+extends: broadcast-pro
+name: live-broadcast
+bug: {show: false, tag: true, live_tag: true}   # live_tag: false hides LIVE on real-time play
+transition: {type: cut, duration: 0.5}
+transitions:            # mark: game | play (team that made the play) | both
+  opening:    {type: logo, duration: 1.5, mark: game}
+  closing:    {type: logo, duration: 1.5, mark: game}
+  scene:      {type: logo, duration: 0.7, mark: game}
+  replay_in:  {type: logo, duration: 0.8, mark: play, label_key: replay}
+  replay_out: {type: logo, duration: 0.5, mark: game}
+  period:     {type: logo, duration: 1.5, mark: both}
+  rally:      {type: cut}
+timing: {vo_offset: 0.3, pad: 0.6}
+audio: {target_lufs: -16, true_peak: -1.5, vo_gain: 1.0, live_bed: 0.7, replay_bed: 0, room_tone: 0,
+        whoosh: 0.35, intro_hit: 0.6, duck_ratio: 6}
+energy:                 # delivery per line; edge uses rate/pitch/volume, say uses say_rate
+  calm:   {rate: "+4%",  pitch: "-1Hz",  volume: "+0%",  say_rate: 175}
+  normal: {rate: "+12%", pitch: "+3Hz",  volume: "+0%",  say_rate: 195}
+  peak:   {rate: "+22%", pitch: "+12Hz", volume: "+10%", say_rate: 215}

@@ -174,6 +174,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 
 | Skill | Plugin |
 | --- | --- |
+| trove-game-broadcast | trove-sports |
 | trove-play-breakdown | trove-sports |
 
 ### Writing (`writing`)

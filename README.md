@@ -71,7 +71,7 @@ cd ~/.trove && git pull && ./setup
 | **trove-research** | PMs and engineers | Last-30-days pulse across global and Chinese social platforms |
 | **[trove-doc](plugins/trove-doc/README.md)** | Note authors and researchers | Obsidian Markdown, Bases, JSON Canvas, vault operations, and web clipping |
 | **[trove-media](plugins/trove-media/README.md)** | Developers, designers, and PMs | Media editing, product promos, shot recipes, beat sync, and delivery review |
-| **[trove-sports](plugins/trove-sports/README.md)** | Players, coaches, and analysts | Ball-game breakdowns with telestration, enhanced slow motion, tactical diagrams, and commentary |
+| **[trove-sports](plugins/trove-sports/README.md)** | Players, coaches, and analysts | Broadcast-style game videos with two hosts, scoreboards and replays; tactical play breakdowns |
 
 Optional MCP connector metadata lives on role plugins such as `trove-design`, `trove-product`, and `trove-security`. Curated external plugins are added only when they project as installable marketplace entries.
 

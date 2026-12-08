@@ -1,22 +1,24 @@
 {
   "name": "trove-sports",
-  "description": "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary",
+  "description": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
   "version": "2026.12.7",
   "keywords": [
     "sports",
     "ball-games",
+    "broadcast",
+    "scoreboard",
+    "replay",
     "analysis",
     "coaching",
     "video",
     "telestration",
-    "slow-motion",
     "commentary"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "trove-sports",
     "category": "Sports",
-    "shortDescription": "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary",
+    "shortDescription": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
     "logo": "./assets/logo.svg",
     "composerIcon": "./assets/logo.svg",
     "brandColor": "#D62638"

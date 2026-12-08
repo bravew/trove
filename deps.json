@@ -44,6 +44,11 @@
     ],
     "trove-explain": [],
     "trove-ffmpeg": [],
+    "trove-game-broadcast": [
+      "trove-play-breakdown",
+      "trove-video-review",
+      "trove-voice-dub"
+    ],
     "trove-json-canvas": [],
     "trove-lambda": [
       "trove-principle-idempotency"
@@ -211,6 +216,9 @@
       "trove-architect",
       "trove-execute-plan"
     ],
+    "trove-play-breakdown": [
+      "trove-game-broadcast"
+    ],
     "trove-principle-data-shape": [
       "trove-architect"
     ],
@@ -275,11 +283,15 @@
       "trove-tdd"
     ],
     "trove-video-review": [
+      "trove-game-broadcast",
       "trove-play-breakdown",
       "trove-product-video",
       "trove-video-edit",
       "trove-video-mapview",
       "trove-voice-dub"
+    ],
+    "trove-voice-dub": [
+      "trove-game-broadcast"
     ],
     "trove-worktree": [
       "trove-arena"

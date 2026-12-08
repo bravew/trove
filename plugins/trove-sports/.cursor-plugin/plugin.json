@@ -1,9 +1,10 @@
 {
   "name": "trove-sports",
-  "description": "Sports video analysis: evidence-based player and team breakdowns with themed telestration, slow motion, tracking, and commentary",
+  "description": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
   "version": "2026.12.7",
   "skills": [
-    "./.agents/skills/trove-play-breakdown"
+    "./.agents/skills/trove-play-breakdown",
+    "./.agents/skills/trove-game-broadcast"
   ],
   "logo": "assets/logo.svg"
 }

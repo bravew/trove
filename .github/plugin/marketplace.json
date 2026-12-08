@@ -119,10 +119,13 @@
     {
       "name": "trove-sports",
       "source": "./plugins/trove-sports",
-      "description": "Sports video analysis: player and team breakdowns with telestration, slow motion, and commentary",
+      "description": "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based play breakdowns",
       "category": "Sports",
       "keywords": [
         "sports",
+        "broadcast",
+        "replay",
+        "scoreboard",
         "coaching",
         "video",
         "analysis",
