@@ -1,8 +1,12 @@
 # Commentary and audio
 
 `voice.provider` selects `edge`, `say` or `file`. Edge sends narration to its online TTS
-service. Use `say` on Mac for offline synthesis, or supply prerecorded files. No voice
-backend is required when the storyboard contains no narration.
+service. Narration is on by default, even when the user only says "analyse this play".
+Write live `calls` and analyst `vo`, present the exact script, then synthesize and mix.
+If Edge fails on Mac, use `say` with an installed voice in the requested language;
+otherwise use supplied files or report the missing backend. Do not deliver silence as
+an unnoticed fallback. A text-only diagnostic needs explicit user intent and
+`delivery: {narration: false}` in project.yaml.
 
 ```yaml
 voice:

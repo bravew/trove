@@ -25,11 +25,33 @@ compatibility: Requires Python 3.11–3.13, uv, FFmpeg and ffprobe. Mac, Linux o
 
 Turn observed play into an explanation the viewer can follow. Read the decisive frames
 before writing the verdict. Gflow is optional; the included `playbreak` tools handle
-probing, tracking, motion, graphics, voice, rendering and QA.
+probing, tracking, motion, graphics, voice, rendering and QA. These defaults apply on
+any harness; do not depend on previous chats, local job files or a particular model.
+
+## Default deliverable
+
+Unless the user asks otherwise, deliver a **narrated broadcast breakdown** using the
+bundled `playbreak` engine and `broadcast-pro`. Include energetic live calls, a calmer
+analyst, detailed chaptered replays through the actual point-ending event, open ball
+rings, smooth fitted trails, animated callout panels, eased zooms, replay tags, stinger
+transitions, an illustrative tactical alternative and a keys card. A moving dot, plain
+static captions or a silent video is not the default. Keep the ball visible and stage
+one explanation at a time; more overlays are not automatically better.
+
+Read [the bundled example](references/examples/volleyball-rally.yaml) before authoring the storyboard.
+Its names, times, positions and conclusions are fictional. Replace them with reviewed
+evidence; adapt the presentation, not the verdict. See [analysis](references/analysis.md)
+and [storyboard](references/storyboard.md). `init` creates a draft, not a complete analysis.
+
+If this harness cannot inspect frames or execute the CLI, state the missing capability.
+Do not invent contacts, substitute an unverified custom renderer, or claim a finished video.
 
 ## Setup
 
-Run the CLI from the bundled uv project:
+Run the CLI from the installed skill's bundled uv project. `${CLAUDE_SKILL_DIR}` is
+Claude's path token; on another harness resolve the directory containing this SKILL.md
+and use its `scripts` subdirectory. Do not use a path from another machine or assume
+bare `playbreak` is installed globally:
 
 ```bash
 uv run --project "${CLAUDE_SKILL_DIR}/scripts" playbreak --help
@@ -52,21 +74,30 @@ OpenCV filters. See [enhancement](references/enhancement.md).
 2. **Inspect.** Probe a contact sheet, then gridded native frames and closely spaced
    tiles around each contact, turnover or shot. Keep an evidence ledger with source
    times, observed action, uncertainty, consequence and a practical alternative.
-   Trace the whole causal chain; a final error need not be the sole cause.
+   Trace the whole causal chain through the confirmed end of the requested interval.
+   Separate an earlier recoverable mistake from the later sequence that loses the point.
+   Verify each team's touch count; inspect the dig, second touch, converging players,
+   final contact, ball flight and landing rather than stopping at the first plausible fault.
 3. **Present findings and script.** Explain the observed result, contributing factors,
    and coaching cues. Show the segment plan and exact narration before voice generation
    and the full render. Use existing approval when the user already supplied or approved
    the script. Live calls should be energetic and brief; the analyst should explain
    technique and options. Avoid claiming inaudible calls, inferred intent, depth or
    exact court distances as fact.
-4. **Configure the project.** Start with `broadcast-pro` or `clean-light`. Accept the
-   user's template and override colors, fonts, labels, transitions, language, voices,
+4. **Configure the project.** Default to `broadcast-pro`; use `clean-light` or a custom
+   theme when requested. Keep chapter plates, semi-transparent panels, shadow/glow,
+   animated rings and callouts, replay tags and transitions. Stage cues with narration.
+   Accept the user's template and override colors, fonts, labels, transitions, language, voices,
    commentary pace and audio levels in YAML. Do not hard-code names or styles in Python.
    See [theming](references/theming.md) and [storyboards](references/storyboard.md).
 5. **Track and fit.** Seed player/ball tracks from gridded frames. Inspect and correct
    drift, missing detections and occlusions. Split flights at every contact, bounce,
    deflection or camera cut; fit each separately. Never connect across unknown gaps.
-   Use smooth antialiased vector trails, with illustrative alternatives visually
+   Run `playbreak track JOB fit --id NAME --contacts FRAME ...` on each ball track;
+   verify nonempty `tracks/NAME.fit.json` against frames at the contacts and apex. Use
+   `type: trail`, `head: false` and an open ring; `type: ball` draws a dot. Fitting is a
+   separate required step, not an automatic effect of tracking or antialiasing. Do not
+   replace an untrackable flight with an invented curve. Keep illustrative alternatives
    distinct from measured tracks. See [tracking](references/tracking.md).
 6. **Enhance replays.** Crop from the native source before resizing; avoid a 1080p
    intermediate in a 4K render. Use area reduction for downscaling, Lanczos for zoom,
@@ -74,8 +105,11 @@ OpenCV filters. See [enhancement](references/enhancement.md).
    improves the clip. Check fast balls, hands and occlusions against original frames;
    fall back to native frame holds if interpolation distorts the action. AI upscaling
    is optional, and must work without TensorFlow on Mac. See [enhancement](references/enhancement.md).
-7. **Voice and preview.** Generate voice clips with word timings, or use supplied audio.
-   Preview every segment and each cue at final aspect ratio. Check text, accents/CJK,
+7. **Voice and preview.** Narration is enabled by default. Author `calls` for live play
+   and analyst `vo` for each breakdown, then run `playbreak check JOB` before synthesis.
+   Run `playbreak voice JOB`, then `playbreak preview JOB --require-voice`. If online
+   Edge fails on Mac, use `--provider say` with suitable installed voices; elsewhere use
+   supplied audio or report the blocker. Never silently omit speech. Check text, accents/CJK,
    contrast, clipping, overlay alignment under zoom, animation and visual density.
    Keep the ball and decisive contact visible. Fonts and graphics render at output size.
 8. **Render and mix.** Render with the working hardware encoder and mix energetic live
@@ -85,7 +119,14 @@ OpenCV filters. See [enhancement](references/enhancement.md).
 9. **Verify delivery.** Run QA for dimensions, duration, frame count, audio loudness,
    peaks, silence and contact-sheet output. Open the sheet and inspect motion around
    contacts and transitions; passing numeric checks alone cannot prove the analysis.
-   Report the final path, resolution, duration, encoder, checks and any limitations.
+   Report the final mixed `build/final.mp4`, resolution, duration, encoder, checks and
+   any limitations. `build/video-silent.mp4` is an intermediate. Listen to live calls,
+   an analyst passage and a transition; an audio stream alone does not prove voiceover.
+
+Final `render`, `build`, `mix` and `qa` run delivery preflight. Only for an explicit
+user-requested silent/raw diagnostic set `delivery: {narration: false, fitted_trails: false}`
+in project.yaml, or just the applicable key. Remove `vo`/`calls` for a silent diagnostic;
+these flags relax preflight requirements. Explain the override in the delivery report.
 
 ## Boundaries
 

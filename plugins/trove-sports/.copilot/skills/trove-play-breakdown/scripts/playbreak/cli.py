@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import yaml
 
-from . import enhance, media, mix, probe, qa, render, timeline, track, voice
+from . import delivery, enhance, media, mix, probe, qa, render, timeline, track, voice
 from .config import ConfigError, Project, list_presets
 
 
@@ -81,6 +81,8 @@ def _parser() -> argparse.ArgumentParser:
     tracking.add_argument("--max-error", type=float, default=22.0, help="fit outlier threshold in design px")
     _hardware(tracking)
 
+    preflight = commands.add_parser("check", help="check default narration and fitted trails before synthesis or rendering")
+    preflight.add_argument("job", type=Path)
     spoken = commands.add_parser("voice", help="prepare cached narration clips and word timings")
     spoken.add_argument("job", type=Path)
     spoken.add_argument("--provider", choices=voice.PROVIDERS)
@@ -154,13 +156,15 @@ def _init(args: argparse.Namespace) -> Path:
         raise ConfigError("source is shorter than a usable video frame")
     sport = _preset_ref("sports", args.sport, root)
     theme = _preset_ref("themes", args.theme, root)
-    duration = min(5, math.floor(info.duration * 1000) / 1000)
+    duration = math.floor(info.duration * 1000) / 1000
     data = {"source": str(src.relative_to(root)) if src.is_relative_to(root) else str(src),
             "sport": sport, "theme": theme, "language": args.language,
+            "delivery": {"narration": True, "fitted_trails": True},
             "segments": [{"id": "opening", "type": "title", "duration": 2.0},
                          {"id": "live", "type": "live", "duration": duration, "time": [[0, 0], [duration, duration]]}]}
     root.mkdir(parents=True, exist_ok=True)
-    path.write_text("# Review source footage before adding analysis, narration, or player claims.\n" +
+    path.write_text("# Draft only. Review the full requested interval, then author live calls, analyst vo and overlays.\n"
+                    "# Adapt references/examples/volleyball-rally.yaml from the installed skill; do not copy its fictional evidence.\n" +
                     yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
     Project(root)
     return path
@@ -228,6 +232,11 @@ def main(argv: list[str] | None = None) -> int:
         elif command == "track":
             mode = _mode(args, ("ball", "player", "fit"))
         proj = Project(args.job)
+        if command in ("check", "render", "build", "mix", "qa"):
+            delivery.validate(proj)
+            if command == "check":
+                print("Delivery preflight passed; inspect evidence, previews and final audio before delivery.")
+                return 0
         hw = getattr(args, "hwaccel", None) or (proj.spec.get("output") or {}).get("hwaccel", "auto")
         if command == "probe":
             if mode == "info":
