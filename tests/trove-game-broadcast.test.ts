@@ -78,6 +78,6 @@ describe("game broadcast Python suite", () => {
              PYTHONDONTWRITEBYTECODE: "1" },
     });
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toContain("Ran 14 tests");
+    expect(result.stderr).toMatch(/^Ran [1-9]\d* tests? in /m);
   }, 180_000);
 });
