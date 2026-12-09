@@ -5,11 +5,14 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 from PIL import Image
 
 from gamecast import assets, ledger, script
+from gamecast.cli import render_size
 from gamecast.graphics import BroadcastRenderer, _readable
 from gamecast.match import load_match
 from gamecast.rules import load_rules
@@ -179,7 +182,63 @@ class AssetTests(Job):
         self.assertEqual(assets.usable(self.match)["final_background"]["kind"], "image")
 
 
+class SizeTests(unittest.TestCase):
+    def test_source_size_keeps_the_recording_resolution(self):
+        with mock.patch("gamecast.cli.media.probe", return_value=SimpleNamespace(width=3840, height=2160)):
+            self.assertEqual(render_size(SimpleNamespace(source=Path("match.mp4")), "source"), (3840, 2160))
+        self.assertEqual(render_size(None, "720p"), (1280, 720))
+
+
 class GraphicsTests(unittest.TestCase):
+    def test_replay_records_speed_and_roster_fills_the_lineup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "match.mp4").touch()
+            roster = [{"number": n, "name": f"P{n}"} for n in (1, 3, 6, 7, 8, 9, 11, 14, 23, 24, 25, 30)]
+            raw = {"source": "match.mp4", "sport": "volleyball", "language": "en",
+                   "teams": {"host": {"name": "Hawks", "roster": roster}, "guest": {"name": "Bears"}},
+                   "generated_media": {"enabled": False}}
+            (root / "match.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+            match = load_match(root)
+            rules = load_rules(match.sport)
+            tally = ledger.derive(match, rules, [{"id": "e1", "type": "kill", "team": "host", "player": 23,
+                                                  "id_confidence": "provided", "src": [1, 8], "peak": 4,
+                                                  "highlight": 3, "confirmed": True}], 20)
+            rundown = build_rundown(match, rules, tally, duration=20)
+            lineup = next(s for s in rundown["segments"] if s["id"] == "lineup")
+            self.assertEqual(lineup["duration"], 8.0)
+            self.assertEqual(len(lineup["players"]["host"]), 12)
+            replay = next(s for s in rundown["segments"] if s["id"] == "e1.replay")
+            self.assertEqual(replay["speed"], 0.4)
+
+    def test_replay_hud_shows_progress_and_speed(self):
+        class Recorder:
+            def __init__(self):
+                self.rects = []
+            def rect(self, *args, **kwargs):
+                self.rects.append(args[0])
+        renderer = BroadcastRenderer.__new__(BroadcastRenderer)
+        renderer.proj = SimpleNamespace(theme={"replay": {"progress": True, "speed_label": True}},
+                                        strings={"slow_motion": "SLOW MOTION"})
+        renderer.palette = {"muted": (90, 90, 90), "highlight": (255, 201, 97), "text": (255, 255, 255)}
+        renderer.size = (1920, 1080)
+        renderer.s = 1
+        writes = []
+        renderer._write = lambda d, p, text, size, width, **kw: writes.append((p, text))
+        seg = SimpleNamespace(dur=8.0, spec={"speed": 0.4})
+        recorder = Recorder()
+        renderer._replay_hud(recorder, seg, 4.0)
+        self.assertGreaterEqual(len(recorder.rects), 3)
+        self.assertTrue(any("SLOW MOTION 0.4" in text for _, text in writes), writes)
+
+    def test_live_broadcast_theme_uses_a_slow_soft_replay_wipe(self):
+        theme = yaml.safe_load((Path(__file__).parents[1] / "gamecast/data/themes/live-broadcast.yaml").read_text())
+        for name in ("replay_in", "replay_out"):
+            self.assertEqual(theme["transitions"][name]["type"], "stinger")
+            self.assertGreaterEqual(theme["transitions"][name]["duration"], 1.0)
+        self.assertEqual(theme["audio"]["transition_sound"], "swell")
+        self.assertTrue(theme["replay"]["progress"])
+
     def test_logo_wipe_covers_entire_frame_at_cut(self):
         class Minimal:
             root = Path("/tmp")

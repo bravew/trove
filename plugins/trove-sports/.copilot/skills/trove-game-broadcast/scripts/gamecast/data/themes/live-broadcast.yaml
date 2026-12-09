@@ -7,14 +7,15 @@ transitions:            # mark: game | play (team that made the play) | both
   opening:    {type: logo, duration: 1.5, mark: game}
   closing:    {type: logo, duration: 1.5, mark: game}
   scene:      {type: logo, duration: 0.7, mark: game}
-  replay_in:  {type: logo, duration: 0.8, mark: play, label_key: replay}
-  replay_out: {type: logo, duration: 0.5, mark: game}
+  replay_in:  {type: stinger, duration: 1.0, text_key: replay}
+  replay_out: {type: stinger, duration: 1.0, text_key: back_to_live}
   period:     {type: logo, duration: 1.5, mark: both}
   rally:      {type: cut}
+replay: {progress: true, speed_label: true}   # persistent replay badge and progress rail
 timing: {vo_offset: 0.3, pad: 0.6}
 audio: {target_lufs: -16, true_peak: -1.5, vo_gain: 1.0, live_bed: 0.7, replay_bed: 0, room_tone: 0,
-        whoosh: 0.35, intro_hit: 0.6, duck_ratio: 6}
+        whoosh: 0.22, transition_sound: swell, intro_hit: 0.6, duck_ratio: 6}
 energy:                 # delivery per line; edge uses rate/pitch/volume, say uses say_rate
-  calm:   {rate: "+4%",  pitch: "-1Hz",  volume: "+0%",  say_rate: 175}
-  normal: {rate: "+12%", pitch: "+3Hz",  volume: "+0%",  say_rate: 195}
-  peak:   {rate: "+22%", pitch: "+12Hz", volume: "+10%", say_rate: 215}
+  calm:   {rate: "+8%",  pitch: "-1Hz",  volume: "+0%",  say_rate: 182}
+  normal: {rate: "+16%", pitch: "+3Hz",  volume: "+0%",  say_rate: 205}
+  peak:   {rate: "+26%", pitch: "+12Hz", volume: "+10%", say_rate: 228}

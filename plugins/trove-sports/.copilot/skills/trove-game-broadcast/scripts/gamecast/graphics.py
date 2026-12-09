@@ -252,6 +252,8 @@ class BroadcastRenderer(Renderer):
         if seg.spec.get("tag") is None and seg.type == "live" and not self.proj.theme.get("bug", {}).get("live_tag", True):
             seg = replace(seg, spec={**seg.spec, "tag": False})
         super()._hud(d, seg, t)
+        if seg.type == "footage" and seg.spec.get("tag") == "slomo":
+            self._replay_hud(d, seg, t)
         state = self.board_state(seg, seg.src_at(t))
         if state is None:
             return
@@ -277,6 +279,24 @@ class BroadcastRenderer(Renderer):
         d.rect((x, 160, x + 190, 200), _rgba(self.palette["accent"]))
         self._write(d, (x + 95, 170), self.period_label(state["period"]), 28, 176,
                     color=_readable(self.palette["accent"]), align="center")
+
+    # ------------------------------------------------------------ replay indicator
+    def _replay_hud(self, d: Draw, seg: Segment, t: float) -> None:
+        """Keep the replay obvious: a progress rail and the playback speed on screen."""
+        cfg = self.proj.theme.get("replay", {}) or {}
+        if not cfg.get("progress", True):
+            return
+        u = min(1.0, max(0.0, t / max(seg.dur, 1e-6)))
+        x0, x1 = 360, W - 360
+        y = H - 64
+        d.rect((x0, y, x1, y + 6), _rgba(self.palette["muted"], 0.35))
+        d.rect((x0, y, x0 + (x1 - x0) * u, y + 6), _rgba(self.palette["highlight"]))
+        head = x0 + (x1 - x0) * u
+        d.rect((head - 3, y - 9, head + 3, y + 15), _rgba(self.palette["text"], 0.9))
+        if cfg.get("speed_label", True):
+            speed = float(seg.spec.get("speed", 0.4))
+            self._write(d, (W - 40, 116), f"{self.ui('slow_motion')} {speed:g}×", 28, 560,
+                        color=self.palette["highlight"], align="right")
 
     # ------------------------------------------------------------ transitions
     def _paint_transition(self, image: Image.Image, j: int, u: float, cfg: dict) -> None:

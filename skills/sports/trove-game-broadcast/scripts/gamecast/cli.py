@@ -23,6 +23,16 @@ from .rules import load_rules, sports
 from .rundown import build_rundown
 
 
+def render_size(match, value: str) -> tuple[int, int]:
+    """`source` keeps the recording's own resolution; explicit sizes still win."""
+    if value != "source":
+        return parse_size(value)
+    info = media.probe(str(match.source))
+    if info.width < 2 or info.height < 2:
+        raise ConfigError("could not read the recording's resolution; pass --size explicitly")
+    return info.width - info.width % 2, info.height - info.height % 2
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="gamecast", description="Build a TV-style video from a game recording and a confirmed event ledger.")
     cmds = p.add_subparsers(dest="command", required=True)
@@ -59,7 +69,7 @@ def _parser() -> argparse.ArgumentParser:
         if verb == "preview":
             command.add_argument("--size", default="540p")
         if verb in ("render", "build"):
-            command.add_argument("--size", default="1080p")
+            command.add_argument("--size", default="source", help="output size; defaults to the recording's resolution")
             command.add_argument("--fps", type=float, default=30)
             command.add_argument("--encoder", default="auto")
             command.add_argument("--codec", choices=("h264", "hevc"), default="h264")
@@ -338,10 +348,11 @@ def main(argv: list[str] | None = None) -> int:
                                                    fps=args.fps)
             path, proj, segs = _save_project(match, project)
         if args.command in ("render", "build"):
-            result = longform.render(proj, segs, size=parse_size(args.size), fps=args.fps, encoder=args.encoder,
+            size = render_size(match, args.size)
+            result = longform.render(proj, segs, size=size, fps=args.fps, encoder=args.encoder,
                                      codec=args.codec, quality=args.quality, hwaccel=getattr(args, "hwaccel", "auto"))
             print(result)
-            proj.path("build", "render.json").write_text(json.dumps({"size": parse_size(args.size), "fps": args.fps,
+            proj.path("build", "render.json").write_text(json.dumps({"size": size, "fps": args.fps,
                                                               "rundown": project["_inputs"]}) + "\n")
             if args.command == "render":
                 return 0

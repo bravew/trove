@@ -184,15 +184,24 @@ def _effects(proj, segs: list[Segment], cfg: dict, premix: Path) -> None:
                 cache[t["sound"]] = _decode(["-i", str(job_file(proj.root, t["sound"], "transition sound"))])
             add(cache[t["sound"]], round((seg.start - t["duration"] / 2) * RATE))
             continue
-        if not cfg["whoosh"]:
+        style = cfg.get("transition_sound", "whoosh")
+        if style == "none" or not cfg["whoosh"]:
             continue
-        length = min(t["duration"], 0.8)
-        if length not in cache:
-            half = length / 2
-            cache[length] = synth(f"anoisesrc=d={length:.6f}:c=pink:r={RATE}:a=0.24:seed=1969",
-                                  f"highpass=f=310,lowpass=f=4400,afade=t=in:d={half:.6f},"
-                                  f"afade=t=out:st={half:.6f}:d={half:.6f},volume={cfg['whoosh']}")
-        add(cache[length], round((seg.start - length / 2) * RATE))
+        # A low swell sits under the venue sound; a noise whoosh is the older, sharper default.
+        length = min(max(t["duration"], 0.8), 1.8) if style == "swell" else min(t["duration"], 0.8)
+        key = (style, round(length, 3))
+        if key not in cache:
+            if style == "swell":
+                cache[key] = synth(f"sine=f=96:d={length:.6f}:r={RATE}",
+                                   f"afade=t=in:d={length * 0.28:.6f},"
+                                   f"afade=t=out:st={length * 0.55:.6f}:d={length * 0.45:.6f},"
+                                   f"volume={cfg['whoosh']}")
+            else:
+                half = length / 2
+                cache[key] = synth(f"anoisesrc=d={length:.6f}:c=pink:r={RATE}:a=0.24:seed=1969",
+                                   f"highpass=f=310,lowpass=f=4400,afade=t=in:d={half:.6f},"
+                                   f"afade=t=out:st={half:.6f}:d={half:.6f},volume={cfg['whoosh']}")
+        add(cache[key], round((seg.start - length / 2) * RATE))
     if cfg["intro_hit"] and segs[0].spec.get("card") == "intro":
         add(synth(f"sine=f=56:d=0.85:r={RATE}", f"afade=t=in:d=0.035,afade=t=out:st=0.045:d=0.805,volume={cfg['intro_hit']}"),
             round(0.13 * RATE))
@@ -210,6 +219,11 @@ def mix(proj, segs: list[Segment], video: Path | None = None, output: Path | Non
     if abs(total(segs) - duration) > 1 / info.fps + 0.012:
         raise ConfigError(f"silent render is {duration:.3f}s but the timeline is {total(segs):.3f}s; render again")
     cfg = audio_settings(proj)
+    raw_audio = {**(proj.theme.get("audio") or {}), **(proj.spec.get("audio") or {})}
+    style = str(raw_audio.get("transition_sound", "whoosh"))
+    if style not in ("whoosh", "swell", "none"):
+        raise ConfigError("audio.transition_sound must be whoosh, swell or none")
+    cfg["transition_sound"] = style
     quiet = {**cfg, "whoosh": 0.0, "intro_hit": 0.0}
     folder = proj.path("build", "audio")
     folder.mkdir(parents=True, exist_ok=True)

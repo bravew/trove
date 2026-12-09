@@ -6,11 +6,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 from PIL import Image
 
 from gamecast import assets, ledger, script
+from gamecast.cli import render_size
 from gamecast.graphics import BroadcastRenderer, _readable
 from gamecast.match import load_match
 from gamecast.rules import load_rules
@@ -178,6 +180,13 @@ class AssetTests(Job):
         self.assertEqual(assets.usable(self.match), {})
         assets.approve(self.match, "final_background")
         self.assertEqual(assets.usable(self.match)["final_background"]["kind"], "image")
+
+
+class SizeTests(unittest.TestCase):
+    def test_source_size_keeps_the_recording_resolution(self):
+        with mock.patch("gamecast.cli.media.probe", return_value=SimpleNamespace(width=3840, height=2160)):
+            self.assertEqual(render_size(SimpleNamespace(source=Path("match.mp4")), "source"), (3840, 2160))
+        self.assertEqual(render_size(None, "720p"), (1280, 720))
 
 
 class GraphicsTests(unittest.TestCase):

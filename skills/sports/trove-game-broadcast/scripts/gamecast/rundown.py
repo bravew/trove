@@ -68,7 +68,7 @@ class _Builder:
         players = {side: [{"number": p.number, "name": p.name, "position": p.position}
                           for p in team.roster.values()][:14] for side, team in m.teams.items()}
         if self.mode != "highlights" and any(players.values()):
-            self.card("lineup", "lineup", 6.0, "lineup_background", players=players)
+            self.card("lineup", "lineup", 8.0, "lineup_background", players=players)
 
     # ------------------------------------------------------------ rallies
     def overlays(self, e: Event, start: float, length: float) -> list[dict]:
@@ -107,7 +107,7 @@ class _Builder:
         speed = 0.4 if e.highlight >= 3 else 0.55
         length = round(round((b - a) / speed * self.fps) / self.fps, 3)
         peak = (e.peak - a) / speed
-        segment = {"id": f"{e.id}.replay", "type": "footage", "tag": "slomo", "duration": length,
+        segment = {"id": f"{e.id}.replay", "type": "footage", "tag": "slomo", "duration": length, "speed": speed,
                    "time": [[0, round(a, 3)], [length, round(b, 3)]], "board": [[0, e.after.as_dict()]],
                    "event": e.id, "peak": round(peak, 3), "overlays": []}
         if e.focus:
