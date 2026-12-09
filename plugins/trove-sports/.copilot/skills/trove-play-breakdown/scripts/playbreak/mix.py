@@ -102,7 +102,7 @@ def voice_gain(cfg: dict, spec: dict | str | None, clip_id: str) -> float:
     gain = cfg["vo_gain"] * float(spec.get("gain", 1) if isinstance(spec, dict) else 1)
     if not math.isfinite(gain) or gain < 0:
         raise ConfigError(f"voice clip '{clip_id}': gain must be finite and nonnegative")
-    return gain
+    return round(gain, 6)  # the precision of the mixer's volume= filter
 
 
 def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, *,

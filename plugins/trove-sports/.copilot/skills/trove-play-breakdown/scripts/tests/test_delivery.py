@@ -63,6 +63,12 @@ class DeliveryTests(unittest.TestCase):
         self.spec["theme_overrides"] = {"audio": {"vo_gain": 0}}
         self.rejected_before_voice("audible narration")
 
+    def test_gain_that_rounds_to_zero_in_the_mixer_is_not_audible(self) -> None:
+        self.spec["audio"] = {"vo_gain": 0.0001}
+        self.spec["segments"][0]["calls"][0]["gain"] = 0.001
+        self.spec["segments"][1]["vo"]["gain"] = 0.001
+        self.rejected_before_voice("audible narration")
+
     def test_each_required_segment_needs_a_positive_effective_gain_clip(self) -> None:
         self.spec["segments"][1]["vo"]["gain"] = 0
         self.rejected_before_voice("contact")
