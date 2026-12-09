@@ -3,7 +3,7 @@ owner:
   name: Trove Contributors
 metadata:
   description: Open-source plugin marketplace for AI coding assistants
-  version: 2026.12.7
+  version: 2026.12.9
   pluginRoot: ./plugins
 plugins:
   - name: trove-workflow
@@ -104,9 +104,22 @@ plugins:
       - pm
   - name: trove-sports
     source: trove-sports
-    description: "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based play breakdowns"
-    tags: [sports, broadcast, replay, scoreboard, coaching, video, analysis, telestration, commentary]
-    roles: [dev, design, pm]
+    description: "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based
+      play breakdowns"
+    tags:
+      - sports
+      - broadcast
+      - replay
+      - scoreboard
+      - coaching
+      - video
+      - analysis
+      - telestration
+      - commentary
+    roles:
+      - dev
+      - design
+      - pm
   - name: trove-media
     source: trove-media
     description: "Media skills: video and audio editing, transcoding, delivery checks, and production workflows"

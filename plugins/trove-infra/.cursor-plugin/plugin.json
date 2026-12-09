@@ -1,7 +1,7 @@
 {
   "name": "trove-infra",
   "description": "Infrastructure and DevOps automation",
-  "version": "2026.12.7",
+  "version": "2026.12.9",
   "skills": [
     "./.agents/skills/trove-terraform",
     "./.agents/skills/trove-cdk",

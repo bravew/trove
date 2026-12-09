@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.9] - 2026-12-09
+
+### What's Changed
+* feat(sports): make gamecast replays unmistakable by @bravew in https://github.com/bravew/trove/pull/80
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.7...v2026.12.9
+
 ## [2026.12.7] - 2026-12-07
 
 ### What's Changed
