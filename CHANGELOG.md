@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.9.1] - 2026-12-09
+
+### What's Changed
+* fix(sports): make play breakdown defaults portable by @bravew in https://github.com/bravew/trove/pull/81
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.9...v2026.12.9.1
+
 ## [2026.12.9] - 2026-12-09
 
 ### What's Changed

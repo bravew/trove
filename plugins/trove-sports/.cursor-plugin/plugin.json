@@ -1,7 +1,7 @@
 {
   "name": "trove-sports",
   "description": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
-  "version": "2026.12.9",
+  "version": "2026.12.9.1",
   "skills": [
     "./.agents/skills/trove-play-breakdown",
     "./.agents/skills/trove-game-broadcast"

@@ -1,7 +1,7 @@
 {
   "name": "trove-design",
   "description": "Designer skills: Figma review, accessibility, design systems",
-  "version": "2026.12.9",
+  "version": "2026.12.9.1",
   "skills": [
     "./.agents/skills/trove-design-review",
     "./.agents/skills/trove-a11y",
