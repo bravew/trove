@@ -119,8 +119,10 @@ OpenCV filters. See [enhancement](references/enhancement.md).
 
 Final `render`, `build`, `mix` and `qa` run delivery preflight. Only for an explicit
 user-requested silent/raw diagnostic set `delivery: {narration: false, fitted_trails: false}`
-in project.yaml, or just the applicable key. Remove `vo`/`calls` for a silent diagnostic;
-these flags relax preflight requirements. Explain the override in the delivery report.
+in project.yaml, or just the applicable key. These flags only relax preflight checks. For a
+silent diagnostic, first replace every `@word` and `vo_end` cue with segment-local seconds,
+because those cues resolve from narration. Then remove `vo`/`calls`. Explain the override
+in the delivery report.
 
 ## Boundaries
 
