@@ -9,6 +9,14 @@ For a long game, first scan the whole requested interval, mark relevant episodes
 review each closely. Keep the reviewed time range with any event counts. A single
 camera view rarely supports precise distances, speeds or complete off-ball attribution.
 
+For one rally, review from the serve through the confirmed point-ending action. Number
+touches separately for each team and possession. An earlier poor second ball may still
+be recovered; do not call it the point-losing error if the rally continues. Give the
+later sequence its own chapter: first touch/dig, second touch, converging players,
+third/final contact, body position, flight, net or floor and result. Adapt touch limits
+to the sport. Explain each visible contributor with its own frame, cue and illustration;
+keep inferred biomechanics and approximate diagram positions explicitly uncertain.
+
 ## Sport-specific questions
 
 | Sport family | Trace the sequence | Coaching alternatives to test against footage |

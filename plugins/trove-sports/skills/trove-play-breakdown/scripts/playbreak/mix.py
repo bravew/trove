@@ -97,6 +97,14 @@ def _bus(graph: list[str], names: list[str], output: str, duration: float, *, fi
     return output
 
 
+def voice_gain(cfg: dict, spec: dict | str | None, clip_id: str) -> float:
+    """Effective commentary gain shared by delivery checks and the mixer."""
+    gain = cfg["vo_gain"] * float(spec.get("gain", 1) if isinstance(spec, dict) else 1)
+    if not math.isfinite(gain) or gain < 0:
+        raise ConfigError(f"voice clip '{clip_id}': gain must be finite and nonnegative")
+    return round(gain, 6)  # the precision of the mixer's volume= filter
+
+
 def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, *,
                 seek_source: bool = False) -> tuple[list[str], str]:
     """Inputs and filter graph producing [premix]. `seek_source` skips decoding unused source audio."""
@@ -115,9 +123,7 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
         calls = seg.spec.get("calls") or []
         for cl in seg.clips:
             spec = seg.spec.get("vo") if cl.id == seg.id else calls[int(cl.id.rsplit(".", 1)[1]) - 1]
-            gain = cfg["vo_gain"] * float(spec.get("gain", 1) if isinstance(spec, dict) else 1)
-            if not math.isfinite(gain) or gain < 0:
-                raise ConfigError(f"voice clip '{cl.id}': gain must be finite and nonnegative")
+            gain = voice_gain(cfg, spec, cl.id)
             if gain == 0:
                 continue
             audio, _ = clip_paths(proj, cl.id)

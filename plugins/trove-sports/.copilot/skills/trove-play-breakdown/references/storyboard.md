@@ -1,7 +1,10 @@
 # Storyboard contract
 
 Create a job with `playbreak init JOB --source FILE --sport volleyball`, then edit
-`JOB/project.yaml`. Run commands through the skill's uv project. `--help` describes each
+`JOB/project.yaml`. Init is a draft for inspection, not a finished analysis. Adapt
+[the full-round example](examples/volleyball-rally.yaml) after reviewing the footage.
+Run commands through the installed skill's uv project, resolved from its SKILL.md;
+this works on any harness without a global `playbreak` install. `--help` describes each
 command. Paths in project YAML resolve relative to JOB; source may be absolute.
 
 ```yaml
@@ -78,12 +81,28 @@ Use `overlays` entries with `type`, `at`, optional `until`, `color`, and the fol
 A ring's `fill` is `true`, `false` or an opacity from 0 to 1. It defaults to off when the
 ring follows a ball track and on otherwise; set `fill: false` for a fixed point over a ball.
 `ball` draws a marker dot on the position; `trail` leaves the ball uncovered unless
-`head: true`.
+`head: true`. Default delivery uses `type: trail` with `head: false`; run
+`playbreak track JOB fit --id NAME --contacts FRAME ...` for each named ball trail.
+A nonempty `tracks/NAME.fit.json` must exist before rendering; tracking alone does not
+smooth the path. Open ball rings, callouts and a fading trail keep the actual ball visible.
+Use `delivery: {fitted_trails: false}` only for an explicitly requested raw/dot diagnostic.
 
 `space: source` is the default for footage and maps positions through the camera zoom.
 `space: court` is the diagram default in sport-profile metres/units. Use `space: screen`
 for furniture anchored to the output canvas. Text boxes remain in screen design units.
 Use theme color keys (`highlight`, `positive`, `negative`) or hex colors.
+
+## Broadcast layout and transitions
+
+Use chapter plates to separate an earlier recoverable play from the decisive sequence.
+Place explanatory panels in screen space away from the ball; use tracked rings and
+callouts in source space. Reveal each graphic on its narrated cue, then clear it before
+the next point. Keep a live/replay tag, eased `view` keys, a court alternative marked
+illustrative and an actionable keys card. Do not replace the package with static captions.
+
+The default theme uses a 0.5-second stinger. Each segment may override it with
+`transition: {type: stinger, duration: 0.5}`, `flash` or `cut`. Camera pans and zooms ease
+between `view` keys. Inspect motion across both sides of each cut, especially into a freeze.
 
 ## Commands
 
@@ -92,8 +111,9 @@ playbreak doctor
 playbreak probe JOB sheet --start 0 --end 24 --step 2
 playbreak probe JOB grid --at 22.4
 playbreak probe JOB zoom --start 21 --end 23 --step 0.1 --center 380 520 --zoom 2
-playbreak voice JOB
-playbreak preview JOB
+playbreak check JOB
+playbreak voice JOB                 # --provider say on Mac if Edge is unavailable
+playbreak preview JOB --require-voice
 playbreak render JOB --size 4k --fps 30
 playbreak mix JOB
 playbreak qa JOB
