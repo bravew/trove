@@ -1,0 +1,23 @@
+ui:
+  analysis: ANALYSE
+  vs: c.
+  live: EN DIRECT
+  replay: REPRISE
+  slomo: REPRISE  ·  RALENTI
+  super_slomo: SUPER RALENTI
+  freeze: ARRÊT SUR IMAGE
+  tactical_view: VUE TACTIQUE
+  side_view: VUE DE CÔTÉ
+  illustrative: (illustratif)
+  play_breakdown: ANALYSE DU JEU
+  keys_title: LES CLÉS DU JEU
+  rally: ÉCHANGE
+  clock: CHRONO
+  point: POINT
+  ball_up: "BALLON  ^"
+  net: FILET
+  diagram_note: "Positions approximatives, lues depuis l'angle de la caméra."
+voice:
+  roles:
+    pbp:     {voice: fr-CA-AntoineNeural, rate: "+14%", pitch: "+4Hz", say_voice: Thomas}
+    analyst: {voice: fr-CA-JeanNeural,    rate: "+8%",  pitch: "+0Hz", say_voice: Thomas}

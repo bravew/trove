@@ -1,0 +1,27 @@
+{
+  "name": "trove-sports",
+  "description": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
+  "version": "2026.12.7",
+  "author": {
+    "name": "Trove Contributors"
+  },
+  "homepage": "https://github.com/bravew/trove",
+  "license": "MIT",
+  "keywords": [
+    "sports",
+    "ball-games",
+    "broadcast",
+    "scoreboard",
+    "replay",
+    "analysis",
+    "coaching",
+    "video",
+    "telestration",
+    "commentary"
+  ],
+  "category": "Sports",
+  "skills": [
+    "./.copilot/skills/trove-play-breakdown",
+    "./.copilot/skills/trove-game-broadcast"
+  ]
+}

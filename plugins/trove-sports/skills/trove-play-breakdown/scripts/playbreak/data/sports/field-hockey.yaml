@@ -1,0 +1,7 @@
+name: field-hockey
+label: Field hockey
+court: {length: 91.4, width: 55, divider: line, divider_at: 45.7}
+lines: [[22.9, 0, 22.9, 55], [68.5, 0, 68.5, 55]]
+arcs: [[0, 25.67, 14.63, -90, 0], [0, 29.33, 14.63, 0, 90], [91.4, 25.67, 14.63, 180, 270], [91.4, 29.33, 14.63, 90, 180]]
+rects: []
+ball: {hsv_lo: [0, 0, 180], hsv_hi: [180, 60, 255], min_area: 3, max_area: 250, diff: 22}

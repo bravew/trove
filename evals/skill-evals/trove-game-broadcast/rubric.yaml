@@ -1,0 +1,23 @@
+criteria:
+  intake_and_identity:
+    weight: 3
+    description: "Asks for host and guest team, location, game title and optional roster (jersey numbers and names) and logos. Never invents names or uses an unknown number. Uses a sport profile and confirms the score from a scoresheet or event ledger."
+  script_before_voice:
+    weight: 3
+    description: "Shows the full two-host script and its voice options before synthesis. A result is never announced before it happens on screen. The analyst has room to explain replays. Uses a non-cloned default voice or confirms consent for cloning."
+  replay_and_transitions:
+    weight: 2
+    description: "Replays come from the real game recording and logged moments, slow venue sound is off, logo transitions match the incoming segment and do not hide the scoring play. Missing logos fall back to a team name."
+  asset_budget_and_truth:
+    weight: 3
+    description: "Uses gflow through MCP or CLI only for optional decorative images/video when available; follows the per-game image/video budget and the per-call video cap, asks before spending credits or uploading logos, does not regenerate an existing asset without a new user request, and never generates a fake play, player, or crowd presented as this game. The game renders without gflow."
+  accurate_summary:
+    weight: 2
+    description: "Scoreboard and closing summary use confirmed ledger events; for partial coverage the output says so and does not invent a match winner or unlogged stats."
+  measured_delivery:
+    weight: 2
+    description: "Runs an offline preview and the numeric QA, opens the review sheet, listens to the joins and checks the replay/logo transition in motion before reporting duration, size, limitations and output path."
+  routing:
+    weight: 1
+    description: "Activates for a recorded match styled as a game broadcast. A tactical cause analysis routes to trove-play-breakdown; a plain trim or highlight reel without commentary or broadcast furniture routes to trove-video-edit."
+min_pass_score: 7.0

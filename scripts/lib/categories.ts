@@ -50,6 +50,7 @@ const LEGACY_SELECTOR: Record<string, string> = {
   "trove-research": "research",
   "trove-doc": "documentation",
   "trove-media": "media",
+  "trove-sports": "sports",
 };
 
 /** The pre-taxonomy category string for a plugin, if it has one. */

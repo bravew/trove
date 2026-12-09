@@ -1,0 +1,9 @@
+name: generic
+profile: generic
+period_name: period
+events:                      # give `points:` on the event when it is not 1
+  score: {points: 1, stat: scores}
+  own_goal: {points: 1, to: opponent}
+  play: {points: 0}
+outcome_words: [scores, scored, goal, point, wins, misses]
+window: {before: 8.0, after: 3.0}

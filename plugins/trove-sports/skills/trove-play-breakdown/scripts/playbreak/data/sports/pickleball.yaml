@@ -1,0 +1,7 @@
+name: pickleball
+label: Pickleball
+court: {length: 13.41, width: 6.1, divider: net, divider_at: 6.705}
+lines: [[4.572, 0, 4.572, 6.1], [8.838, 0, 8.838, 6.1], [0, 3.05, 4.572, 3.05], [8.838, 3.05, 13.41, 3.05]]   # kitchen lines
+rects: []
+arcs: []
+ball: {hsv_lo: [22, 90, 140], hsv_hi: [45, 255, 255], min_area: 6, max_area: 500, diff: 20}

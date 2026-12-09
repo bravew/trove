@@ -1,0 +1,25 @@
+# On-screen strings and default commentary voices for English.
+ui:
+  analysis: ANALYSIS
+  vs: vs
+  live: LIVE
+  replay: REPLAY
+  slomo: REPLAY  ·  SLO-MO
+  super_slomo: SUPER SLO-MO
+  freeze: FREEZE  ·  CONTACT
+  tactical_view: TACTICAL VIEW
+  side_view: SIDE VIEW
+  illustrative: (illustrative)
+  play_breakdown: PLAY BREAKDOWN
+  keys_title: KEYS TO THE PLAY
+  rally: RALLY
+  clock: CLOCK
+  point: POINT
+  ball_up: "BALL  ^"
+  net: NET
+  diagram_note: "Positions approximate, read from the broadcast angle."
+voice:
+  provider: edge            # edge (online, word timings) | say (macOS, offline)
+  roles:
+    pbp:      {voice: en-US-GuyNeural,   rate: "+16%", pitch: "+5Hz", say_voice: Alex}
+    analyst:  {voice: en-US-RogerNeural, rate: "+10%", pitch: "+2Hz", say_voice: Daniel}

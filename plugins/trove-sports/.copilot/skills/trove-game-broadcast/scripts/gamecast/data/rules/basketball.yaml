@@ -1,0 +1,18 @@
+name: basketball
+profile: basketball
+period_name: quarter
+periods: 4
+events:
+  free_throw: {points: 1}
+  two_pointer: {points: 2}
+  layup: {points: 2}
+  dunk: {points: 2, stat: dunks}
+  three_pointer: {points: 3, stat: threes}
+  steal: {points: 0, stat: steals}
+  rebound: {points: 0, stat: rebounds}
+  block: {points: 0, stat: blocks}
+  turnover: {points: 0}
+  miss: {points: 0}
+  play: {points: 0}
+outcome_words: [scores, scored, bucket, "it's good", "it's in", drains, "knocks it down", misses, "no good", swish, "counts"]
+window: {before: 6.0, after: 2.5}

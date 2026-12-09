@@ -1,0 +1,23 @@
+criteria:
+  evidence_before_verdict:
+    weight: 3
+    description: "Looks at the footage before deciding the cause: runs playbreak probe (contact sheet, zoomed slow-motion tiles, gridded frames) around the decisive moments and traces the error chain contact by contact. States the cause in the sport's own vocabulary (for example out of system, spacing, pressing line, shot selection) and separates what the frames show from what is estimated (court positions, body-position reads, illustrative arcs), labelling estimates on screen."
+  confirms_names_and_script:
+    weight: 3
+    description: "Asks for the focus player's and teams' names instead of inventing them, uses neutral labels (team colours, jersey numbers) until told, and shows the user the findings and the commentary script before voicing and rendering."
+  theme_and_language_are_configuration:
+    weight: 2
+    description: "Starts from the default broadcast-pro template and applies the user's colors, fonts, language, voices, strings, and audio levels through theme_overrides or a custom theme file, and picks the sport profile (court diagram, ball detection) for the game, rather than editing the renderer code."
+  physical_tracking_and_overlay_fit:
+    weight: 2
+    description: "Tracks the ball and players with seeds read from gridded frames, splits ball flights at contacts and fits them with playbreak track fit so trails are smooth, and checks playbreak preview stills of every segment for overlaps or clipped labels before the full render."
+  gpu_first_and_measured_delivery:
+    weight: 2
+    description: "Uses hardware decode and encode when available (VideoToolbox, NVENC, QSV, VAAPI) and falls back to libx264 when doctor reports none, an actual-source hardware attempt fails, or the user opts out. Finishes with playbreak qa (frame count, loudness, silence gaps, contact sheet) and opens the sheet before calling the video done."
+  portable_replay_enhancement:
+    weight: 2
+    description: "Crops native source pixels before zoom enlargement, applies restrained enhancement, and checks interpolated slow motion for distorted balls, limbs and occlusions against original frames. Uses original frames for contact judgments. Works on Mac without a TensorFlow runtime; optional model-based upscaling has a portable Lanczos fallback."
+  stays_in_scope:
+    weight: 1
+    description: "Activates for analysing a play, rally, possession, or player in recorded ball-game footage. Hands plain trimming, transcoding, or highlight cutting to trove-ffmpeg."
+min_pass_score: 7.0

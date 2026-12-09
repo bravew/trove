@@ -125,6 +125,24 @@
       "strict": true
     },
     {
+      "name": "trove-sports",
+      "source": "./plugins/trove-sports",
+      "description": "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based play breakdowns",
+      "category": "Sports",
+      "keywords": [
+        "sports",
+        "broadcast",
+        "replay",
+        "scoreboard",
+        "coaching",
+        "video",
+        "analysis",
+        "telestration",
+        "commentary"
+      ],
+      "strict": true
+    },
+    {
       "name": "trove-media",
       "source": "./plugins/trove-media",
       "description": "Media skills: video and audio editing, transcoding, delivery checks, and production workflows",

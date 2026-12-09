@@ -1,0 +1,21 @@
+# Light, minimal alternative: white glass panels, navy text, square banners, no stinger.
+extends: broadcast-pro
+name: clean-light
+colors:
+  primary:   "#F4F6FA"
+  accent:    "#1F4FD8"
+  highlight: "#FF8A00"
+  positive:  "#14A85A"
+  secondary: "#0BA5C9"
+  negative:  "#E0353B"
+  text:      "#0E1A2B"
+  muted:     "#5B6577"
+  diagram_bg: "#E9EDF4"
+  diagram_stripe: "#DDE3EE"
+style:
+  panel_opacity: 0.88
+  shadow: 0.35
+  glow: false
+  banner_skew: 0
+transition:
+  type: flash

@@ -719,6 +719,8 @@ skills:
   - { local_path: skills/media/trove-video-edit, origin: original }
   - { local_path: skills/media/trove-video-mapview, origin: original }
   - { local_path: skills/media/trove-voice-dub, origin: original }
+  - { local_path: skills/sports/trove-play-breakdown, origin: original }
+  - { local_path: skills/sports/trove-game-broadcast, origin: original }
   - local_path: skills/design/trove-diagram-design
     origin: adapted
     source_id: diagram-design

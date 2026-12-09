@@ -102,6 +102,11 @@ plugins:
       - dev
       - design
       - pm
+  - name: trove-sports
+    source: trove-sports
+    description: "Sports video: TV-style game broadcasts with two hosts and replays, and evidence-based play breakdowns"
+    tags: [sports, broadcast, replay, scoreboard, coaching, video, analysis, telestration, commentary]
+    roles: [dev, design, pm]
   - name: trove-media
     source: trove-media
     description: "Media skills: video and audio editing, transcoding, delivery checks, and production workflows"

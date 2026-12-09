@@ -1,0 +1,7 @@
+name: futsal
+label: Futsal
+court: {length: 40, width: 20, divider: line, divider_at: 20}
+arcs: [[20, 10, 3, 0, 360], [0, 8.42, 6, -90, 0], [0, 11.58, 6, 0, 90], [40, 8.42, 6, 180, 270], [40, 11.58, 6, 90, 180]]
+lines: [[6, 8.42, 6, 11.58], [34, 8.42, 34, 11.58]]
+rects: []
+ball: {hsv_lo: [0, 0, 170], hsv_hi: [180, 80, 255], min_area: 12, max_area: 900, diff: 18}

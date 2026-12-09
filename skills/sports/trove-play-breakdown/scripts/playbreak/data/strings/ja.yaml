@@ -1,0 +1,23 @@
+ui:
+  analysis: 分析
+  vs: 対
+  live: ライブ
+  replay: リプレイ
+  slomo: リプレイ  ·  スロー
+  super_slomo: スーパースロー
+  freeze: ストップモーション
+  tactical_view: 戦術ビュー
+  side_view: サイドビュー
+  illustrative: （イメージ）
+  play_breakdown: プレー解説
+  keys_title: このプレーのポイント
+  rally: ラリー
+  clock: 時間
+  point: 得点
+  ball_up: "ボール  ^"
+  net: ネット
+  diagram_note: "位置は映像から推定した概略です。"
+voice:
+  roles:
+    pbp:     {voice: ja-JP-KeitaNeural,  rate: "+12%", pitch: "+3Hz", say_voice: Kyoko}
+    analyst: {voice: ja-JP-NaokiNeural,  rate: "+6%",  pitch: "+0Hz", say_voice: Kyoko}

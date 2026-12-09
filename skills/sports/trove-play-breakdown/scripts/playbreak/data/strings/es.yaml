@@ -1,0 +1,23 @@
+ui:
+  analysis: ANÁLISIS
+  vs: vs
+  live: EN VIVO
+  replay: REPETICIÓN
+  slomo: REPETICIÓN  ·  CÁMARA LENTA
+  super_slomo: SÚPER CÁMARA LENTA
+  freeze: IMAGEN CONGELADA
+  tactical_view: VISTA TÁCTICA
+  side_view: VISTA LATERAL
+  illustrative: (ilustrativo)
+  play_breakdown: ANÁLISIS DE LA JUGADA
+  keys_title: CLAVES DE LA JUGADA
+  rally: RALLY
+  clock: RELOJ
+  point: PUNTO
+  ball_up: "BALÓN  ^"
+  net: RED
+  diagram_note: "Posiciones aproximadas, leídas desde el ángulo de cámara."
+voice:
+  roles:
+    pbp:     {voice: es-MX-JorgeNeural,  rate: "+14%", pitch: "+4Hz", say_voice: Jorge}
+    analyst: {voice: es-ES-AlvaroNeural, rate: "+8%",  pitch: "+0Hz", say_voice: Jorge}
