@@ -85,6 +85,7 @@ class WindowsVoiceTests(unittest.TestCase):
             ("zh", None, "Microsoft Huihui Desktop"),
             ("zh-Hant", None, "Microsoft Hanhan Desktop"),
             ("zh-HK", None, "Microsoft Tracy Desktop"),
+            ("zh-Hant-HK", None, "Microsoft Tracy Desktop"),
         ]
         for language, wanted, expected in cases:
             with self.subTest(language=language, wanted=wanted):

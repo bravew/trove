@@ -52,8 +52,9 @@ and session on that computer. `playbreak voice` never downloads.
 The folder is recorded per user (`~/.config/playbreak/voice-models.json`, `%APPDATA%` on
 Windows, or `PLAYBREAK_CONFIG`), so later jobs need no `model_dir`. If the drive holding
 it is not connected, `voice` says so instead of downloading again. `voice.model_dir` in
-project.yaml overrides the registry for one job; a hub ID is rejected. One engine is
-loaded per run, and cached clips do not load it at all.
+project.yaml overrides the registry for one job; a hub ID is rejected, and so is a folder
+that contains the job. The model is loaded once per run (Kokoro keeps separate English
+and Chinese engines, so mixed narration loads both), and cached clips load nothing.
 
 ### mlx: Apple Silicon
 

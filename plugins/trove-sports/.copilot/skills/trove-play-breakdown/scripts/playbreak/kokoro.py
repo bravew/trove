@@ -20,6 +20,7 @@ import re
 import tempfile
 import unicodedata
 import wave
+from importlib import metadata
 from pathlib import Path
 
 from .config import ConfigError
@@ -49,6 +50,19 @@ _CHINESE = re.compile("[一-鿿]")
 _HINT = "see references/offline-voice.md"
 
 
+def _supported(version: str) -> bool:
+    found = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return bool(found) and (1, 12, 15) <= tuple(map(int, found.groups())) < (2, 0, 0)
+
+
+def runtime_ready() -> bool:
+    """Whether a supported sherpa-onnx is installed, read from package metadata without importing it."""
+    try:
+        return _supported(metadata.version("sherpa-onnx"))
+    except metadata.PackageNotFoundError:
+        return False
+
+
 def _runtime():
     try:
         sherpa = importlib.import_module("sherpa_onnx")
@@ -56,8 +70,7 @@ def _runtime():
         raise ConfigError(f"kokoro needs the local sherpa-onnx runtime (sherpa-onnx>=1.12.15,<2): {exc}; "
                           f"{_HINT}. Nothing was installed") from exc
     version = str(getattr(sherpa, "version", ""))
-    found = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    if not found or not (1, 12, 15) <= tuple(map(int, found.groups())) < (2, 0, 0):
+    if not _supported(version):
         raise ConfigError(f"kokoro needs sherpa-onnx>=1.12.15,<2, found {version or 'an unknown version'}; {_HINT}")
     return sherpa
 

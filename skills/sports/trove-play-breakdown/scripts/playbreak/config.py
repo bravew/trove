@@ -24,6 +24,24 @@ class ConfigError(RuntimeError):
     pass
 
 
+def _region(tag: str) -> str:
+    """Region subtag of a locale such as zh-Hant-HK or zh_HK, ignoring any script subtag."""
+    for part in tag.split("-")[1:]:
+        if (len(part) == 2 and part.isalpha()) or (len(part) == 3 and part.isdigit()):
+            return part
+    return ""
+
+
+def speaks(locale: str, language: str) -> bool:
+    """Whether a voice for `locale` can read `language`. Hong Kong and Macau Chinese voices
+    speak Cantonese, so they do not substitute for Mandarin, or the other way round."""
+    voice, wanted = (tag.strip().replace("_", "-").lower() for tag in (locale, language))
+    if voice.split("-")[0] != wanted.split("-")[0]:
+        return False
+    cantonese = ("hk", "mo")
+    return voice.split("-")[0] != "zh" or (_region(voice) in cantonese) == (_region(wanted) in cantonese)
+
+
 def deep_merge(base: dict, over: dict | None) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():

@@ -17,7 +17,7 @@ from edge_tts import Communicate
 from edge_tts.exceptions import EdgeTTSException
 
 from . import voice_models, windows_voice
-from .config import ConfigError, Project
+from .config import ConfigError, Project, speaks
 from .kokoro import Kokoro
 from .mlx_voice import CustomVoice
 from .media import need
@@ -49,12 +49,16 @@ def _model_dir(proj: Project, provider: str) -> Path:
         if not saved.is_dir():
             raise ConfigError(f"the registered {provider} model folder {saved} is not available; is its drive "
                               f"connected? Or run `playbreak models voice {provider} --dir FOLDER` again")
-        return saved
-    if not isinstance(name, str) or not name.strip():
-        raise ConfigError("voice.model_dir must be a local folder path; see references/offline-voice.md")
-    path = proj.path(Path(name).expanduser()).resolve()
-    if not path.is_dir():
-        raise ConfigError(f"local voice model folder not found: {path}. No download was attempted")
+        path = saved.resolve()
+    else:
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigError("voice.model_dir must be a local folder path; see references/offline-voice.md")
+        path = proj.path(Path(name).expanduser()).resolve()
+        if not path.is_dir():
+            raise ConfigError(f"local voice model folder not found: {path}. No download was attempted")
+    if path == proj.root or path in proj.root.parents:
+        # The model fingerprint would include the job's own narration and change after every run.
+        raise ConfigError(f"the voice model folder {path} contains this job; keep models in a separate folder")
     return path
 
 
@@ -109,10 +113,9 @@ def _convert(source: Path, dest: Path) -> None:
 def _mac_voices(language: str) -> list[str]:
     listing = _run([need('say'), '-v', '?'])
     lang = language.replace('-', '_').lower()
-    primary = lang.split('_')[0]
     rows = [(name.strip(), locale.lower()) for name, locale in re.findall(
         r'^(.+?)\s+([a-z]{2,3}_[A-Za-z_]+)\s+#', listing, re.M)]
-    matching = [(name, locale) for name, locale in rows if locale.split('_')[0] == primary]
+    matching = [(name, locale) for name, locale in rows if speaks(locale, language)]
     if not matching:
         raise ConfigError(f'No installed macOS voice for {language!r}; inspect `say -v "?"` or supply audio files')
     preferred = {'en': 'en_us', 'zh': 'zh_cn'}.get(lang, lang)

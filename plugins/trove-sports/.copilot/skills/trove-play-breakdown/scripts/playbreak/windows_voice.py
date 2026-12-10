@@ -22,7 +22,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from .config import ConfigError
+from .config import ConfigError, speaks
 
 _REQUEST_ENV = "PLAYBREAK_SPEECH_REQUEST"
 
@@ -98,18 +98,9 @@ def _installed(exe: str) -> list[dict]:
         raise ConfigError(f"could not read the Windows voice list: {raw.strip()[:300]!r}") from exc
 
 
-def _speaks(culture: str, language: str) -> bool:
-    culture = culture.lower()
-    if culture.split("-")[0] != language.split("-")[0]:
-        return False
-    # Hong Kong and Macau voices speak Cantonese, so they are not interchangeable with Mandarin.
-    cantonese = ("zh-hk", "zh-mo")
-    return (culture in cantonese) == (language in cantonese)
-
-
 def _select(voices: list[dict], language: str, wanted: str | None) -> str:
     lang = language.strip().replace("_", "-").lower()
-    matches = [v for v in voices if _speaks(v["culture"], lang)]
+    matches = [v for v in voices if speaks(v["culture"], lang)]
     installed = ", ".join(f"{v['name']} ({v['culture']})" for v in voices) or "none"
     if wanted:
         for voice in matches:

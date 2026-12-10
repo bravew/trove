@@ -9,8 +9,22 @@ from unittest.mock import patch
 
 import numpy  # noqa: F401  (load before patch.dict, which would otherwise unload it again)
 
+from playbreak import kokoro
 from playbreak.config import ConfigError
 from playbreak.kokoro import SPEAKERS, Kokoro
+
+
+class RuntimeReportTests(unittest.TestCase):
+    def test_only_supported_installed_runtimes_are_ready(self):
+        def installed(version):
+            def lookup(name):
+                if version is None:
+                    raise kokoro.metadata.PackageNotFoundError(name)
+                return version
+            return patch.object(kokoro.metadata, "version", side_effect=lookup)
+        for version, ready in [("1.13.8", True), ("1.12.15", True), ("2.0.4", False), ("1.12.14", False), (None, False)]:
+            with self.subTest(version=version), installed(version):
+                self.assertIs(kokoro.runtime_ready(), ready)
 
 ASSETS = ["model.int8.onnx", "tokens.txt", "lexicon-us-en.txt", "lexicon-zh.txt", "phone-zh.fst",
           "date-zh.fst", "number-zh.fst", "espeak-ng-data/phontab", "espeak-ng-data/phonindex",

@@ -49,6 +49,28 @@ class OfflineVoiceTests(unittest.TestCase):
                     patch('playbreak.voice._run', return_value=listing):
                 self.assertEqual(voice._pick_mac_voice(voice._mac_voices(language), wanted), expected)
 
+    def test_cantonese_and_mandarin_voices_are_not_interchangeable(self) -> None:
+        listing = ('Sinji               zh_HK    # hi\n'
+                   'Meijia              zh_TW    # hi\n'
+                   'Tingting            zh_CN    # hi\n')
+        for language, expected in [('zh-HK', ['Sinji']), ('zh-Hant-HK', ['Sinji']), ('zh_MO', ['Sinji']), ('en', None),
+                                   ('zh', ['Tingting', 'Meijia']), ('zh-Hant', ['Tingting', 'Meijia'])]:
+            with self.subTest(language=language), patch('playbreak.voice.need', return_value='say'), \
+                    patch('playbreak.voice._run', return_value=listing):
+                if expected is None:
+                    self.assertRaises(ConfigError, voice._mac_voices, language)
+                else:
+                    self.assertEqual(sorted(voice._mac_voices(language)), sorted(expected))
+                    self.assertEqual(voice._pick_mac_voice(voice._mac_voices(language), 'Tingting'), expected[0])
+
+    def test_model_folder_must_not_contain_the_job(self) -> None:
+        for folder in ('.', '..'):
+            with self.subTest(folder=folder):
+                proj = self.project({'provider': 'kokoro', 'model_dir': folder})
+                with patch('playbreak.voice.Kokoro') as ctor, self.assertRaisesRegex(ConfigError, 'job'):
+                    voice.generate(proj)
+                ctor.assert_not_called()
+
     def test_model_provider_never_calls_edge_and_reuses_one_engine(self) -> None:
         proj = self.project({'provider': 'kokoro', 'model_dir': 'local model'})
         with (patch('playbreak.voice.Kokoro') as ctor, patch('playbreak.voice._edge') as edge,

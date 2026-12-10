@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import yaml
 
-from . import delivery, enhance, media, mix, mlx_voice, probe, qa, render, timeline, track, voice, voice_models
+from . import delivery, enhance, kokoro, media, mix, mlx_voice, probe, qa, render, timeline, track, voice, voice_models
 from .config import ConfigError, Project, list_presets
 
 
@@ -130,7 +130,7 @@ def _doctor(as_json: bool) -> int:
                    "voice": {"edge": "online; network not tested", "say": bool(binaries["say"]),
                              "sapi": platform.system() == "Windows", "offline": native,
                              "mlx": bool(mlx_voice.supported_host() and find_spec("mlx_audio")),
-                             "kokoro": bool(find_spec("sherpa_onnx")), "file": True},
+                             "kokoro": kokoro.runtime_ready(), "file": True},
                    "voice_models": voice_models.status()})
     if as_json:
         print(json.dumps(report, indent=2))
@@ -143,7 +143,7 @@ def _doctor(as_json: bool) -> int:
         state = lambda ok: "available" if ok else "not available"  # noqa: E731
         print(f"Voice: edge (online), file, offline -> {v['offline'] or 'none on this OS'}, "
               f"say ({state(v['say'])}), sapi ({state(v['sapi'])}), "
-              f"mlx ({state(v['mlx'])}; Apple Silicon Metal), kokoro ({state(v['kokoro'])}; CPU runtime)")
+              f"mlx ({state(v['mlx'])}; Apple Silicon Metal), kokoro ({state(v['kokoro'])}; CPU, sherpa-onnx 1.x)")
         for name, saved in report["voice_models"].items():
             print(f"Voice model {name}: " + (f"{saved['folder']} ({'ready' if saved['ready'] else 'missing or incomplete'})"
                                              if saved["folder"] else "none registered (playbreak models voice)"))
