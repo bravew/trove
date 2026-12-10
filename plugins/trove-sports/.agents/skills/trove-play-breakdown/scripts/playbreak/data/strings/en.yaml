@@ -19,7 +19,7 @@ ui:
   net: NET
   diagram_note: "Positions approximate, read from the broadcast angle."
 voice:
-  provider: edge            # edge (online, word timings) | say (macOS, offline)
+  provider: edge            # edge (online) | offline (macOS/Windows) | mlx | kokoro | file
   roles:
     pbp:      {voice: en-US-GuyNeural,   rate: "+16%", pitch: "+5Hz", say_voice: Alex}
     analyst:  {voice: en-US-RogerNeural, rate: "+10%", pitch: "+2Hz", say_voice: Daniel}

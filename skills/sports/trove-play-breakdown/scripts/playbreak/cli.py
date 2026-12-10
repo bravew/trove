@@ -8,12 +8,13 @@ import platform
 import shutil
 import sys
 from dataclasses import asdict
+from importlib.util import find_spec
 from pathlib import Path
 
 import cv2
 import yaml
 
-from . import delivery, enhance, media, mix, probe, qa, render, timeline, track, voice
+from . import delivery, enhance, kokoro, media, mix, mlx_voice, probe, qa, render, timeline, track, voice, voice_models
 from .config import ConfigError, Project, list_presets
 
 
@@ -46,9 +47,14 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--theme", default="broadcast-pro", help="preset or YAML path: " + ", ".join(list_presets("themes")))
     new.add_argument("--language", default="en", help="language preset: " + ", ".join(list_presets("strings")))
     new.add_argument("--force", action="store_true", help="replace an existing project.yaml")
-    models = commands.add_parser("models", help="manage opt-in OpenCV super-resolution models")
+    models = commands.add_parser("models", help="manage opt-in super-resolution and local voice models")
     model_cmds = models.add_subparsers(dest="model_command", required=True)
-    model_cmds.add_parser("list", help="show supported model sizes and cache location")
+    model_cmds.add_parser("list", help="show model locations, sizes and registered voice models")
+    speech = model_cmds.add_parser("voice", help="reuse or download a local voice model into a folder you choose")
+    speech.add_argument("provider", choices=tuple(voice_models.CATALOG))
+    speech.add_argument("--dir", type=Path, required=True,
+                        help="folder to hold the model, for example on a drive with space; an existing model is reused")
+    speech.add_argument("--yes", action="store_true", help="download after the user approved the size and folder")
     fetch = model_cmds.add_parser("fetch", help="download a model explicitly, never during render")
     fetch.add_argument("name", choices=tuple(enhance.SR_FILE))
     fetch.add_argument("scale", type=int, choices=(2, 3, 4, 8))
@@ -119,8 +125,13 @@ def _parser() -> argparse.ArgumentParser:
 def _doctor(as_json: bool) -> int:
     binaries = {cmd: shutil.which(cmd) for cmd in ("ffmpeg", "ffprobe", "say")}
     report = media.hw_report() if binaries["ffmpeg"] else {"os": platform.system(), "encoders": [], "decode": None, "libx264": False}
+    native = {"Darwin": "say" if binaries["say"] else None, "Windows": "sapi"}.get(platform.system())
     report.update({"tools": binaries, "opencv": cv2.__version__, "super_resolution": hasattr(cv2, "dnn_superres"),
-                   "voice": {"edge": "online; network not tested", "say": bool(binaries["say"]), "file": True}})
+                   "voice": {"edge": "online; network not tested", "say": bool(binaries["say"]),
+                             "sapi": platform.system() == "Windows", "offline": native,
+                             "mlx": bool(mlx_voice.supported_host() and find_spec("mlx_audio")),
+                             "kokoro": kokoro.runtime_ready(), "file": True},
+                   "voice_models": voice_models.status()})
     if as_json:
         print(json.dumps(report, indent=2))
     else:
@@ -128,7 +139,14 @@ def _doctor(as_json: bool) -> int:
         print(f"Preferred decode: {report['decode'] or 'software'} (checked against footage when used)")
         print("Working hardware encoders: " + (", ".join(report["encoders"]) or "none"))
         print(f"libx264 fallback: {'available' if report['libx264'] else 'not available'}")
-        print(f"Voice: edge (online), file (offline), say ({'available' if binaries['say'] else 'not available'})")
+        v = report["voice"]
+        state = lambda ok: "available" if ok else "not available"  # noqa: E731
+        print(f"Voice: edge (online), file, offline -> {v['offline'] or 'none on this OS'}, "
+              f"say ({state(v['say'])}), sapi ({state(v['sapi'])}), "
+              f"mlx ({state(v['mlx'])}; Apple Silicon Metal), kokoro ({state(v['kokoro'])}; CPU, sherpa-onnx 1.x)")
+        for name, saved in report["voice_models"].items():
+            print(f"Voice model {name}: " + (f"{saved['folder']} ({'ready' if saved['ready'] else 'missing or incomplete'})"
+                                             if saved["folder"] else "none registered (playbreak models voice)"))
         print(f"OpenCV SR: {'available' if report['super_resolution'] else 'not available'} (opt-in model, no TensorFlow runtime)")
     return 0 if binaries["ffmpeg"] and binaries["ffprobe"] and (report["encoders"] or report["libx264"]) else 1
 
@@ -222,6 +240,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.model_command == "list":
                 print(f"Model cache: {enhance.MODEL_DIR}")
                 print("ESPCN/FSRCNN/EDSR: 2x, 3x, 4x; LapSRN: 2x, 4x, 8x")
+                for name, state in voice_models.status().items():
+                    entry = voice_models.CATALOG[name]
+                    where = (f"{state['folder']} ({'ready' if state['ready'] else 'missing or incomplete'})"
+                             if state["folder"] else "not registered")
+                    print(f"Voice {name}: {entry['about']}, {voice_models.human_size(entry['bytes'])} download; {where}")
+                print(f"Voice model registry: {voice_models.registry_path()}")
+            elif args.model_command == "voice":
+                voice_models.prepare(args.provider, args.dir, args.yes)
             else:
                 if args.scale not in ((2, 4, 8) if args.name == "lapsrn" else (2, 3, 4)):
                     raise ConfigError("unsupported model scale; run `playbreak models list`")
