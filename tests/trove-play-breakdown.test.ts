@@ -27,7 +27,7 @@ describe("play breakdown portable delivery", () => {
     for (const bundle of BUNDLES) {
       for (const file of ["scripts/playbreak/delivery.py", "scripts/playbreak/cli.py",
                           "scripts/playbreak/voice.py", "scripts/playbreak/kokoro.py",
-                          "scripts/playbreak/mlx_voice.py", "scripts/playbreak/windows_voice.py",
+                          "scripts/playbreak/mlx_voice.py", "scripts/playbreak/windows_voice.py", "scripts/playbreak/voice_models.py",
                           "references/offline-voice.md",
                           "references/examples/volleyball-rally.yaml", "references/audio.md", "references/storyboard.md",
                           "references/analysis.md", "scripts/tests/test_delivery.py", "scripts/tests/test_motion.py"]) {

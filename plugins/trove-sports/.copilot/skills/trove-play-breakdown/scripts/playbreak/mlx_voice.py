@@ -21,16 +21,25 @@ def supported_host() -> bool:
     return platform.system() == 'Darwin' and platform.machine().lower() == 'arm64'
 
 
+def check_folder(model: Path) -> None:
+    config = model / 'config.json'
+    if (not config.is_file() or not (model / 'speech_tokenizer/config.json').is_file()
+            or not any(model.glob('*.safetensors')) or not any(model.glob('speech_tokenizer/*.safetensors'))):
+        raise ConfigError(f'{model} is not a complete local Qwen CustomVoice snapshot '
+                          '(weights plus speech_tokenizer/). No download was attempted')
+    try:
+        info = json.loads(config.read_text(encoding='utf-8'))
+    except ValueError as exc:
+        raise ConfigError(f'{config} is not valid JSON') from exc
+    if info.get('model_type') != 'qwen3_tts' or info.get('tts_model_type') != 'custom_voice':
+        raise ConfigError('mlx needs Qwen3-TTS CustomVoice MLX weights, not Base or VoiceDesign')
+
+
 class CustomVoice:
     def __init__(self, model: Path, device: str) -> None:
         if not supported_host() or device != 'metal':
             raise ConfigError('mlx requires native Apple Silicon Python and Metal; use kokoro on CPU instead')
-        config = model / 'config.json'
-        if not config.is_file() or not (model / 'speech_tokenizer/config.json').is_file():
-            raise ConfigError('mlx needs the complete local Qwen CustomVoice snapshot including speech_tokenizer/')
-        info = json.loads(config.read_text(encoding='utf-8'))
-        if info.get('model_type') != 'qwen3_tts' or info.get('tts_model_type') != 'custom_voice':
-            raise ConfigError('mlx needs Qwen3-TTS CustomVoice MLX weights, not Base or VoiceDesign')
+        check_folder(model)
         os.environ['HF_HUB_OFFLINE'] = '1'  # read at import: the loader must never fetch missing files
         try:
             mx = import_module('mlx.core')

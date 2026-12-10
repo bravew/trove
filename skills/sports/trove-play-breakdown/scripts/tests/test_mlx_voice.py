@@ -21,6 +21,8 @@ class MlxVoiceTests(unittest.TestCase):
         self.model = Path(tmp.name)
         (self.model / 'speech_tokenizer').mkdir()
         (self.model / 'speech_tokenizer/config.json').write_text('{}')
+        (self.model / 'model.safetensors').write_bytes(b'w')
+        (self.model / 'speech_tokenizer/model.safetensors').write_bytes(b'w')
         self.configure('custom_voice')
         self.mx = MagicMock()
         self.mx.metal.is_available.return_value = True

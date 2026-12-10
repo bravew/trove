@@ -34,25 +34,41 @@ installed name), `windows_rate` (-10..10), `windows_volume` (0..100).
 
 ## Model providers
 
-`voice.model_dir` is a local folder, absolute or relative to the job. A hub ID is
-rejected. One engine is loaded per run and cached clips do not load it at all.
+A model is downloaded once into a folder the user picks and is then shared by every job
+and session on that computer. `playbreak voice` never downloads.
+
+1. Run `playbreak models list`. If the model is registered and ready, use it.
+2. Otherwise ask the user two things before anything is downloaded: whether to download
+   it (state the size below), and which folder to save it in. Suggest a drive with free
+   space. If they already have the model, ask for its folder instead. The first
+   `uv run --with` below also downloads the runtime package; include it in the question.
+3. Run `playbreak models voice PROVIDER --dir FOLDER`. Without `--yes` it reuses a
+   complete model already in FOLDER, or prints the size, destination and free space and
+   downloads nothing. Show that to the user.
+4. Only after they approve, run it again with `--yes`. Files are checked against pinned
+   checksums and land in `FOLDER/<model name>`. An interrupted download continues when
+   the same command is rerun.
+
+The folder is recorded per user (`~/.config/playbreak/voice-models.json`, `%APPDATA%` on
+Windows, or `PLAYBREAK_CONFIG`), so later jobs need no `model_dir`. If the drive holding
+it is not connected, `voice` says so instead of downloading again. `voice.model_dir` in
+project.yaml overrides the registry for one job; a hub ID is rejected. One engine is
+loaded per run, and cached clips do not load it at all.
 
 ### mlx: Apple Silicon
 
-Download once (about 2.9 GB):
+Qwen3-TTS CustomVoice 8-bit, 3.1 GB, pinned to one Hugging Face revision.
 
 ```bash
-uvx --from huggingface_hub hf download mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit \
-  --local-dir "$HOME/models/qwen3-customvoice"
+uv run --project SKILL/scripts playbreak models voice mlx --dir /Volumes/Models/playbreak
 ```
 
 ```yaml
 voice:
   provider: mlx
-  model_dir: ~/models/qwen3-customvoice
   roles:
-    pbp: {speaker: Ryan}      # English: Ryan, Aiden
-    analyst: {speaker: Aiden} # Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric
+    pbp: {speaker: Ryan}       # English speakers: Ryan, Aiden
+    analyst: {speaker: Aiden}  # Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric
 ```
 
 ```bash
@@ -60,25 +76,23 @@ uv run --project SKILL/scripts --with mlx-audio==0.6.10 playbreak voice JOB
 ```
 
 Only CustomVoice weights work; Base and VoiceDesign are rejected. There is no voice
-cloning. It needs a native arm64 Python; use `kokoro` or `offline` on Intel Macs.
+cloning. It needs a native arm64 Python; use `kokoro` or `offline` on Intel Macs. A
+complete snapshot already in the Hugging Face cache can be registered by passing its
+`snapshots/<revision>` folder as `--dir`.
 
 ### kokoro: CPU
 
-Download and unpack once (147 MB):
+Kokoro v1.1 int8, a 147 MB download (about 440 MB free space needed while unpacking).
 
 ```bash
-curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2
-shasum -a 256 kokoro-int8-multi-lang-v1_1.tar.bz2   # Windows: Get-FileHash
-tar -xf kokoro-int8-multi-lang-v1_1.tar.bz2
+uv run --project SKILL/scripts playbreak models voice kokoro --dir D:\Models\playbreak
 ```
 
-The SHA-256 is `259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c`. In
-Windows PowerShell, call `curl.exe`. The model path must not contain a comma.
+The model path must not contain a comma.
 
 ```yaml
 voice:
   provider: kokoro
-  model_dir: ~/models/kokoro-int8-multi-lang-v1_1
   roles:
     pbp: {kokoro_voice: af_maple, kokoro_speed: 1.1}
     analyst: {kokoro_voice: bf_vale}

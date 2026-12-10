@@ -62,7 +62,7 @@ def _runtime():
     return sherpa
 
 
-def _check_assets(model: Path) -> None:
+def check_folder(model: Path) -> None:
     if not model.is_dir():
         raise ConfigError(f"Kokoro model folder not found: {model}. No download was attempted")
     if "," in str(model):
@@ -104,7 +104,7 @@ class Kokoro:
                               "The standard sherpa-onnx wheel has no GPU support and would fall back "
                               "to CPU without an error")
         self.model = Path(model).expanduser().resolve()
-        _check_assets(self.model)
+        check_folder(self.model)
         self._sherpa = _runtime()
         self._engines: dict[bool, object] = {}
 

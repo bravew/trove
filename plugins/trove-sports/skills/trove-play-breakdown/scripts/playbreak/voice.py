@@ -16,7 +16,7 @@ import aiohttp
 from edge_tts import Communicate
 from edge_tts.exceptions import EdgeTTSException
 
-from . import windows_voice
+from . import voice_models, windows_voice
 from .config import ConfigError, Project
 from .kokoro import Kokoro
 from .mlx_voice import CustomVoice
@@ -38,10 +38,20 @@ def resolve_provider(provider: str) -> str:
     return provider
 
 
-def _model_dir(proj: Project) -> Path:
+def _model_dir(proj: Project, provider: str) -> Path:
     name = proj.voice.get("model_dir")
+    if name is None:
+        saved = voice_models.registered(provider)
+        if saved is None:
+            raise ConfigError(f"no local {provider} model on this computer. Ask the user whether to download it "
+                              f"and to which folder, then run `playbreak models voice {provider} --dir FOLDER`; "
+                              "see references/offline-voice.md")
+        if not saved.is_dir():
+            raise ConfigError(f"the registered {provider} model folder {saved} is not available; is its drive "
+                              f"connected? Or run `playbreak models voice {provider} --dir FOLDER` again")
+        return saved
     if not isinstance(name, str) or not name.strip():
-        raise ConfigError("set voice.model_dir to a local model folder; see references/offline-voice.md")
+        raise ConfigError("voice.model_dir must be a local folder path; see references/offline-voice.md")
     path = proj.path(Path(name).expanduser()).resolve()
     if not path.is_dir():
         raise ConfigError(f"local voice model folder not found: {path}. No download was attempted")
@@ -180,7 +190,7 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
     if provider == "kokoro" and proj.language.replace("_", "-").split("-")[0].lower() not in ("en", "zh"):
         raise ConfigError(f"this Kokoro model speaks English and Chinese only, not {proj.language!r}; "
                           "use --provider offline, mlx or file")
-    model =_model_dir(proj) if provider in ("mlx", "kokoro") else None
+    model = _model_dir(proj, provider) if provider in ("mlx", "kokoro") else None
     device = proj.voice.get("device", "metal" if provider == "mlx" else "cpu")
     extra = {"language": proj.language} if provider in ("sapi", "mlx", "kokoro") else {}
     if model is not None:
