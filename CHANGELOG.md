@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.10] - 2026-12-10
+
+### What's Changed
+* feat(sports): add offline voice providers to play breakdown by @bravew in https://github.com/bravew/trove/pull/82
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.9.1...v2026.12.10
+
 ## [2026.12.9.1] - 2026-12-09
 
 ### What's Changed
