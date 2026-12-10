@@ -5,6 +5,8 @@ import asyncio
 import hashlib
 import json
 import math
+import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,11 +16,46 @@ import aiohttp
 from edge_tts import Communicate
 from edge_tts.exceptions import EdgeTTSException
 
+from . import windows_voice
 from .config import ConfigError, Project
+from .kokoro import Kokoro
+from .mlx_voice import CustomVoice
 from .media import need
 from .timeline import _fake_words, clip_paths, clips_of
 
-PROVIDERS = ("edge", "say", "file")
+PROVIDERS = ("edge", "offline", "say", "sapi", "mlx", "kokoro", "file")
+
+
+def resolve_provider(provider: str) -> str:
+    if provider == "offline":
+        backend = {"Darwin": "say", "Windows": "sapi"}.get(platform.system())
+        if not backend:
+            raise ConfigError("No native offline voice on this OS. Use --provider kokoro with a local model, "
+                              "or --provider file with supplied narration. See references/offline-voice.md")
+        return backend
+    if provider not in PROVIDERS:
+        raise ConfigError(f"unknown voice provider {provider!r}; choose {', '.join(PROVIDERS)}")
+    return provider
+
+
+def _model_dir(proj: Project) -> Path:
+    name = proj.voice.get("model_dir")
+    if not isinstance(name, str) or not name.strip():
+        raise ConfigError("set voice.model_dir to a local model folder; see references/offline-voice.md")
+    path = proj.path(Path(name).expanduser()).resolve()
+    if not path.is_dir():
+        raise ConfigError(f"local voice model folder not found: {path}. No download was attempted")
+    return path
+
+
+def _model_stamp(model: Path) -> dict:
+    # Keep the cache sensitive to changed weights/assets without reading gigabytes per clip.
+    files = {}
+    for path in sorted(model.rglob('*')):
+        if '.cache' not in path.relative_to(model).parts and path.is_file():
+            st = path.stat()
+            files[path.relative_to(model).as_posix()] = (st.st_size, st.st_mtime_ns)
+    return {"path": str(model), "files_hash": hashlib.sha256(json.dumps(files).encode()).hexdigest()}
 
 
 def _run(cmd: list[str]) -> str:
@@ -57,6 +94,29 @@ async def _edge(text: str, role: dict, path: Path) -> list[dict]:
 def _convert(source: Path, dest: Path) -> None:
     _run([need("ffmpeg"), "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
           "-c:a", "libmp3lame", "-q:a", "2", str(dest)])
+
+
+def _mac_voices(language: str) -> list[str]:
+    listing = _run([need('say'), '-v', '?'])
+    lang = language.replace('-', '_').lower()
+    primary = lang.split('_')[0]
+    rows = [(name.strip(), locale.lower()) for name, locale in re.findall(
+        r'^(.+?)\s+([a-z]{2,3}_[A-Za-z_]+)\s+#', listing, re.M)]
+    matching = [(name, locale) for name, locale in rows if locale.split('_')[0] == primary]
+    if not matching:
+        raise ConfigError(f'No installed macOS voice for {language!r}; inspect `say -v "?"` or supply audio files')
+    preferred = {'en': 'en_us', 'zh': 'zh_cn'}.get(lang, lang)
+    return [n for n, loc in sorted(matching, key=lambda item: item[1] != preferred)]
+
+
+def _pick_mac_voice(voices: list[str], wanted: str | None) -> str:
+    """The configured voice, else a natural preset, from voices already filtered by language."""
+    for name in (wanted, "Samantha", "Tingting", "Eddy"):
+        if name:
+            for voice in voices:
+                if voice == name or voice.startswith(name + " ("):
+                    return voice
+    return voices[0]
 
 
 def _say(text: str, role: dict, root: Path, dest: Path) -> None:
@@ -115,19 +175,30 @@ def _fingerprint(stamp: dict, source: Path | None, words: Path | None) -> str:
 
 
 def generate(proj: Project, provider: str | None = None, force: bool = False) -> list[Path]:
-    provider = provider or proj.voice.get("provider", "edge")
-    if provider not in PROVIDERS:
-        raise ConfigError(f"unknown voice provider {provider!r}; choose {', '.join(PROVIDERS)}")
+    requested = provider or proj.voice.get("provider", "edge")
+    provider = resolve_provider(requested)
+    if provider == "kokoro" and proj.language.replace("_", "-").split("-")[0].lower() not in ("en", "zh"):
+        raise ConfigError(f"this Kokoro model speaks English and Chinese only, not {proj.language!r}; "
+                          "use --provider offline, mlx or file")
+    model =_model_dir(proj) if provider in ("mlx", "kokoro") else None
+    device = proj.voice.get("device", "metal" if provider == "mlx" else "cpu")
+    extra = {"language": proj.language} if provider in ("sapi", "mlx", "kokoro") else {}
+    if model is not None:
+        extra.update({"model": _model_stamp(model), "device": device})
+    engine = None
     jobs = [clip for i, spec in enumerate(proj.spec.get("segments") or [], 1)
             for clip in clips_of(spec, str(spec.get("id") or f"seg{i:02d}"))]
     if len({clip.id for clip in jobs}) != len(jobs):
         raise ConfigError("duplicate voice clip id: check segment ids and call ids")
     outputs = []
+    native_voices = _mac_voices(proj.language) if jobs and requested == 'offline' and provider == 'say' else []
     for clip in jobs:
         role = (proj.voice.get("roles") or {}).get(clip.role, {})
+        if native_voices:  # a fresh Mac may not have the language preset installed
+            role = {**role, 'say_voice': _pick_mac_voice(native_voices, role.get('say_voice'))}
         audio, words_path = _external(proj, clip.id) if provider == "file" else (None, None)
         stamp = _fingerprint({"version": 1, "provider": provider, "role": clip.role, "settings": role,
-                              "text": clip.text}, audio, words_path)
+                              "text": clip.text, **extra}, audio, words_path)
         dest, meta = clip_paths(proj, clip.id)
         if not force and dest.is_file() and dest.stat().st_size and meta.is_file():
             try:
@@ -144,9 +215,20 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
                 try:
                     words = asyncio.run(_edge(clip.text, role, mp3))
                 except (aiohttp.ClientError, EdgeTTSException, OSError, TimeoutError) as exc:
-                    raise ConfigError(f"Edge could not synthesize '{clip.id}': {exc}; retry or use --provider say|file") from exc
+                    raise ConfigError(f"Edge could not synthesize '{clip.id}': {exc}; retry or use --provider offline, kokoro or file") from exc
             elif provider == "say":
                 _say(clip.text, role, root, mp3)
+            elif provider in ("sapi", "mlx", "kokoro"):
+                wav = root / "speech.wav"
+                if provider == "sapi":
+                    windows_voice.write(clip.text, role, wav, proj.language)
+                elif provider == "mlx":
+                    engine = engine or CustomVoice(model, device)
+                    engine.write(clip.text, role, wav, proj.language)
+                else:
+                    engine = engine or Kokoro(model, device)
+                    engine.write(clip.text, role, wav)
+                _convert(wav, mp3)
             else:
                 if audio in (dest, meta) or words_path in (dest, meta):
                     raise ConfigError(f"file provider input for '{clip.id}' must be separate from generated vo/ files")

@@ -102,8 +102,11 @@ OpenCV filters. See [enhancement](references/enhancement.md).
 7. **Voice and preview.** Narration is enabled by default. Author `calls` for live play
    and analyst `vo` for each breakdown, then run `playbreak check JOB` before synthesis.
    Run `playbreak voice JOB`, then `playbreak preview JOB --require-voice`. If online
-   Edge fails on Mac, use `--provider say` with suitable installed voices; elsewhere use
-   supplied audio or report the blocker. Never silently omit speech. Check text, accents/CJK,
+   Edge is unreachable, run `playbreak voice JOB --provider offline` (installed macOS or
+   Windows voice). On Linux, or for a more natural local voice, read
+   [offline voice](references/offline-voice.md) and ask before installing or downloading
+   anything. Otherwise use supplied audio or report the blocker. Never silently omit
+   speech. Check text, accents/CJK,
    contrast, clipping, overlay alignment under zoom, animation and visual density.
    Keep the ball and decisive contact visible. Fonts and graphics render at output size.
 8. **Render and mix.** Render with the working hardware encoder and mix energetic live

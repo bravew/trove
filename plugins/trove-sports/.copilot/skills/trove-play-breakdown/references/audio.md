@@ -1,12 +1,13 @@
 # Commentary and audio
 
-`voice.provider` selects `edge`, `say` or `file`. Edge sends narration to its online TTS
-service. Narration is on by default, even when the user only says "analyse this play".
-Write live `calls` and analyst `vo`, present the exact script, then synthesize and mix.
-If Edge fails on Mac, use `say` with an installed voice in the requested language;
-otherwise use supplied files or report the missing backend. Do not deliver silence as
-an unnoticed fallback. A text-only diagnostic needs explicit user intent and
-`delivery: {narration: false}` in project.yaml.
+`voice.provider` selects `edge` (online), `offline`, `say`, `sapi`, `mlx`, `kokoro` or
+`file`. Edge sends narration to its online TTS service. Narration is on by default, even
+when the user only says "analyse this play". Write live `calls` and analyst `vo`, present
+the exact script, then synthesize and mix. If Edge fails or the user is offline, use
+`--provider offline` (the installed macOS or Windows voice), or a local model; see
+[offline voice](offline-voice.md). Otherwise use supplied files or report the missing
+backend. Do not deliver silence as an unnoticed fallback. A text-only diagnostic needs
+explicit user intent and `delivery: {narration: false}` in project.yaml.
 
 ```yaml
 voice:
@@ -20,8 +21,8 @@ Listen to a sample before a long render. Faster rate and pitch alone do not guar
 convincing live call; write short phrases with natural emphasis and pauses. Analyst speech
 should leave room to see the movement. Verify names and pronunciations before synthesis.
 
-For offline Mac speech set `provider: say` and `say_voice` for each role. Its word timings
-are estimates; align decisive cues by ear or supply timings. File clips can supply a word
+For offline Mac speech set `provider: offline` and `say_voice` for each role. Offline word
+timings are estimates; align decisive cues by ear or supply timings. File clips can supply a word
 JSON list with `{w, t, d}` in seconds. Clip IDs are the segment ID for `vo`, and
 `SEGMENT.1`, `SEGMENT.2` for live `calls`.
 

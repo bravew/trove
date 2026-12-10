@@ -8,12 +8,13 @@ import platform
 import shutil
 import sys
 from dataclasses import asdict
+from importlib.util import find_spec
 from pathlib import Path
 
 import cv2
 import yaml
 
-from . import delivery, enhance, media, mix, probe, qa, render, timeline, track, voice
+from . import delivery, enhance, media, mix, mlx_voice, probe, qa, render, timeline, track, voice
 from .config import ConfigError, Project, list_presets
 
 
@@ -119,8 +120,12 @@ def _parser() -> argparse.ArgumentParser:
 def _doctor(as_json: bool) -> int:
     binaries = {cmd: shutil.which(cmd) for cmd in ("ffmpeg", "ffprobe", "say")}
     report = media.hw_report() if binaries["ffmpeg"] else {"os": platform.system(), "encoders": [], "decode": None, "libx264": False}
+    native = {"Darwin": "say" if binaries["say"] else None, "Windows": "sapi"}.get(platform.system())
     report.update({"tools": binaries, "opencv": cv2.__version__, "super_resolution": hasattr(cv2, "dnn_superres"),
-                   "voice": {"edge": "online; network not tested", "say": bool(binaries["say"]), "file": True}})
+                   "voice": {"edge": "online; network not tested", "say": bool(binaries["say"]),
+                             "sapi": platform.system() == "Windows", "offline": native,
+                             "mlx": bool(mlx_voice.supported_host() and find_spec("mlx_audio")),
+                             "kokoro": bool(find_spec("sherpa_onnx")), "file": True}})
     if as_json:
         print(json.dumps(report, indent=2))
     else:
@@ -128,7 +133,11 @@ def _doctor(as_json: bool) -> int:
         print(f"Preferred decode: {report['decode'] or 'software'} (checked against footage when used)")
         print("Working hardware encoders: " + (", ".join(report["encoders"]) or "none"))
         print(f"libx264 fallback: {'available' if report['libx264'] else 'not available'}")
-        print(f"Voice: edge (online), file (offline), say ({'available' if binaries['say'] else 'not available'})")
+        v = report["voice"]
+        state = lambda ok: "available" if ok else "not available"  # noqa: E731
+        print(f"Voice: edge (online), file, offline -> {v['offline'] or 'none on this OS'}, "
+              f"say ({state(v['say'])}), sapi ({state(v['sapi'])}), "
+              f"mlx ({state(v['mlx'])}; Apple Silicon Metal), kokoro ({state(v['kokoro'])}; CPU runtime)")
         print(f"OpenCV SR: {'available' if report['super_resolution'] else 'not available'} (opt-in model, no TensorFlow runtime)")
     return 0 if binaries["ffmpeg"] and binaries["ffprobe"] and (report["encoders"] or report["libx264"]) else 1
 
