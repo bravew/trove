@@ -202,14 +202,19 @@ def _path(proj: Project, path: Path | None) -> Path | None:
 
 def _settings(proj: Project, args: argparse.Namespace) -> dict:
     options = proj.spec.get("output") or {}
-    fps = float(args.fps if args.fps is not None else options.get("fps", 30))
+    preset = proj.portrait
+    if preset and args.fps is not None and args.fps != float(preset.fps):
+        raise ConfigError('--fps conflicts with output.fps and portrait.frames')
+    fps = float(preset.fps if preset else args.fps if args.fps is not None else options.get('fps', 30))
     if not math.isfinite(fps) or not 1 <= fps <= 120:
         raise ConfigError("output fps must be between 1 and 120")
     codec = args.codec or options.get("codec", "h264")
     quality = args.quality or options.get("quality", "high")
     if codec not in ("h264", "hevc") or quality not in ("draft", "standard", "high"):
         raise ConfigError("output.codec must be h264 or hevc, and output.quality draft, standard, or high")
-    return {"size": probe.parse_size(args.size or options.get("size", "1080p")), "fps": fps,
+    if preset and (codec != 'h264' or args.encoder in ('libx265', 'hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_vaapi')):
+        raise ConfigError('portrait-coach requires H.264')
+    return {"size": probe.parse_size(args.size or options.get("size", "1080p"), portrait=bool(preset)), "fps": fps,
             "encoder": args.encoder or options.get("encoder", "auto"),
             "hwaccel": args.hwaccel or options.get("hwaccel", "auto"), "codec": codec, "quality": quality}
 
@@ -290,13 +295,13 @@ def main(argv: list[str] | None = None) -> int:
                 if not clips:
                     print("No narration in project; nothing to synthesize.")
                 return 0
+        cfg = _settings(proj, args) if command in ('render', 'build') else None
         source = media.probe(str(proj.source))
         need_voice = command in ("render", "build", "mix") or (command == "preview" and args.require_voice)
         segs = timeline.build(proj, source.fps, need_voice=need_voice)
         if command == "preview":
             print(render.preview(proj, segs, probe.parse_size(args.size), hw))
         elif command in ("render", "build"):
-            cfg = _settings(proj, args)
             path = render.render(proj, segs, **cfg, output=_path(proj, args.output) if command == "render" else None)
             print(path)
             if path == proj.path("build", "video-silent.mp4"):

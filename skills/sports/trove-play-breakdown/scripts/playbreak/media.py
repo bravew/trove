@@ -192,6 +192,7 @@ class FrameSource:
     """
 
     def __init__(self, path: str, hwaccel: str | None = None, cache: int = 6):
+        self.strict = False
         self.info = probe(path)
         self.path, self.hw = path, hwaccel
         self.w, self.h = self.info.width, self.info.height
@@ -227,6 +228,8 @@ class FrameSource:
         while self.pos < i:
             f = self._read()
             self.pos += 1
+            if f is None and self.strict:
+                raise ConfigError(f'could not decode native frame {self.pos} of {self.path}')
             if f is None:  # ran off the end: reuse the last good frame
                 self.n = min(self.n, self.pos)
                 f = last if last is not None else self.cache.get(max(self.cache, default=-1))
@@ -235,8 +238,9 @@ class FrameSource:
                 self.pos = i
             self.cache[self.pos] = f
             last = f
-        for k in [k for k in self.cache if abs(k - i) > self.keep]:
-            del self.cache[k]
+            # Bound memory during a long forward decode too, not only on return.
+            for k in [k for k in self.cache if abs(k - self.pos) > self.keep]:
+                del self.cache[k]
         return self.cache[i]
 
     def at(self, t: float) -> np.ndarray:

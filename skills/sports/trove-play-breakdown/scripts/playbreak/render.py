@@ -17,6 +17,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from .config import DESIGN_H as H, DESIGN_W as W, ConfigError, Project, resolve_font
 from .enhance import Enhancer, Window
 from .media import encoder_args, encoder_pre, need, pick_encoder
+from .panes import StackedRenderer
+from .portrait import Frame, Pane
 from .probe import contact_sheet, image_from_bgr, open_source
 from .timeline import FOOTAGE, Segment, ease, job_id, lerp, total
 from .track import Point, Track
@@ -673,8 +675,9 @@ def frame_count(segs: list[Segment], fps: float) -> int:
 
 
 def preview(proj: Project, segs: list[Segment], size: tuple[int, int] = (960, 540), hwaccel: str = "auto",
-            renderer_cls: type[Renderer] = Renderer) -> Path:
-    renderer = renderer_cls(proj, segs, size, hwaccel)
+            renderer_cls: type[Renderer] = Renderer, *, plan: tuple[Frame, ...] = (), pane: Pane | None = None) -> Path:
+    renderer = (StackedRenderer(str(proj.source), segs, size, hwaccel, plan, pane) if pane else
+                renderer_cls(proj, segs, size, hwaccel))
     folder = proj.path("build", "preview")
     folder.mkdir(exist_ok=True)
     try:
@@ -699,13 +702,25 @@ class EncodeError(ConfigError):
     """FFmpeg exited while encoding an otherwise valid frame stream."""
 
 
-def encode(renderer: Renderer, out: Path, encoder: str, fps: float, quality: str,
+def encode(renderer: Renderer | StackedRenderer, out: Path, encoder: str, fps: float, quality: str,
            frames: range | None = None) -> None:
     """Pipe frames (the whole timeline, or one range of it) into an FFmpeg encoder."""
     w, h = renderer.size
+    args = encoder_args(encoder, w, h, fps, quality)
+    rate = f"{fps:.12g}"
+    if isinstance(renderer, StackedRenderer):
+        rate = str(renderer.frames[0].fps)
+        # Convert RGB values as well as signalling the matrix. Keep VAAPI upload last.
+        filters = ('scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,'
+                   'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709')
+        if '-vf' in args:
+            i = args.index('-vf') + 1
+            args[i] = filters + ',' + args[i]
+        else:
+            args = ['-vf', filters, *args]
     cmd = [need("ffmpeg"), "-v", "error", "-y", *encoder_pre(encoder), "-f", "rawvideo", "-pix_fmt", "rgb24",
-           "-video_size", f"{w}x{h}", "-framerate", f"{fps:.12g}", "-i", "-", "-an",
-           *encoder_args(encoder, w, h, fps, quality), "-movflags", "+faststart", str(out)]
+           "-video_size", f"{w}x{h}", "-framerate", rate, "-i", "-", "-an",
+           *args, "-movflags", "+faststart", str(out)]
     with tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=log)
         try:
@@ -731,7 +746,7 @@ def encode(renderer: Renderer, out: Path, encoder: str, fps: float, quality: str
 
 def render(proj: Project, segs: list[Segment], *, size: tuple[int, int], fps: float,
            encoder: str = "auto", hwaccel: str = "auto", codec: str = "h264", quality: str = "high",
-           output: Path | None = None) -> Path:
+           output: Path | None = None, plan: tuple[Frame, ...] = (), pane: Pane | None = None) -> Path:
     if not math.isfinite(fps) or not 1 <= fps <= 120:
         raise ConfigError("output fps must be between 1 and 120")
     out = output or proj.path("build", "video-silent.mp4")
@@ -745,7 +760,8 @@ def render(proj: Project, segs: list[Segment], *, size: tuple[int, int], fps: fl
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         temp_out = Path(tmp) / "video.mp4"
         for enc in choices:
-            renderer = Renderer(proj, segs, size, hwaccel)
+            renderer = (StackedRenderer(str(proj.source), segs, size, hwaccel, plan, pane) if pane else
+                        Renderer(proj, segs, size, hwaccel))
             try:
                 print(f"Rendering {frame_count(segs, fps)} frames at {size[0]}x{size[1]} / {fps:g} fps using {enc}", file=sys.stderr)
                 encode(renderer, temp_out, enc, fps, quality)
