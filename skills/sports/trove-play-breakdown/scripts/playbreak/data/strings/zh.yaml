@@ -17,6 +17,30 @@ ui:
   ball_up: "球  ^"
   net: 球网
   diagram_note: "位置为根据转播角度估算的近似值。"
+  # Portrait coaching views.
+  flight_view: "估算轨迹"
+  detail_view: "同一瞬间特写"
+  drill_view: "训练"
+  estimated: "估算"
+  observed: "跟踪位置"
+  ball_estimate: "球（估算）"
+  suggested: "建议"
+  suggested_route: "建议路线"
+  recommendation: "建议"
+  practice: "训练建议"
+  earlier: "之前的回合"
+  hold: "暂停"
+  current: "本回合"
+  not_visible: "画面中看不到"
+  no_depth: "没有深度数据"
+  unconfirmed: "球员未确认"
+  peak: "最高点"
+  checklist_title: "下一场比赛"
+  beat_team: "团队"
+  beat_player: "球员"
+  beat_drill: "训练"
+  beat_cue: "下一场比赛"
+  drill_target: "{reps}次中成功{target}次"
 voice:
   roles:
     pbp:     {voice: zh-CN-YunjianNeural, rate: "+12%", pitch: "+3Hz", say_voice: Tingting}

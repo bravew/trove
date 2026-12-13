@@ -41,6 +41,20 @@ def storyboard(proj: Project) -> None:
                     isinstance(pt, list) and len(pt) == 2 and all(type(x) in (float, int) and math.isfinite(x) for x in pt)
                     for pt in route)):
                 raise ConfigError(f'{key}.pane.route needs two or more [length, width] points in metres')
+        if pane.get('angle', 'angled') not in ('angled', 'side'):
+            raise ConfigError(f'{key}.pane.angle must be angled or side')
+        if 'zoom' in pane and (type(pane['zoom']) not in (int, float) or not 1 <= pane['zoom'] <= 6):
+            raise ConfigError(f'{key}.pane.zoom must be 1..6')
+        spacing = pane.get('spacing')
+        if spacing is not None and (not isinstance(spacing, list) or len(spacing) != 2
+                                    or not all(isinstance(v, str) and v for v in spacing) or spacing[0] == spacing[1]):
+            raise ConfigError(f'{key}.pane.spacing needs two different player IDs')
+        crop = seg.get('crop')
+        if crop is not None and (not isinstance(crop, list) or len(crop) != 2
+                                 or not all(type(v) in (int, float) and math.isfinite(v) for v in crop)):
+            raise ConfigError(f'{key}.crop must be the [x, y] native pixel centre of the footage pane')
+        if not isinstance(seg.get('earlier', False), bool):
+            raise ConfigError(f'{key}.earlier must be true or false')
         beat = seg.get('beat')
         if beat and seg.get('optional'):
             raise ConfigError(f'{key}.optional cannot remove a required beat')

@@ -154,6 +154,7 @@ class Portrait:
     frames: int
     platforms: tuple[str, ...]
     evidence: str | None
+    masks: str | None
     fallback: str
     focus: str | None
     names: dict[str, tuple[str, ...]]
@@ -181,10 +182,13 @@ class Portrait:
         if (not isinstance(platforms, list) or not platforms or any(v not in ('reels', 'linkedin') for v in platforms)
                 or len(set(platforms)) != len(platforms)):
             raise ConfigError('portrait.platforms must list reels and/or linkedin once each')
-        evidence = p.get('evidence')
-        if evidence is not None and (not isinstance(evidence, str) or Path(evidence).suffix != '.json'
-                                     or Path(evidence).is_absolute() or '..' in Path(evidence).parts):
-            raise ConfigError('portrait.evidence must name a local JSON manifest inside the job')
+        evidence, masks = p.get('evidence'), p.get('masks')
+        for value, suffix, message in (
+                (evidence, '.json', 'portrait.evidence must name a local JSON manifest inside the job'),
+                (masks, '.yaml', 'portrait.masks must name a local YAML file inside the job')):
+            if value is not None and (not isinstance(value, str) or Path(value).suffix != suffix
+                                      or Path(value).is_absolute() or '..' in Path(value).parts):
+                raise ConfigError(message)
         fallback = p.get('fallback', 'board')
         if fallback not in ('board', 'detail', 'error'):
             raise ConfigError('portrait.fallback must be board, detail or error')
@@ -205,7 +209,7 @@ class Portrait:
                 raise ConfigError(f'{path}.event requires an ID and portrait.evidence')
             if 'beat' in seg and seg['beat'] not in ('outcome', *CLOSING):
                 raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
-        return cls(size, fps, frames, tuple(platforms), evidence, fallback, focus, names, mentions,
+        return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
                    p.get('approved', False), p.get('srt', True), delivery.get('narration', True))
 
     @staticmethod

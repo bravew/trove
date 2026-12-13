@@ -1,6 +1,6 @@
 name: table-tennis
 label: Table tennis
-court: {length: 2.74, width: 1.525, divider: net, divider_at: 1.37}
+court: {length: 2.74, width: 1.525, divider: net, divider_at: 1.37, divider_height: 0.1525}
 lines: [[0, 0.7625, 2.74, 0.7625]]
 rects: []
 arcs: []

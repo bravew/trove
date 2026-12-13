@@ -17,6 +17,30 @@ ui:
   ball_up: "ボール  ^"
   net: ネット
   diagram_note: "位置は映像から推定した概略です。"
+  # Portrait coaching views.
+  flight_view: "推定軌道"
+  detail_view: "同じ瞬間の拡大"
+  drill_view: "練習"
+  estimated: "推定"
+  observed: "追跡した位置"
+  ball_estimate: "ボール（推定）"
+  suggested: "提案"
+  suggested_route: "提案する動き"
+  recommendation: "アドバイス"
+  practice: "練習案"
+  earlier: "前のプレー"
+  hold: "一時停止"
+  current: "このプレー"
+  not_visible: "映像で確認できません"
+  no_depth: "奥行きデータなし"
+  unconfirmed: "選手は未確認"
+  peak: "最高点"
+  checklist_title: "次の試合"
+  beat_team: "チーム"
+  beat_player: "選手"
+  beat_drill: "練習"
+  beat_cue: "次の試合"
+  drill_target: "{reps}回中{target}回成功"
 voice:
   roles:
     pbp:     {voice: ja-JP-KeitaNeural,  rate: "+12%", pitch: "+3Hz", say_voice: Kyoko}
