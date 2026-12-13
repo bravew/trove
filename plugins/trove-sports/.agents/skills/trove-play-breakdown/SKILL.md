@@ -1,6 +1,6 @@
 ---
 name: trove-play-breakdown
-description: "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams. Includes professional templates with configurable colors, fonts, language, voices, and audio. For rallies, possessions, scoring sequences, and technique analysis across ball sports."
+description: "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams — or opt into synchronized vertical coaching shorts (portrait-coach) with stacked footage, tactical/flight/close-up views, captions, and a four-part coaching close. Configurable colors, fonts, language, voices, and audio across ball sports."
 metadata:
   trove-category: sports
   trove-category-label: Sports
@@ -19,20 +19,32 @@ before writing the verdict. Gflow is optional; the included `playbreak` tools ha
 probing, tracking, motion, graphics, voice, rendering and QA. These defaults apply on
 any harness; do not depend on previous chats, local job files or a particular model.
 
-## Default deliverable
+## Default deliverable and routing
 
-Unless the user asks otherwise, deliver a **narrated broadcast breakdown** using the
-bundled `playbreak` engine and `broadcast-pro`. Include energetic live calls, a calmer
-analyst, detailed chaptered replays through the actual point-ending event, open ball
-rings, smooth fitted trails, animated callout panels, eased zooms, replay tags, stinger
-transitions, an illustrative tactical alternative and a keys card. A moving dot, plain
-static captions or a silent video is not the default. Keep the ball visible and stage
-one explanation at a time; more overlays are not automatically better.
+Choose the path from what the user actually asked for:
 
-Read [the bundled example](references/examples/volleyball-rally.yaml) before authoring the storyboard.
-Its names, times, positions and conclusions are fictional. Replace them with reviewed
-evidence; adapt the presentation, not the verdict. See [analysis](references/analysis.md)
-and [storyboard](references/storyboard.md). `init` creates a draft, not a complete analysis.
+- **Ordinary sports analysis (default):** deliver a **narrated 16:9 broadcast breakdown**
+  using the bundled `playbreak` engine and `broadcast-pro` (energetic live calls, calmer
+  analyst, chaptered replays through the point-ending event, open ball rings, smooth fitted
+  trails, animated callout panels, eased zooms, replay tags, stinger transitions,
+  illustrative tactical alternative and keys card). A moving dot, plain static captions or
+  a silent video is not the default. Keep the ball visible and stage one explanation at a
+  time; more overlays are not automatically better.
+- **Evidence-based vertical coaching short (opt-in):** when the user asks for a 9:16
+  vertical breakdown, Reels/LinkedIn coaching short, or synchronized stacked comparison,
+  opt into `output.profile: portrait-coach` (still using `broadcast-pro` unless another
+  theme is chosen). Follow the **Portrait coaching shorts** section below and
+  [portrait](references/portrait.md).
+- **Simple editing without analysis:** plain trimming, transcoding, 9:16 resizing/cropping
+  with original sound, or highlight assembly routes to `trove-ffmpeg` or `trove-video-edit`
+  instead of this skill.
+
+Read [the bundled landscape example](references/examples/volleyball-rally.yaml) (or
+[the portrait example](references/examples/portrait-coaching.yaml) for vertical shorts)
+before authoring the storyboard. Their names, times, positions and conclusions are
+fictional; replace them with reviewed evidence and adapt the presentation, not the verdict.
+See [analysis](references/analysis.md) and [storyboard](references/storyboard.md). `init`
+creates a draft, not a complete analysis.
 
 If this harness cannot inspect frames or execute the CLI, state the missing capability.
 Do not invent contacts, substitute an unverified custom renderer, or claim a finished video.
@@ -128,10 +140,53 @@ come from narration. Then run `render` and deliver `build/video-silent.mp4`, whi
 audio track. `build` and `mix` would add venue sound and effects. Explain the override in
 the delivery report.
 
+## Portrait coaching shorts (opt-in)
+
+Use `output.profile: portrait-coach` (`720x1280` or `1080x1920`, H.264 SDR, exact
+`portrait.frames`) only when vertical analysis is requested. See
+[portrait](references/portrait.md), [tracking](references/tracking.md#imported-evidence-bundles-portrait-coach),
+[audio](references/audio.md#portrait-coaching-shorts),
+[the portrait example](references/examples/portrait-coaching.yaml) and
+[the no-XYZ basketball variant](references/examples/portrait-coaching-no-xyz.yaml).
+
+- **Clean source, ledger and uncertainty.** Start from clean zero-based CFR footage; flag
+  burned-in names (`embedded_names: true`) rather than auto-patching. Import optional
+  reviewed tracks via `portrait.evidence`; never execute supplied HTML/scripts. Require a
+  reviewed ledger for named contacts: proximity never assigns a player, and occluded or
+  unconfirmed contacts stay `actor: null` with neutral wording. If XYZ `flight` is absent,
+  degrade visibly (`portrait.fallback: board | detail | error`, stamped `NO DEPTH DATA`)
+  and never imply exact clearance. Mark earlier comparison clips with `earlier: true`.
+- **Optional model proposals.** The workflow works completely offline with no API key or
+  model. Before sending any frames or audio to an external video/audio model, get explicit
+  user permission. Treat proposals as unconfirmed candidates
+  ([candidate packet](references/examples/candidate-packet.json)) and verify every window
+  on native frames locally before confirming.
+- **Name budget, script approval and coached close.** Enforce `portrait.focus` /
+  `portrait.names` / `portrait.mentions` (default 1 spoken mention) across narration,
+  labels, captions and SRT. Reserve observed `beat: outcome` plus four clearly separated
+  recommendations (`team`, `player`, `drill` with `reps`/`target`, and `cue` checklist held
+  at least 3 seconds) before optional replays (`optional: true`, `priority`). Show the
+  exact script and set `portrait.approved: true` only after user approval. Measure real
+  takes (`provider`, `supplied`, or `estimated` with phrase-only captions); never cut or
+  speed up speech—if required speech exceeds `portrait.frames`, report the deficit and
+  request a shorter script.
+- **Preview, QA and handoff.** Run `playbreak check JOB`, `playbreak voice JOB`,
+  `playbreak preview JOB` (stills plus Reels and LinkedIn masks),
+  `playbreak preview JOB --motion` (voiced 720×1280 preview on the same frame plan), and
+  `playbreak build JOB` (or `render`, `mix`, `qa`). `build/video-silent.mp4` is an
+  intermediate; `build/final.mp4` is the sole narrated final (`build/diagnostic-silent.mp4`
+  only for an explicit `delivery: {narration: false}` silent diagnostic with `vo`/`calls`
+  removed). Failed reruns isolate older finals as `.stale`, and failed QA renames to
+  `.rejected`. Report `build/final.mp4`, `build/final.srt`, `build/manifest.json`,
+  `qa/report.json`, exact frame and 48 kHz stereo sample counts, loudness/peak (−14 LUFS /
+  −1 dBTP default), both channels, BT.709 color, caption channels (burned, SRT, embedded),
+  Reels/LinkedIn masked sheets, and keep human visual, listening, device and independent
+  reviews explicitly pending.
+
 ## Boundaries
 
-This skill analyses play; plain trimming, format conversion and highlight assembly route
-to `trove-ffmpeg` or `trove-video-edit`. Use `trove-video-review` for an independent final
-visual review when available. For a full match, identify relevant episodes first, then
-build a chaptered player/team breakdown; do not imply a few clips establish match-wide
-statistics. Count events only within the footage actually reviewed.
+This skill analyses play; plain trimming, format conversion, plain 9:16 resizing and
+highlight assembly route to `trove-ffmpeg` or `trove-video-edit`. Use `trove-video-review`
+for an independent final visual review when available. For a full match, identify relevant
+episodes first, then build a chaptered player/team breakdown; do not imply a few clips
+establish match-wide statistics. Count events only within the footage actually reviewed.

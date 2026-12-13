@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from playbreak.config import ConfigError, Project
-from playbreak.delivery import storyboard
+from playbreak.delivery import storyboard, validate
 from playbreak.probe import parse_size
 
 
@@ -78,3 +79,24 @@ class PortraitConfig(unittest.TestCase):
             self.project(output=self.output, portrait=self.options, segments=[{'event': 1}])
         with self.assertRaisesRegex(ConfigError, 'segments.*beat'):
             self.project(output=self.output, portrait=self.options, segments=[{'beat': 'unknown'}])
+
+    def test_published_portrait_examples_and_candidate_packet(self) -> None:
+        examples = Path(__file__).resolve().parents[2] / 'references/examples'
+        for name, sport in (('portrait-coaching.yaml', 'volleyball'),
+                            ('portrait-coaching-no-xyz.yaml', 'basketball')):
+            with self.subTest(example=name):
+                raw = (examples / name).read_text(encoding='utf-8')
+                (self.root / 'project.yaml').write_text(raw, encoding='utf-8')
+                proj = Project(self.root)
+                self.assertEqual(proj.spec['sport'], sport)
+                self.assertIsNotNone(proj.portrait)
+                self.assertFalse(proj.portrait.approved)
+                self.assertEqual(proj.portrait.frames, 1800)
+                self.assertEqual(proj.portrait.platforms, ('reels', 'linkedin'))
+                validate(proj)
+        packet = json.loads((examples / 'candidate-packet.json').read_text(encoding='utf-8'))
+        self.assertIn('permission', packet['permission_required'].lower())
+        self.assertTrue(packet['candidates'])
+        self.assertTrue(all(c['state'] == 'candidate' and c['actor'] is None for c in packet['candidates']))
+        self.assertTrue(any(c.get('abstention_reason') and c['local_verification']['decision'] == 'uncertain'
+                            and c['local_verification']['reviewed_actor'] is None for c in packet['candidates']))

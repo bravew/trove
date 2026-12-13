@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 from PIL import Image, ImageDraw, ImageFont
 
-from .config import DESIGN_H, DESIGN_W, ConfigError, Project
+from .config import DESIGN_H, DESIGN_W, PORTRAIT_SIZES, ConfigError, Project
 from .enhance import Enhancer, Window
 from .media import FrameSource, MediaInfo, pick_hwaccel
 
@@ -32,7 +32,12 @@ def open_source(path: str, hwaccel: str = "auto") -> FrameSource:
     return src
 
 
-def parse_size(value: str) -> tuple[int, int]:
+def parse_size(value: str, *, portrait: bool = False) -> tuple[int, int]:
+    if portrait:
+        if value not in PORTRAIT_SIZES:
+            raise ConfigError('output.size must be 720x1280 or 1080x1920 for portrait-coach')
+        w, h = value.split('x')
+        return int(w), int(h)
     presets = {"4k": (3840, 2160), "2160p": (3840, 2160), "1080p": (1920, 1080),
                "720p": (1280, 720), "540p": (960, 540)}
     key = value.lower()
@@ -75,7 +80,7 @@ def contact_sheet(tiles: Iterable[tuple[Image.Image, str]], path: Path, *,
     thumbs = []
     for image, label in tiles:
         image = image.convert("RGB")
-        image.thumbnail((tile_width, round(tile_width * 9 / 16)), Image.Resampling.LANCZOS)
+        image.thumbnail((tile_width, round(tile_width * image.height / image.width)), Image.Resampling.LANCZOS)
         thumbs.append((image, label))
     if not thumbs:
         raise ConfigError("nothing to put on the contact sheet")

@@ -1,0 +1,12 @@
+# Platform interface masks for 9:16 exports, as fractions of width and height.
+# Platforms move their controls without notice. These are conservative estimates, not
+# published specifications: confirm on a device, then edit a copy in the job and set
+# portrait.masks to its path. Raise `version` when the numbers change; QA records it.
+version: 1
+platforms:
+  reels:
+    safe: [0.05, 0.079, 0.88, 0.80]        # left, top, right, bottom
+    blocked: [[0.88, 0.45, 1.0, 0.86]]     # action rail
+  linkedin:
+    safe: [0.04, 0.05, 0.96, 0.85]
+    blocked: []

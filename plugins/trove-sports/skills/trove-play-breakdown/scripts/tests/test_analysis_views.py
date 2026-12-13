@@ -1,0 +1,270 @@
+import copy
+import math
+import shutil
+import tempfile
+import unittest
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+
+import cv2
+import numpy as np
+import yaml
+
+from playbreak import coaching, evidence, fixture, layout, media, views
+from playbreak.config import DATA, ConfigError, Project, read_yaml
+from playbreak.portrait import Observation
+from playbreak.schedule import schedule
+
+LANGUAGES = ("en", "es", "fr", "ja", "zh")
+# Near the 80-character limit (40 without spaces) that the planner accepts.
+LONG = {"en": "Call the short ball early, hold your lane and recover to base before the next hit.",
+        "es": "Avisa pronto del balón corto, mantén tu carril y vuelve a la base antes del golpe.",
+        "fr": "Annonce tôt le ballon court, garde ton couloir et reviens avant la frappe suivante.",
+        "ja": "短いボールは早めに声を出し、自分のレーンを守り、次の打球の前に定位置へ戻る。",
+        "zh": "短球要尽早喊出来，守住自己的通道，并在下一次击球之前回到基本站位准备好。"}
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
+class AnalysisViews(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.jobs = {}
+        for sport, xyz in (("volleyball", True), ("basketball", True), ("volleyball", False)):
+            root = Path(tmp.name) / f"{sport}-{xyz}"
+            root.mkdir()
+            tracks = {k: [] for k in ("ball", "players", "subjects", *(("flight",) if xyz else ()))}
+            source = root / "source.mp4"
+            fixture._source(source, sport, xyz, tracks)
+            fixture._evidence(root, source, tracks)
+            spec = dict(source=source.name, sport=sport, output=dict(profile="portrait-coach", size="1080x1920"),
+                        portrait=dict(version=1, frames=1800, evidence="evidence.json", focus="a",
+                                      names={"a": ["Sam"], "b": ["Jo"]}),
+                        segments=fixture._storyboard())
+            (root / "project.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+            cls.jobs[sport, xyz] = root, spec
+
+    def composer(self, sport: str = "volleyball", xyz: bool = True, edit=None) -> views.Composer:
+        root, spec = self.jobs[sport, xyz]
+        spec = copy.deepcopy(spec)
+        if edit:
+            edit(spec)
+        (root / "project.yaml").write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True))
+        proj = Project(root)
+        source = media.probe(str(proj.source))
+        bundle = evidence.load(proj)
+        plan = coaching.plan(proj, source.fps, need_voice=False)
+        frames = schedule(proj.portrait, plan.segments, source, tuple(bundle.events.values()))
+        return views.Composer(proj, bundle, frames, (source.width, source.height), plan.captions)
+
+    def shot(self, composer: views.Composer, segment: str, source: int) -> np.ndarray:
+        frame = next(f for f in composer.plan if f.segment.id == segment and f.source == source)
+        return np.array(composer.draw(frame, np.zeros((360, 640, 3), np.uint8), (1080, 1920)))
+
+    def names(self, composer: views.Composer) -> list[str]:
+        return [item.name for item in composer.sheet.items]
+
+    def test_board_positions_match_fixture(self) -> None:
+        for sport, length, width in (("volleyball", 18, 9), ("basketball", 28, 15)):
+            c = self.composer(sport)
+            for segment, source in (("slow", 213), ("slow", 216), ("slow", 219), ("outcome", 264)):
+                image = self.shot(c, segment, source)
+                pane = image[990:]
+                ys, xs = np.nonzero((pane == c.colors["court"]).all(axis=2))
+                x0, x1, y0, y1 = xs.min(), xs.max(), ys.min() + 990, ys.max() + 990
+                for ident, color in (("a", "highlight"), ("b", "secondary")):
+                    # Independent of the renderer: fixture pixels to a fraction of the painted court.
+                    px, py = fixture._subject(source, ident)
+                    u, v = (px - 78) / 484, (py + 24 - 88) / 220
+                    patch = image[round(y0 + v * (y1 - y0)) - 3:, round(x0 + u * (x1 - x0)) - 3:][:7, :7]
+                    share = (patch == c.colors[color]).all(axis=2).mean()
+                    self.assertGreater(share, 0.5, (sport, source, ident))
+                self.assertAlmostEqual((x1 - x0) / (y1 - y0), length / width, delta=0.05)
+
+    def test_camera_matches_opencv(self) -> None:
+        corners = [(x, y, z) for x in (0, 18) for y in (0, 9) for z in (0, 4)]
+        for angle, eye in (("angled", (-2.16, -22.5, 11.16)), ("side", (9, -30.6, 3.96))):
+            camera = views.Camera(18, 9, angle, corners, (100, 1020, 900, 1440))
+            forward = np.array((9, 4.5, 0)) - eye
+            forward /= np.linalg.norm(forward)
+            right = np.cross(forward, (0, 0, 1))
+            right /= np.linalg.norm(right)
+            rotation = np.array((right, np.cross(forward, right), forward))
+            vector, _ = cv2.Rodrigues(rotation)
+            matrix = np.array(((camera.scale, 0, camera.offset[0]), (0, camera.scale, camera.offset[1]), (0, 0, 1)))
+            points = np.array([*corners, (9, 4.5, 2.43), (19.5, -1, 0)], float)
+            expected, _ = cv2.projectPoints(points, vector, -rotation @ np.array(eye, float), matrix, None)
+            actual = [camera.point(*p) for p in points]
+            np.testing.assert_allclose(actual, expected[:, 0], atol=1e-6)
+            self.assertLess(camera.point(9, 4.5, 2)[1], camera.point(9, 4.5, 0)[1])  # Up is up.
+            self.assertGreater(camera.point(0, 0)[1], camera.point(0, 9)[1])  # Near sideline is lower.
+
+    def test_apex_is_per_flight(self) -> None:
+        # z = 2 + 12t - 4.905t^2 peaks at 12 / 9.81 s.
+        flight = [Observation(k, (k / 60, 1.0, 2 + 12 * k / 60 - 4.905 * (k / 60) ** 2), "estimate") for k in range(140)]
+        top = views.apex(flight)
+        self.assertAlmostEqual(top.frame / 60, 12 / 9.81, delta=1 / 120)
+        self.assertAlmostEqual(top.point[2], 2 + 144 / 19.62, delta=0.001)
+        self.assertIsNone(views.apex(flight[:60]))  # Still rising when evidence ends.
+        self.assertIsNone(views.apex(flight[90:]))
+        c = self.composer()
+        first, second = (views.apex(views.airborne(c.evidence.path("flight", f), f)) for f in (90, 190))
+        self.assertTrue(72 < first.frame < 123 < second.frame < 216)  # The bounce at 123 is not declared.
+
+    def test_flight_marks_only_the_past(self) -> None:
+        for sport in ("volleyball", "basketball"):
+            c = self.composer(sport)
+            self.shot(c, "success", 80)
+            self.assertNotIn("apex", self.names(c))
+            self.assertIn("tag", self.names(c))  # The estimate label.
+            self.shot(c, "success", 118)
+            self.assertIn("apex", self.names(c))
+
+    def test_occlusion_hides_player_ball_and_actor(self) -> None:
+        c = self.composer()
+        image = self.shot(c, "cut", 474)
+        names = self.names(c)
+        self.assertIn("missing", names)
+        self.assertFalse([n for n in names if n.startswith("contact:")])
+        self.assertNotIn("legend:diamond", names)
+        self.assertFalse((image[990:1440] == c.colors["secondary"]).all(axis=2).any())
+        self.assertNotIn("Jo", [row for rows, *_ in c.sheet._text for row in rows])
+
+    def test_detail_identity(self) -> None:
+        c = self.composer()
+        for source in (213, 216, 219):  # Before, during and after the contact.
+            self.shot(c, "detail", source)
+            self.assertIn("leader:name", self.names(c))
+            self.assertTrue(c.sheet.contacts)
+            leader = next(i for i in c.sheet.items if i.name == "leader:name")
+            self.assertFalse(any(layout.crosses(leader.line, box) for box in c.sheet.contacts))
+
+        def unresolved(spec: dict) -> None:
+            spec["segments"][3].update(event="hidden-touch", src_start={"frame": 460})
+        c = self.composer(edit=unresolved)
+        frame = next(f for f in c.plan if f.segment.id == "detail")
+        self.shot(c, "detail", frame.source)
+        self.assertIn("missing", self.names(c))
+        self.assertFalse({"name", "leader:name"} & set(self.names(c)))
+
+        def other(spec: dict) -> None:
+            spec["segments"][3].update(event="second-contact", src_start={"frame": 250})
+            spec["segments"][3]["pane"] = {"view": "detail"}
+        c = self.composer(edit=other)
+        self.shot(c, "detail", 264)
+        rows = [row for rows, *_ in c.sheet._text for row in rows]
+        self.assertFalse([row for row in rows if "Jo" in row])  # A reviewed actor, but not an approved name.
+
+    def test_missing_depth(self) -> None:
+        c = self.composer(xyz=False)
+        self.assertEqual(c.shots[0].view, "board")
+        self.shot(c, "success", 72)
+        self.assertIn("tag", self.names(c))
+        self.assertEqual([f["segment"] for f in c.report()["fallbacks"]], ["success"])
+        with self.assertRaisesRegex(ConfigError, "no flight evidence"):
+            self.composer(xyz=False, edit=lambda spec: spec["portrait"].update(fallback="error"))
+
+    def test_every_language_fits_both_masks(self) -> None:
+        keys = {lang: set(read_yaml(DATA / "strings" / f"{lang}.yaml")["ui"]) for lang in LANGUAGES}
+        for lang in LANGUAGES:
+            self.assertEqual(keys[lang], keys["en"])
+
+            def localize(spec: dict) -> None:
+                spec["language"] = lang
+                for seg in spec["segments"]:
+                    if "instruction" in seg:
+                        seg["instruction"] = LONG[lang][:40 if lang in ("ja", "zh") else 80].strip()
+            for sport in ("volleyball", "basketball"):
+                c = self.composer(sport, edit=localize)
+                self.assertEqual([m.name for m in c.masks], ["reels", "linkedin"])
+                self.assertEqual(c.preflight((720, 1280)), [], (lang, sport))
+
+    def test_measured_scale_is_size_independent(self) -> None:
+        c = self.composer()
+        frame, blank = c.plan[1500], np.zeros((360, 640, 3), np.uint8)
+        boxes = []
+        for size in ((720, 1280), (1080, 1920)):
+            c.draw(frame, blank, size)
+            boxes.append([i.box for i in c.sheet.items])
+        np.testing.assert_allclose(*boxes, atol=12)
+
+    def test_state_distinguishes_slow_motion_and_earlier(self) -> None:
+        c = self.composer()
+        states = {c._state(f) for f in c.plan if f.segment.id == "slow"}
+        self.assertEqual(states, {c.ui("slomo")})  # Repeated native frames are not a hold.
+        self.assertEqual({c._state(f) for f in c.plan if f.segment.id == "freeze"}, {c.ui("freeze")})
+        c = self.composer(edit=lambda spec: spec["segments"][0].update(earlier=True))
+        self.assertEqual(c._state(c.plan[0]), c.ui("earlier"))
+
+    def test_spacing_needs_both_players(self) -> None:
+        c = self.composer(edit=lambda spec: spec["segments"][5]["pane"].update(spacing=["a", "b"]))
+        self.shot(c, "cut", 450)
+        self.assertIn("spacing", self.names(c))
+        self.shot(c, "cut", 474)
+        self.assertNotIn("spacing", self.names(c))
+
+    def test_custom_mask_is_enforced(self) -> None:
+        root, _ = self.jobs["volleyball", True]
+        mask = read_yaml(DATA / "masks.yaml")
+        mask["version"] = 7
+        mask["platforms"]["reels"]["blocked"] = [[0, 0.46, 1, 0.5]]
+        (root / "masks.yaml").write_text(yaml.safe_dump(mask))
+        c = self.composer(edit=lambda spec: spec["portrait"].update(masks="masks.yaml"))
+        problems = c.preflight((720, 1280))
+        self.assertEqual(c.report()["masks"], {"reels": 7, "linkedin": 7})
+        self.assertIn(("outside safe area", "title", "reels"), {(p["problem"], p["item"], p["other"]) for p in problems})
+
+
+class Layout(unittest.TestCase):
+    def test_negative_fixture_fails(self) -> None:
+        masks = layout.load_masks(("reels", "linkedin"))
+        item = layout.Item
+        bad = [item("low", (100, 1560, 400, 1620)), item("rail", (800, 1200, 1000, 1260)),
+               item("hands", (300, 1100, 500, 1150)), item("twin", (480, 1120, 600, 1180)),
+               item("leader:tip", (100, 1300, 700, 1300), True, ((100, 1300), (700, 1300))),
+               item("crossed", (350, 1280, 450, 1320))]
+        found = {(p["problem"], p["item"], p["other"]) for p in layout.audit(bad, [(290, 1090, 340, 1130)], masks)}
+        self.assertLessEqual({("outside safe area", "low", "reels"), ("outside safe area", "rail", "reels"),
+                              ("covers contact", "hands", ""), ("labels collide", "hands", "twin"),
+                              ("labels collide", "leader:tip", "crossed")}, found)
+        self.assertNotIn(("outside safe area", "low", "linkedin"), found)
+        self.assertEqual(layout.audit([item("fine", (100, 1000, 400, 1050))], [], masks), [])
+
+    def test_labels_move_then_simplify_then_flag(self) -> None:
+        sheet = layout.Sheet(np.zeros((1920, 1080, 3), np.uint8), {})
+        sheet.contacts = [(100, 100, 300, 200)]
+        moved = sheet.note("moved", "Text", [(120, 120), (120, 300)], 40, 200, (255, 255, 255))
+        self.assertEqual(moved[1], 300)
+        short = sheet.note("short", "A much longer label", [(310, 120)], 40, 600, (255, 255, 255))
+        self.assertLess(short[0], 400)
+        sheet.items.append(layout.Item("wall", (500, 400, 520, 500)))
+        simpler = sheet.note("simpler", "A much longer label", [(400, 420)], 40, 600, (255, 255, 255), simpler=("A",))
+        self.assertLess(simpler[2], 500)
+        sheet.note("stuck", "Text", [(120, 120)], 40, 200, (255, 255, 255))
+        self.assertIn("stuck", {p["item"] for p in layout.audit(sheet.items, sheet.contacts, ())
+                                if p["problem"] == "covers contact"})
+
+    def test_masks_are_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.yaml"
+            for safe in ([0.1, 0.1, 0.05, 0.9], [0, 0, 2, 1], None):
+                path.write_text(yaml.safe_dump(dict(version=1, platforms=dict(reels=dict(safe=safe)))))
+                with self.assertRaises(ConfigError):
+                    layout.load_masks(("reels",), path)
+
+
+class Aim(unittest.TestCase):
+    def test_fixed_until_action_leaves_then_smooth(self) -> None:
+        still = views.aim([[(300 + k % 5, 180)] for k in range(60)], (100, 100), (320, 180), 10)
+        self.assertEqual(len(set(still)), 1)
+        path = views.aim([[(k * 10, 180)] for k in range(60)], (100, 100), (320, 180), 10)
+        steps = [b[0] - a[0] for a, b in zip(path, path[1:])]
+        self.assertLessEqual(max(map(abs, steps)), 10.01)
+        self.assertEqual(views.aim([[], []], (100, 100), (320, 180), 10), [(320, 180)] * 2)
+        self.assertTrue(math.isfinite(views.aim([[(0, 0)], [], [(500, 0)]], (100, 100), (0, 0), 10)[1][0]))
+
+
+if __name__ == "__main__":
+    unittest.main()

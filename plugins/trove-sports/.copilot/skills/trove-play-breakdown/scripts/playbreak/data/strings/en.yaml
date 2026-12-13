@@ -18,6 +18,30 @@ ui:
   ball_up: "BALL  ^"
   net: NET
   diagram_note: "Positions approximate, read from the broadcast angle."
+  # Portrait coaching views.
+  flight_view: "ESTIMATED FLIGHT"
+  detail_view: "SAME INSTANT, CLOSE-UP"
+  drill_view: "DRILL"
+  estimated: "ESTIMATE"
+  observed: "tracked position"
+  ball_estimate: "ball, estimated"
+  suggested: "SUGGESTED"
+  suggested_route: "suggested route"
+  recommendation: "ADVICE"
+  practice: "PRACTICE IDEA"
+  earlier: "EARLIER PLAY"
+  hold: "PAUSED"
+  current: "THIS PLAY"
+  not_visible: "NOT VISIBLE"
+  no_depth: "NO DEPTH DATA"
+  unconfirmed: "PLAYER NOT CONFIRMED"
+  peak: "peak"
+  checklist_title: "NEXT GAME"
+  beat_team: "TEAM"
+  beat_player: "PLAYER"
+  beat_drill: "DRILL"
+  beat_cue: "NEXT GAME"
+  drill_target: "{target} good out of {reps}"
 voice:
   provider: edge            # edge (online) | offline (macOS/Windows) | mlx | kokoro | file
   roles:

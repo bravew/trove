@@ -21,9 +21,28 @@ from .config import ConfigError, Project, speaks
 from .kokoro import Kokoro
 from .mlx_voice import CustomVoice
 from .media import need
-from .timeline import _fake_words, clip_paths, clips_of
+from .timeline import Clip, _fake_words, clip_paths, clips_of
 
 PROVIDERS = ("edge", "offline", "say", "sapi", "mlx", "kokoro", "file")
+# A brisk reporter read for portrait shorts. MLX has no rate control and keeps its speaker's pace;
+# supplied files keep theirs.
+REPORTER = {"rate": "+18%", "pitch": "+2Hz", "say_rate": 205, "windows_rate": 2, "kokoro_speed": 1.12}
+
+
+def role_settings(proj: Project, name: str) -> dict:
+    """Configured role, with the portrait reporter style under any theme or project choice."""
+    role = (proj.voice.get("roles") or {}).get(name, {})
+    if getattr(proj, "portrait", None) is None:
+        return role
+    style = proj.voice.get("style", "reporter")
+    if style not in ("reporter", "neutral"):
+        raise ConfigError("voice.style must be reporter or neutral")
+    if style == "neutral":
+        return role
+    authored = set()
+    for layer in (proj.theme.get("voice"), proj.spec.get("voice")):
+        authored |= set(((layer or {}).get("roles") or {}).get(name) or {})
+    return {**role, **{k: v for k, v in REPORTER.items() if k not in authored}}
 
 
 def resolve_provider(provider: str) -> str:
@@ -187,35 +206,81 @@ def _fingerprint(stamp: dict, source: Path | None, words: Path | None) -> str:
     return digest.hexdigest()
 
 
+def sha256(path: Path) -> str:
+    with path.open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+class _Takes:
+    """Resolve the inputs and fingerprint of a take for one requested provider."""
+
+    def __init__(self, proj: Project, requested: str) -> None:
+        self.proj, self.requested = proj, requested
+        self.provider = provider = resolve_provider(requested)
+        if provider == "kokoro" and proj.language.replace("_", "-").split("-")[0].lower() not in ("en", "zh"):
+            raise ConfigError(f"this Kokoro model speaks English and Chinese only, not {proj.language!r}; "
+                              "use --provider offline, mlx or file")
+        self.model = _model_dir(proj, provider) if provider in ("mlx", "kokoro") else None
+        self.device = proj.voice.get("device", "metal" if provider == "mlx" else "cpu")
+        self.extra = {"language": proj.language} if provider in ("sapi", "mlx", "kokoro") else {}
+        if self.model is not None:
+            self.extra.update({"model": _model_stamp(self.model), "device": self.device})
+        self._native: list[str] | None = None
+
+    def resolve(self, clip: Clip) -> tuple[dict, Path | None, Path | None, str]:
+        """(role settings, supplied audio, supplied words, fingerprint)."""
+        role = role_settings(self.proj, clip.role)
+        if self.requested == "offline" and self.provider == "say":
+            # A fresh Mac may not have the language preset installed.
+            self._native = self._native or _mac_voices(self.proj.language)
+            role = {**role, "say_voice": _pick_mac_voice(self._native, role.get("say_voice"))}
+        audio, words = _external(self.proj, clip.id) if self.provider == "file" else (None, None)
+        stamp = _fingerprint({"version": 1, "provider": self.provider, "role": clip.role, "settings": role,
+                              "text": clip.text, **self.extra}, audio, words)
+        return role, audio, words, stamp
+
+
+def take(proj: Project, clip: Clip, cache: dict | None = None) -> dict:
+    """The sidecar of a take that still matches its script, settings, inputs and audio bytes.
+
+    Fingerprints use file contents, not paths, so a supplied-file job stays valid when moved.
+    """
+    dest, meta = clip_paths(proj, clip.id)
+    stale = ConfigError(f"voice clip '{clip.id}' missing or stale: run `playbreak voice` again")
+    if not dest.is_file() or not meta.is_file():
+        raise stale
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+        requested = data.get("requested") or data["provider"]
+    except (ValueError, KeyError, AttributeError) as exc:
+        raise stale from exc
+    if data.get("text") != clip.text or data.get("role") != clip.role:
+        raise stale
+    cache = {} if cache is None else cache
+    takes = cache.get(requested) or cache.setdefault(requested, _Takes(proj, requested))
+    if data.get("fingerprint") != takes.resolve(clip)[3] or data.get("audio_sha256") != sha256(dest):
+        raise stale
+    return data
+
+
 def generate(proj: Project, provider: str | None = None, force: bool = False) -> list[Path]:
-    requested = provider or proj.voice.get("provider", "edge")
-    provider = resolve_provider(requested)
-    if provider == "kokoro" and proj.language.replace("_", "-").split("-")[0].lower() not in ("en", "zh"):
-        raise ConfigError(f"this Kokoro model speaks English and Chinese only, not {proj.language!r}; "
-                          "use --provider offline, mlx or file")
-    model = _model_dir(proj, provider) if provider in ("mlx", "kokoro") else None
-    device = proj.voice.get("device", "metal" if provider == "mlx" else "cpu")
-    extra = {"language": proj.language} if provider in ("sapi", "mlx", "kokoro") else {}
-    if model is not None:
-        extra.update({"model": _model_stamp(model), "device": device})
+    takes = _Takes(proj, provider or proj.voice.get("provider", "edge"))
+    provider, model, device = takes.provider, takes.model, takes.device
     engine = None
     jobs = [clip for i, spec in enumerate(proj.spec.get("segments") or [], 1)
             for clip in clips_of(spec, str(spec.get("id") or f"seg{i:02d}"))]
     if len({clip.id for clip in jobs}) != len(jobs):
         raise ConfigError("duplicate voice clip id: check segment ids and call ids")
     outputs = []
-    native_voices = _mac_voices(proj.language) if jobs and requested == 'offline' and provider == 'say' else []
     for clip in jobs:
-        role = (proj.voice.get("roles") or {}).get(clip.role, {})
-        if native_voices:  # a fresh Mac may not have the language preset installed
-            role = {**role, 'say_voice': _pick_mac_voice(native_voices, role.get('say_voice'))}
-        audio, words_path = _external(proj, clip.id) if provider == "file" else (None, None)
-        stamp = _fingerprint({"version": 1, "provider": provider, "role": clip.role, "settings": role,
-                              "text": clip.text, **extra}, audio, words_path)
+        role, audio, words_path, stamp = takes.resolve(clip)
         dest, meta = clip_paths(proj, clip.id)
         if not force and dest.is_file() and dest.stat().st_size and meta.is_file():
             try:
-                if json.loads(meta.read_text(encoding="utf-8")).get("fingerprint") == stamp:
+                saved = json.loads(meta.read_text(encoding="utf-8"))
+                # Portrait plans also verify the audio bytes; refresh sidecars that cannot be verified.
+                if saved.get("fingerprint") == stamp and (getattr(proj, "portrait", None) is None
+                                                          or saved.get("audio_sha256") == sha256(dest)):
                     outputs.append(dest)
                     continue
             except (ValueError, AttributeError):
@@ -254,7 +319,8 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
                 words = _fake_words(clip.text, duration)
             speech_end = min(duration, max(w["t"] + w["d"] for w in words)) if words else duration
             data = {"provider": provider, "role": clip.role, "text": clip.text, "timing": timing,
-                    "duration": duration, "speech_end": speech_end, "words": words, "fingerprint": stamp}
+                    "duration": duration, "speech_end": speech_end, "words": words, "fingerprint": stamp,
+                    "requested": takes.requested, "audio_sha256": sha256(mp3)}
             sidecar = root / "speech.json"
             sidecar.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             mp3.replace(dest)

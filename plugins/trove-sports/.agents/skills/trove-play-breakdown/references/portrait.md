@@ -1,0 +1,107 @@
+# Portrait coaching shorts (`portrait-coach`)
+
+Opt into `output.profile: portrait-coach` only when the user asks for a vertical (9:16) coaching breakdown or synchronized stacked technique comparison. Ordinary sports analysis stays landscape (`broadcast-pro`, 16:9). Plain vertical resizing, trimming or re-encoding without coaching analysis routes to `trove-ffmpeg` or `trove-video-edit`.
+
+Start from [the fictional volleyball portrait example](examples/portrait-coaching.yaml) or [the no-XYZ basketball variant](examples/portrait-coaching-no-xyz.yaml). Replace every time, track, event and script line with evidence from the user's recording.
+
+## Clean source and optional evidence
+
+1. **Prefer clean original footage.** Avoid footage with burned-in captions or scoreboards when clean camera video is available. Flag burned-in overlays or visible jersey/scoreboard names (`embedded_names: true` on the affected segment) for human review; do not automate caption patching.
+2. **Require zero-based CFR input.** Both panes and audio share one frame schedule. Variable-rate or shifted-timestamp recordings are rejected before encoding; transcode to CFR first if needed.
+3. **Reuse reviewed analysis when available.** Point `portrait.evidence` to a local JSON manifest (`evidence.json`). See [tracking](tracking.md#imported-evidence-bundles-portrait-coach) for track columns, units, axes, calibration suppression and gaps. Without a bundle, seeded tracking and native close-ups still work.
+4. **Never attribute by proximity.** Only a ledger entry with `review: confirmed` names an actor or keeps non-neutral wording. Candidate, uncertain or occluded contacts keep `actor: null` and neutral text (for example, *"Two players converge behind the screen; the contact is hidden, so the actor remains unconfirmed"*).
+5. **Degrade missing depth visibly.** Single-camera estimates cannot prove exact clearance. When no `flight` XYZ track exists, `portrait.fallback` (`board`, `detail`, or `error`) replaces requested `flight` views with the 2D board or close-up and stamps `NO DEPTH DATA` on screen.
+
+## Optional model-assisted candidate proposals
+
+The full workflow runs locally without an API key, network access or any particular model. If a host offers a video or audio understanding tool (such as frame-window inspection) to propose candidate intervals:
+
+- **Ask permission first.** Obtain explicit user approval before transmitting any frames, crops or audio clips to an external service, state what will be sent, and offer the local `playbreak probe` path.
+- **Keep proposals unconfirmed.** Record proposals in a host-neutral candidate packet (`state: "candidate"`, `actor: null`); see [the example candidate packet](examples/candidate-packet.json).
+- **Verify on native frames locally.** Run `playbreak probe JOB zoom` on every proposed window before writing `evidence.json`. Model output must never set `review: confirmed` automatically. Keep abstentions explicit when frames are occluded or inconclusive.
+
+## Profile schema and stacked layout
+
+```yaml
+output:
+  profile: portrait-coach
+  size: 1080x1920            # 720x1280 or 1080x1920 only
+  fps: 30                    # integer or rational string, e.g. '30000/1001'
+  codec: h264                # H.264 required for social SDR delivery
+portrait:
+  version: 1
+  frames: 1800               # exact output frame budget (60s @ 30 fps -> 2,880,000 samples/ch)
+  platforms: [reels, linkedin]
+  evidence: evidence.json    # optional job-relative manifest
+  masks: masks.yaml          # optional custom normalized Reels/LinkedIn mask file
+  fallback: board            # board | detail | error when flight XYZ is absent
+  focus: a                   # only subject whose aliases may appear in text/speech
+  names: {a: [Sam], b: [Jo]}
+  mentions: 1                # spoken focus-name cap (mirrored captions do not double-count)
+  approved: false            # set true only after the user approves the exact script
+  srt: true                  # emit paired .srt beside final.mp4
+```
+
+At 1080×1920 the stacked canvas allocates `[0, 800)` to full-bleed native footage, `[800, 884)` to highlighted captions, `[884, 990)` to the analysis header and state/estimate tag, and `[990, 1920)` to the lower analysis pane (no progress bar). Both panes read one `Frame` per output index, pinning confirmed contacts to their original native frames across speed changes, freezes and cuts.
+
+Landscape-only segment keys (`overlays`, `diagram`, `transition`, `view`, `zoom`, `enhance`) are rejected under `portrait-coach`. Each portrait segment sets `type` (`live`, `breakdown`, or `footage`), one timing source (`freeze`, `time`, or `src_start` with optional `speed`), optional `crop: [x, y]`, optional `earlier: true` (labels an earlier comparison `EARLIER PLAY`), optional `event`, and `pane`:
+
+| `pane.view` | Purpose | Key options |
+| --- | --- | --- |
+| `board` | Moving 2D court, observed trails, contact order, optional suggested route | `route: [[l, w], ...]`, `spacing: [id1, id2]` |
+| `flight` | Perspective 3D court, ground trace, net/divider, height scale, per-flight apex | `angle: angled \| side`; marked `ESTIMATE`; falls back if depth missing |
+| `detail` | Zoomed native close-up of the same instant; protects hands/ball at contact | `subject: id`, `zoom: 1..6`; hides marker if unconfirmed or occluded |
+| `drill` | Labelled animated pair drill with repetitions and target | Required with `beat: drill`, `route`, `instruction`, `reps`, `target` |
+| `checklist` | Four-part closing checklist held at least 3 seconds | Required with `beat: cue`, `instruction`, optional `hold: true` |
+
+## Coaching close, budget fitting and names
+
+- **Reserve the outcome and close.** Narrated shorts require one `beat: outcome` (observed result) and finish with `beat: team`, `player`, `drill`, `cue` in order. Keep observed play separate from recommendations.
+- **Approve the script before voicing.** Show the user the exact narration and closing checklist first; set `portrait.approved: true` only after acceptance.
+- **Fit whole phrases without cutting speech.** Mark lower-priority extra replays `optional: true` with integer `priority` (higher kept first). Unused frames are absorbed by a frozen segment with `hold: true` (or a frozen `cue` after a drop). If required speech exceeds `portrait.frames`, `playbreak` reports the exact deficit and stops—request a shorter script instead of truncating or accelerating takes.
+- **Enforce the name budget.** Only `portrait.focus` aliases may appear in narration, labels, captions or SRT, up to `portrait.mentions` spoken times (default 1). Segments citing an event may name the focus player only when that event is confirmed as theirs (closing recommendations are exempt). See [audio](audio.md#portrait-coaching-shorts) for reporter pacing, timing sources (`provider`, `supplied`, `estimated`) and −14 LUFS / −1 dBTP mastering.
+
+## Commands (verified against `playbreak --help`)
+
+Run through the installed skill's uv project (`SKILL` is the directory containing `SKILL.md`):
+
+```bash
+# Offline synthetic runnable example (volleyball with reviewed tracks, or --sport basketball --no-xyz)
+uv run --project "$SKILL/scripts" python -m playbreak.fixture JOB
+uv run --project "$SKILL/scripts" python -m playbreak.fixture JOB_NO_XYZ --sport basketball --no-xyz
+
+# Preflight evidence, names, budget, CFR timestamps and nested pane layout
+uv run --project "$SKILL/scripts" playbreak check JOB
+
+# Synthesize or ingest speech (requires portrait.approved: true for narrated jobs)
+uv run --project "$SKILL/scripts" playbreak voice JOB                 # --provider offline | file | mlx | kokoro
+
+# Still previews + Reels/LinkedIn masked sheets, then voiced 720x1280 motion preview on the same frame plan
+uv run --project "$SKILL/scripts" playbreak preview JOB
+uv run --project "$SKILL/scripts" playbreak preview JOB --motion --quality draft
+
+# Full build: voice -> render (build/video-silent.mp4) -> mix (build/final.mp4 + .srt) -> numeric QA
+uv run --project "$SKILL/scripts" playbreak build JOB                 # add --encoder libx264 --hwaccel none for CPU-only
+
+# Stepwise render / mix / QA (pass --preview build/preview.mp4 to verify preview-to-final geometry)
+uv run --project "$SKILL/scripts" playbreak render JOB --size 1080x1920 --fps 30
+uv run --project "$SKILL/scripts" playbreak mix JOB
+uv run --project "$SKILL/scripts" playbreak qa JOB --preview build/preview.mp4
+```
+
+Use hardware acceleration by default (`playbreak doctor` reports working encoders); fall back to `--encoder libx264 --hwaccel none` when hardware fails or the user asks for CPU-only.
+
+## Silent diagnostic override
+
+Only when the user explicitly requests a silent portrait diagnostic:
+
+1. Set `delivery: {narration: false}` in `project.yaml` and remove `vo`/`calls` from all segments.
+2. Run `playbreak build JOB`. Output lands at `build/diagnostic-silent.mp4` (never `build/final.mp4`), with verified digital silence in both channels and `status: "diagnostic"` in `build/manifest.json`.
+3. State what remains required for publication: approved narration, `delivery.narration: true`, voiced motion preview, narrated `build/final.mp4` mastered to −14 LUFS / −1 dBTP with captions/SRT, and human review.
+
+## Delivery handoff and independent reviews
+
+- `build/video-silent.mp4` is an **intermediate** silent render (recorded under `intermediate` in `build/manifest.json`), never the final deliverable.
+- `build/final.mp4` is the **sole final** for a successful narrated run. On a failed rerun, previous deliverables are moved to `.stale` (`build/final.stale.mp4`, `build/final.stale.srt`) and `build/manifest.json` records `status: "failed"`. On a QA rejection, the failing output is renamed `.rejected` unless `--keep-rejected` is passed.
+- `qa/report.json` verifies decode, H.264/yuv420p SDR, exact frame count, zero-based CFR timestamps, BT.709 metadata and flat-patch RGB pixel conversion, upper/lower pane sync on moving transitions, label visibility, layout audit across Reels and LinkedIn masks, preview-to-final geometry, 48 kHz stereo presentation sample count (accounting for AAC priming/padding), integrated loudness, true peak, both audio channels, active speech vs intended mix/reference correlation, silent windows by energy, unintended silence, and independent caption counts (burned, separate `.srt`, embedded tracks).
+- Open `qa/contact-sheet.jpg`, `qa/contact-sheet-reels.jpg`, `qa/contact-sheet-linkedin.jpg`, and play `build/final.mp4` across cuts, contacts, drill and ending. Report `build/final.mp4`, `build/final.srt`, `build/manifest.json`, `qa/report.json`, exact frame/sample counts, codec, loudness/peak, caption status, mask versions, and keep the four human review gates (`visual`, `listening`, `device`, `independent`) explicitly separate from numeric QA.

@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "note": "Host-neutral example candidate packet from a video or audio understanding model. Never auto-confirm a candidate or assign an actor without checking native frames locally. Works without any model or API key via local playbreak probe.",
+  "permission_required": "Obtain explicit user permission before transmitting any frames, crops, or audio clips to a hosted model or external service. Minimize the requested time range and offer the fully local path first.",
+  "source": {
+    "file": "source.mp4",
+    "fps": "60000/1001",
+    "frames": 600
+  },
+  "requested_windows": [
+    {
+      "start_s": 1.0,
+      "end_s": 1.6,
+      "purpose": "inspect earlier successful touch"
+    },
+    {
+      "start_s": 3.4,
+      "end_s": 4.6,
+      "purpose": "inspect decisive two-touch sequence"
+    },
+    {
+      "start_s": 7.6,
+      "end_s": 8.4,
+      "purpose": "check occluded contact after camera cut"
+    }
+  ],
+  "candidates": [
+    {
+      "start_s": 1.15,
+      "end_s": 1.30,
+      "returned_t_s": 1.2012,
+      "hypothesis": "possible controlled touch into open space",
+      "actor": null,
+      "state": "candidate",
+      "coverage": "full",
+      "local_verification": {
+        "command": "playbreak probe JOB zoom --start 1.1 --end 1.35 --step 0.05",
+        "native_frame": 72,
+        "decision": "confirmed",
+        "reviewed_actor": "b",
+        "reviewed_evidence": "Visible hand contact on native frame 72"
+      }
+    },
+    {
+      "start_s": 3.50,
+      "end_s": 3.70,
+      "returned_t_s": 3.6036,
+      "hypothesis": "possible first contact by nearest player",
+      "actor": null,
+      "state": "candidate",
+      "coverage": "full",
+      "local_verification": {
+        "command": "playbreak probe JOB zoom --start 3.5 --end 3.7 --step 0.033",
+        "native_frame": 216,
+        "decision": "confirmed",
+        "reviewed_actor": "a",
+        "reviewed_evidence": "Visible hand contact on native frame 216; verified visually, not by proximity"
+      }
+    },
+    {
+      "start_s": 7.80,
+      "end_s": 8.05,
+      "returned_t_s": 7.9079,
+      "hypothesis": "possible save while two players converge",
+      "actor": null,
+      "state": "candidate",
+      "coverage": "partial",
+      "abstention_reason": "Two players overlap behind an occlusion; proximity on the tactical board cannot identify who touched the ball.",
+      "local_verification": {
+        "command": "playbreak probe JOB zoom --start 7.8 --end 8.05 --step 0.033",
+        "native_frame": 474,
+        "decision": "uncertain",
+        "reviewed_actor": null,
+        "reviewed_evidence": "Ball and player occluded on native frame 474",
+        "neutral_wording": "Two players converge behind the screen; the contact is hidden, so the actor remains unconfirmed."
+      }
+    }
+  ]
+}

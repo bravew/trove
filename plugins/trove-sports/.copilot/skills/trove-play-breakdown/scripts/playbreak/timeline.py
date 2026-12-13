@@ -14,6 +14,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 from .config import ConfigError, Project
 
@@ -208,6 +209,8 @@ def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tu
         proj.source_duration = None  # Render/probe will report an unreadable source with full context.
     segs, t0, chap = [], 0.0, 0
     frames = 0
+    elapsed = Fraction()
+    portrait = getattr(proj, 'portrait', None)
     seen = set()
     clip_ids = set()
     for i, spec in enumerate(specs):
@@ -286,13 +289,22 @@ def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tu
                           float(spec.get("min_duration", 2.0)))
         if not math_ok(seg.dur) or seg.dur <= 0:
             raise ConfigError(f"segment '{sid}': duration must be finite and positive")
-        seg.dur = round(seg.dur, 3)
-        if frame_grid:
-            count = max(1, math.ceil(seg.dur * frame_grid - 0.05))
-            seg.dur, seg.start = count / frame_grid, frames / frame_grid
-            frames += count
+        if portrait and frame_grid:
+            elapsed += Fraction(str(seg.dur))
+            end = round(elapsed * portrait.fps)
+            if end <= frames:
+                raise ConfigError(f'segments[{i}].duration leaves no output frame')
+            seg.dur, seg.start = float((end - frames) / portrait.fps), float(frames / portrait.fps)
+            frames = end
+        else:
+            seg.dur = round(seg.dur, 3)
+            if frame_grid:
+                count = max(1, math.ceil(seg.dur * frame_grid - 0.05))
+                seg.dur, seg.start = count / frame_grid, frames / frame_grid
+                frames += count
         for c in seg.clips:
-            if c.id in measured and c.end > seg.dur + 0.002:
+            # The portrait planner reserves full measured takes before dropping optional phrases.
+            if not portrait and c.id in measured and c.end > seg.dur + 0.002:
                 raise ConfigError(f"voice clip '{c.id}' ends at {c.end:.2f}s, past segment end {seg.dur:.2f}s; extend or shorten it")
         if raw_time:
             keys = [(seg.cue(tk), _src_value(sv, fps)) for tk, sv in raw_time]
