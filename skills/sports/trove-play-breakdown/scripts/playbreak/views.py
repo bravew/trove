@@ -663,6 +663,7 @@ class Composer:
 
     def preflight(self, size: tuple[int, int]) -> list[dict]:
         """Measure the layout ten times a second and at every sample, without decoding video."""
+        self.problems.clear()
         blank = np.zeros((self.native[1], self.native[0], 3), np.uint8)
         for i in sorted({*self.samples(), *range(0, len(self.plan), max(1, round(self.settings.fps / 10)))}):
             self.draw(self.plan[i], blank, size)

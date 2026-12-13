@@ -15,7 +15,8 @@ from .timeline import FOOTAGE, Segment, clip_paths, total
 
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 # Social mastering. AAC can overshoot the limiter, so the encode aims below the delivered ceiling.
-PORTRAIT_AUDIO = {"target_lufs": -14, "true_peak": -1.0, "aac_headroom": 1.0}
+# Stacked shots change on hard cuts, so there is no transition for a whoosh to accompany.
+PORTRAIT_AUDIO = {"target_lufs": -14, "true_peak": -1.0, "aac_headroom": 1.0, "whoosh": 0}
 
 
 def audio_settings(proj: Project) -> dict:

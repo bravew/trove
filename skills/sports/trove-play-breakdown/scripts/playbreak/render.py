@@ -718,6 +718,7 @@ def encode(renderer: Renderer | StackedRenderer, out: Path, encoder: str, fps: f
             args[i] = filters + ',' + args[i]
         else:
             args = ['-vf', filters, *args]
+        args = [*args, '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
     cmd = [need("ffmpeg"), "-v", "error", "-y", *encoder_pre(encoder), "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-video_size", f"{w}x{h}", "-framerate", rate, "-i", "-", "-an",
            *args, "-movflags", "+faststart", str(out)]
@@ -725,7 +726,8 @@ def encode(renderer: Renderer | StackedRenderer, out: Path, encoder: str, fps: f
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=log)
         try:
             try:
-                for i in frames if frames is not None else range(frame_count(renderer.segs, fps)):
+                count = len(renderer.frames) if isinstance(renderer, StackedRenderer) else frame_count(renderer.segs, fps)
+                for i in frames if frames is not None else range(count):
                     proc.stdin.write(renderer.frame(i / fps).convert("RGB").tobytes())
                 proc.stdin.close()
             except BrokenPipeError:

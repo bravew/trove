@@ -8,6 +8,9 @@ from .mix import audio_settings, voice_gain
 from .timeline import clips_of, job_id
 from .track import Track
 
+# Landscape fields the stacked view never draws. Accepting them would lose content silently.
+_LANDSCAPE_ONLY = ("overlays", "diagram", "transition", "view", "zoom", "enhance")
+
 
 def storyboard(proj: Project) -> None:
     """Validate portrait-specific editorial structure before requesting speech."""
@@ -27,6 +30,9 @@ def storyboard(proj: Project) -> None:
         seen.add(job_id(sid))
         if seg.get('type', 'breakdown') not in ('live', 'breakdown', 'footage'):
             raise ConfigError(f'{key}.type must show native footage')
+        unused = [name for name in _LANDSCAPE_ONLY if name in seg]
+        if unused:
+            raise ConfigError(f'{key}.{unused[0]} is a landscape field; portrait-coach uses pane and crop')
         if ('freeze' in seg and any(k in seg for k in ('time', 'src_start', 'speed'))
                 or 'time' in seg and any(k in seg for k in ('src_start', 'speed'))):
             raise ConfigError(f'{key}.time: choose freeze, time, or src_start with speed')
@@ -85,7 +91,14 @@ def validate(proj: Project) -> None:
         raise ConfigError("project needs segments; init creates a draft, not a finished breakdown")
     if proj.portrait:
         storyboard(proj)
-        raise ConfigError('output.profile: portrait delivery is not yet enabled')
+        cfg = audio_settings(proj)
+        for i, spec in enumerate(specs):
+            calls = spec.get("calls") or []
+            for clip in clips_of(spec, spec["id"]):
+                entry = spec.get("vo") if clip.id == spec["id"] else calls[int(clip.id.rsplit(".", 1)[1]) - 1]
+                if not voice_gain(cfg, entry, clip.id):
+                    raise ConfigError(f"segments[{i}]: voice clip '{clip.id}' has no audible gain")
+        return
     if settings.get("narration", True):
         clips = [clips_of(spec, str(spec.get("id") or f"seg{i:02d}"))
                  for i, spec in enumerate(specs, 1)]

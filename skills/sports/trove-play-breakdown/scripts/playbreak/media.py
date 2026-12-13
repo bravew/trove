@@ -10,10 +10,12 @@ from __future__ import annotations
 import functools
 import json
 import math
+import os
 import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -47,14 +49,32 @@ class MediaInfo:
         return s, (DESIGN_W - self.width * s) / 2, (DESIGN_H - self.height * s) / 2
 
 
-@functools.lru_cache(maxsize=16)
 def probe(path: str) -> MediaInfo:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return _probe(path, 0, 0)  # Let ffprobe report the unreadable path.
+    return _probe(path, stat.st_size, stat.st_mtime_ns)
+
+
+def streams(path: Path) -> list[dict]:
+    """Every container stream as ffprobe reports it."""
+    return _ffprobe(str(path))["streams"]
+
+
+def _ffprobe(path: str) -> dict:
     need("ffprobe")
     out = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", path],
                          capture_output=True, text=True)
     if out.returncode:
         raise ConfigError(f"ffprobe could not read {path}: {out.stderr.strip()[:300]}")
-    d = json.loads(out.stdout)
+    return json.loads(out.stdout)
+
+
+@functools.lru_cache(maxsize=16)
+def _probe(path: str, size: int, modified: int) -> MediaInfo:
+    """Cached by content stamp, because a run rewrites files it has already read."""
+    d = _ffprobe(path)
     v = next((s for s in d["streams"] if s.get("codec_type") == "video"), None)
     if not v:
         raise ConfigError(f"{path} has no video stream")
@@ -165,9 +185,10 @@ def encoder_args(enc: str, width: int, height: int, fps: float, quality: str = "
     if enc.endswith("_vaapi"):
         return ["-vf", "format=nv12,hwupload", "-c:v", enc, "-qp", "20" if quality == "high" else "26", *tag]
     crf = {"draft": "26", "standard": "21", "high": "18"}.get(quality, "18")
+    preset = "veryfast" if quality == "draft" else "medium"
     if enc == "libx265":
-        return ["-c:v", "libx265", "-preset", "medium", "-crf", crf, "-pix_fmt", "yuv420p", *tag]
-    return ["-c:v", "libx264", "-preset", "medium", "-crf", crf, "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libx265", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", *tag]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p"]
 
 
 def encoder_pre(enc: str) -> list[str]:

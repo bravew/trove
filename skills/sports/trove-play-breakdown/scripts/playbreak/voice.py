@@ -206,7 +206,7 @@ def _fingerprint(stamp: dict, source: Path | None, words: Path | None) -> str:
     return digest.hexdigest()
 
 
-def _sha256(path: Path) -> str:
+def sha256(path: Path) -> str:
     with path.open("rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
 
@@ -258,7 +258,7 @@ def take(proj: Project, clip: Clip, cache: dict | None = None) -> dict:
         raise stale
     cache = {} if cache is None else cache
     takes = cache.get(requested) or cache.setdefault(requested, _Takes(proj, requested))
-    if data.get("fingerprint") != takes.resolve(clip)[3] or data.get("audio_sha256") != _sha256(dest):
+    if data.get("fingerprint") != takes.resolve(clip)[3] or data.get("audio_sha256") != sha256(dest):
         raise stale
     return data
 
@@ -280,7 +280,7 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
                 saved = json.loads(meta.read_text(encoding="utf-8"))
                 # Portrait plans also verify the audio bytes; refresh sidecars that cannot be verified.
                 if saved.get("fingerprint") == stamp and (getattr(proj, "portrait", None) is None
-                                                          or saved.get("audio_sha256") == _sha256(dest)):
+                                                          or saved.get("audio_sha256") == sha256(dest)):
                     outputs.append(dest)
                     continue
             except (ValueError, AttributeError):
@@ -320,7 +320,7 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
             speech_end = min(duration, max(w["t"] + w["d"] for w in words)) if words else duration
             data = {"provider": provider, "role": clip.role, "text": clip.text, "timing": timing,
                     "duration": duration, "speech_end": speech_end, "words": words, "fingerprint": stamp,
-                    "requested": takes.requested, "audio_sha256": _sha256(mp3)}
+                    "requested": takes.requested, "audio_sha256": sha256(mp3)}
             sidecar = root / "speech.json"
             sidecar.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             mp3.replace(dest)
