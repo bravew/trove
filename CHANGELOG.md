@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.13] - 2026-12-13
+
+### What's Changed
+* build(deps): bump actions/setup-node from 6.0.0 to 7.2.0 by @dependabot[bot] in https://github.com/bravew/trove/pull/83
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.10...v2026.12.13
+
 ## [2026.12.10] - 2026-12-10
 
 ### What's Changed
