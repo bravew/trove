@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.13.1] - 2026-12-13
+
+### What's Changed
+* build(deps): bump astral-sh/setup-uv from 10.4.1 to 10.4.2 by @dependabot[bot] in https://github.com/bravew/trove/pull/84
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.13...v2026.12.13.1
+
 ## [2026.12.13] - 2026-12-13
 
 ### What's Changed
