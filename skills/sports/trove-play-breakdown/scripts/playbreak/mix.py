@@ -10,20 +10,30 @@ from pathlib import Path
 
 from .config import ConfigError, Project
 from .media import need, probe
+from .portrait import sample
 from .timeline import FOOTAGE, Segment, clip_paths, total
 
 STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
+# Social mastering. AAC can overshoot the limiter, so the encode aims below the delivered ceiling.
+PORTRAIT_AUDIO = {"target_lufs": -14, "true_peak": -1.0, "aac_headroom": 1.0}
 
 
 def audio_settings(proj: Project) -> dict:
-    cfg = {**proj.theme.get("audio", {}), **(proj.spec.get("audio") or {})}
+    cfg = dict(proj.theme.get("audio", {}))
+    if getattr(proj, "portrait", None):
+        # The profile outranks the theme preset; the project's own settings outrank the profile.
+        cfg.update(PORTRAIT_AUDIO)
+        cfg.update((proj.spec.get("theme_overrides") or {}).get("audio") or {})
+    cfg.update(proj.spec.get("audio") or {})
     values = {k: float(cfg.get(k, v)) for k, v in {"target_lufs": -16, "true_peak": -1.5, "vo_gain": 1,
               "live_bed": 0.55, "replay_bed": 0, "room_tone": 0, "whoosh": 0.35, "intro_hit": 0.6,
-              "duck_threshold": 0.06, "duck_ratio": 5}.items()}
+              "duck_threshold": 0.06, "duck_ratio": 5, "aac_headroom": 0}.items()}
     if not all(math.isfinite(x) for x in values.values()):
         raise ConfigError("audio levels must be finite")
     if not -70 <= values["target_lufs"] <= -5 or not -9 <= values["true_peak"] <= 0:
         raise ConfigError("audio.target_lufs must be -70..-5; audio.true_peak must be -9..0")
+    if not 0 <= values["aac_headroom"] <= 3 or values["true_peak"] - values["aac_headroom"] < -9:
+        raise ConfigError("audio.aac_headroom must be 0..3 and leave true_peak minus headroom at -9 or above")
     if any(values[k] < 0 for k in ("vo_gain", "live_bed", "replay_bed", "room_tone", "whoosh", "intro_hit")):
         raise ConfigError("audio gain controls must not be negative")
     if not 0.000976563 <= values["duck_threshold"] <= 1 or not 1 <= values["duck_ratio"] <= 20:
@@ -97,6 +107,16 @@ def _bus(graph: list[str], names: list[str], output: str, duration: float, *, fi
     return output
 
 
+def _bounds(proj: Project, seg: Segment) -> tuple[float, float]:
+    """Segment start and length in seconds; portrait snaps both to absolute 48 kHz frame boundaries."""
+    portrait = getattr(proj, "portrait", None)
+    if not portrait:
+        return seg.start, seg.dur
+    first = sample(round(seg.start * portrait.fps), portrait.fps)
+    end = sample(round((seg.start + seg.dur) * portrait.fps), portrait.fps)
+    return first / 48000, (end - first) / 48000
+
+
 def voice_gain(cfg: dict, spec: dict | str | None, clip_id: str) -> float:
     """Effective commentary gain shared by delivery checks and the mixer."""
     gain = cfg["vo_gain"] * float(spec.get("gain", 1) if isinstance(spec, dict) else 1)
@@ -120,6 +140,7 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
         return index
 
     for seg in segs:
+        begin, length = _bounds(proj, seg)
         calls = seg.spec.get("calls") or []
         for cl in seg.clips:
             spec = seg.spec.get("vo") if cl.id == seg.id else calls[int(cl.id.rsplit(".", 1)[1]) - 1]
@@ -129,8 +150,8 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
             audio, _ = clip_paths(proj, cl.id)
             index = add_input(audio)
             out = f"v{index}"
-            graph.append(f"[{index}:a:0]{STEREO},asetpts=PTS-STARTPTS,atrim=duration={max(0.001, seg.dur - cl.at):.6f},"
-                         f"volume={gain:.6f},{_delay(seg.start + cl.at)}[{out}]")
+            graph.append(f"[{index}:a:0]{STEREO},asetpts=PTS-STARTPTS,atrim=duration={max(0.001, length - cl.at):.6f},"
+                         f"volume={gain:.6f},{_delay(begin + cl.at)}[{out}]")
             voices.append(out)
     windows = []
     room = []
@@ -147,9 +168,9 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
                 rate = (v - u) / (b - a)
                 # No arbitrary repeated fragments on a hold. A separately filtered bed handles room tone.
                 if gain and 0.05 <= abs(rate) <= 32 and min(u, v) < src.duration:
-                    windows.append((seg.start + a, b - a, min(u, v), min(src.duration, max(u, v)), rate, gain))
+                    windows.append((_bounds(proj, seg)[0] + a, b - a, min(u, v), min(src.duration, max(u, v)), rate, gain))
             if ambience and (length := _room_length(seg)) > 0:
-                room.append((seg.start, length, ambience))
+                room.append((_bounds(proj, seg)[0], length, ambience))
         if windows:
             origin = max(0.0, min(w[2] for w in windows) - 1.0) if seek_source else 0.0
             index = add_input(proj.source, seek=origin)
@@ -183,12 +204,13 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
             length = float((override or {}).get("duration", defaults.get("duration", 0.5))) if not isinstance(override, str) else float(defaults.get("duration", 0.5))
             if transition == "cut" or length <= 0:
                 continue
-            length = min(length, 0.8, seg.start * 2)
+            begin = _bounds(proj, seg)[0]
+            length = min(length, 0.8, begin * 2)
             half = length / 2
             name = f"whoosh{i}"
             graph.append(f"anoisesrc=d={length:.6f}:c=pink:r=48000:a=0.24:seed={1969 + i},highpass=f=310,lowpass=f=4400,"
                          f"afade=t=in:d={half:.6f},afade=t=out:st={half:.6f}:d={half:.6f},{STEREO},"
-                         f"volume={cfg['whoosh']},{_delay(seg.start - half)}[{name}]")
+                         f"volume={cfg['whoosh']},{_delay(begin - half)}[{name}]")
             effects.append(name)
     if cfg["intro_hit"] and segs[0].type == "title":
         graph.append(f"sine=f=56:d=0.85:r=48000,afade=t=in:d=0.035,afade=t=out:st=0.045:d=0.805,{STEREO},"
@@ -211,7 +233,7 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
 
 def master(ffmpeg: str, audio: list[str], video: Path, out: Path, cfg: dict, duration: float) -> Path:
     """Two-pass loudness on `audio` (FFmpeg input arguments), then mux it beside the copied video."""
-    target, peak = cfg["target_lufs"], cfg["true_peak"]
+    target, peak = cfg["target_lufs"], cfg["true_peak"] - cfg.get("aac_headroom", 0)
     log = _run([ffmpeg, "-nostdin", "-hide_banner", "-v", "info", *audio, "-map", "0:a:0",
                 "-af", f"loudnorm=I={target}:TP={peak}:LRA=11:print_format=json", "-f", "null", "-"])
     levels = _levels(log)
@@ -233,6 +255,27 @@ def master(ffmpeg: str, audio: list[str], video: Path, out: Path, cfg: dict, dur
     return out
 
 
+def premix(proj: Project, segs: list[Segment], duration: float, path: Path) -> None:
+    """Render the intended mix, before mastering, as a stereo 48 kHz float WAV for delivery and QA.
+
+    A portrait file holds exactly round(duration * 48000) samples per channel, and a silent
+    portrait diagnostic is digital silence: no speech, venue sound or effects.
+    """
+    portrait = getattr(proj, "portrait", None)
+    if portrait and not portrait.narration:
+        inputs, graph = [], f"anullsrc=r=48000:cl=stereo:d={duration:.8f},{STEREO}[premix]"
+    else:
+        inputs, graph = build_graph(proj, segs, duration, audio_settings(proj))
+    output = "premix"
+    if portrait:
+        samples = round(duration * 48000)
+        graph += f";[premix]apad=whole_len={samples},atrim=end_sample={samples}[exact]"
+        output = "exact"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _run([need("ffmpeg"), "-nostdin", "-v", "error", "-y", *inputs, "-filter_complex", graph,
+          "-map", f"[{output}]", "-ar", "48000", "-c:a", "pcm_f32le", str(path)])
+
+
 def mix(proj: Project, segs: list[Segment], video: Path | None = None, output: Path | None = None) -> Path:
     video = video or proj.path("build", "video-silent.mp4")
     out = output or proj.path("build", "final.mp4")
@@ -240,15 +283,19 @@ def mix(proj: Project, segs: list[Segment], video: Path | None = None, output: P
         raise ConfigError("mix output must differ from the source and silent render")
     info = probe(str(video))
     duration = info.frames / info.fps
-    if abs(total(segs) - duration) > 1 / info.fps + 0.012:
+    portrait = getattr(proj, "portrait", None)
+    if portrait:
+        if (info.frames != portrait.frames or abs(info.fps - float(portrait.fps)) > 0.01
+                or round(total(segs) * portrait.fps) != portrait.frames):
+            raise ConfigError(f"silent render and timeline must both hold {portrait.frames} frames at "
+                              f"{portrait.fps} fps; plan and render again")
+        duration = sample(portrait.frames, portrait.fps) / 48000
+    elif abs(total(segs) - duration) > 1 / info.fps + 0.012:
         raise ConfigError(f"silent render duration {duration:.3f}s does not match current timeline {total(segs):.3f}s; re-render")
-    ffmpeg = need("ffmpeg")
     cfg = audio_settings(proj)
-    inputs, graph = build_graph(proj, segs, duration, cfg)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         pcm = Path(tmp) / "premix.wav"
-        _run([ffmpeg, "-nostdin", "-v", "error", "-y", *inputs, "-filter_complex", graph,
-              "-map", "[premix]", "-c:a", "pcm_f32le", str(pcm)])
-        master(ffmpeg, ["-i", str(pcm)], video, out, cfg, duration)
+        premix(proj, segs, duration, pcm)
+        master(need("ffmpeg"), ["-i", str(pcm)], video, out, cfg, duration)
     return out
