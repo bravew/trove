@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "title": "No-Knead Garlic Butter Focaccia",
+    "subtitle": "Crisp bottom, pillowy crumb, zero stand mixer",
+    "series": "MADE IN HOUSE",
+    "channelName": "Test Kitchen Chronicles",
+    "fps": 30,
+    "masterAudio": "master_audio.m4a"
+  },
+  "clips": [
+    {
+      "id": "cold-open-crunch",
+      "src": "clip_01_crunch.mp4",
+      "startFrom": 0,
+      "duration": 5.0,
+      "transitionIn": "none",
+      "punchIn": true,
+      "cropX": 50,
+      "muted": true
+    },
+    {
+      "id": "yeast-bloom",
+      "src": "clip_02_bloom.mp4",
+      "startFrom": 1.2,
+      "duration": 6.0,
+      "transitionIn": "fade",
+      "transitionDuration": 0.3,
+      "punchIn": false,
+      "cropX": 46,
+      "cropXEnd": 52,
+      "muted": true
+    },
+    {
+      "id": "olive-oil-broll",
+      "src": "broll_olive_oil.mp4",
+      "startFrom": 0,
+      "duration": 4.0,
+      "transitionIn": "slide",
+      "transitionDuration": 0.35,
+      "punchIn": false,
+      "cropX": 50,
+      "muted": true
+    },
+    {
+      "id": "dimple-bake",
+      "src": "clip_03_dimple.mp4",
+      "startFrom": 0.5,
+      "duration": 6.5,
+      "transitionIn": "wipe",
+      "transitionDuration": 0.3,
+      "punchIn": true,
+      "cropX": 52,
+      "muted": true
+    }
+  ],
+  "titleCard": {
+    "start": 5.0,
+    "duration": 2.8,
+    "series": "MADE IN HOUSE",
+    "title": "No-Knead Garlic Butter Focaccia",
+    "subtitle": "Overnight cold proof for maximum bubbles"
+  },
+  "chapters": [
+    {
+      "number": "01",
+      "title": "BLOOM & HYDRATE",
+      "start": 8.0,
+      "duration": 2.4
+    },
+    {
+      "number": "02",
+      "title": "DIMPLE & BAKE",
+      "start": 14.5,
+      "duration": 2.4
+    }
+  ],
+  "ingredients": [
+    {
+      "amount": "2 ¼ tsp",
+      "name": "Active Dry Yeast",
+      "note": "warm water + honey",
+      "start": 9.2,
+      "duration": 3.0
+    },
+    {
+      "amount": "4 tbsp",
+      "name": "Extra-Virgin Olive Oil",
+      "note": "yes, the generous pour",
+      "start": 11.8,
+      "duration": 2.8
+    }
+  ],
+  "annotations": [
+    {
+      "tag": "TEXTURE CHECK",
+      "text": "Should look shaggy, not smooth",
+      "start": 12.2,
+      "duration": 2.2,
+      "position": "top-right"
+    },
+    {
+      "tag": "DON'T SKIP",
+      "text": "Oil your fingertips first",
+      "start": 16.5,
+      "duration": 2.4,
+      "position": "top-right"
+    }
+  ],
+  "endCard": {
+    "start": 18.0,
+    "duration": 3.0,
+    "headline": "Full recipe measurements in the description",
+    "cta": "Subscribe for weekly kitchen deep dives",
+    "nextVideo": "Next up: Brown Butter Sage Pasta"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "food-video-remotion",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Editorial food-channel Remotion template for food-video-creator skill",
+  "scripts": {
+    "studio": "remotion studio",
+    "render:16x9": "remotion render FoodVideo16x9 ../output/final_16x9.mp4",
+    "render:9x16": "remotion render FoodShort9x16 ../output/short_9x16.mp4",
+    "still:16x9": "remotion still FoodVideo16x9 ../work/preview_frame.png --frame=150"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@remotion/transitions": "^4.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "typescript": "^5.5.0"
+  }
+}

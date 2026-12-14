@@ -12,7 +12,8 @@
     "./.agents/skills/trove-broll-ingest",
     "./.agents/skills/trove-video-edit",
     "./.agents/skills/trove-video-mapview",
-    "./.agents/skills/trove-voice-dub"
+    "./.agents/skills/trove-voice-dub",
+    "./.agents/skills/trove-food-video"
   ],
   "logo": "assets/logo.svg"
 }

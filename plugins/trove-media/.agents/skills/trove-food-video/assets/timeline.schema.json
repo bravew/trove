@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Food Video Timeline",
+  "description": "Single source of truth for editorial food-channel video assembly in Remotion.",
+  "type": "object",
+  "required": ["meta", "clips"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["title", "fps"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "series": { "type": "string", "default": "MADE IN HOUSE" },
+        "channelName": { "type": "string" },
+        "channelLogo": {
+          "type": "string",
+          "description": "Circular channel logo path relative to remotion/public/"
+        },
+        "brandColor": {
+          "type": "string",
+          "description": "Optional hex color (e.g. #FA7DB9 sampled from channelLogo) for channel name branding"
+        },
+        "fps": { "type": "integer", "minimum": 24, "maximum": 60, "default": 30 },
+        "masterAudio": {
+          "type": "string",
+          "description": "Path relative to remotion/public/ (e.g., master_audio.m4a)"
+        }
+      }
+    },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "src", "startFrom", "duration"],
+        "properties": {
+          "id": { "type": "string" },
+          "src": {
+            "type": "string",
+            "description": "Media path relative to remotion/public/"
+          },
+          "startFrom": { "type": "number", "minimum": 0 },
+          "duration": { "type": "number", "exclusiveMinimum": 0 },
+          "transitionIn": {
+            "type": "string",
+            "enum": ["none", "fade", "slide", "wipe"],
+            "default": "none"
+          },
+          "transitionDuration": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1.5,
+            "default": 0.3
+          },
+          "punchIn": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply subtle 1.08x editorial emphasis zoom"
+          },
+          "cropX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 50,
+            "description": "Horizontal focal point percentage (0-100) for 9:16 crop"
+          },
+          "cropXEnd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Optional end cropX percentage to pan smoothly across 16:9 footage in 9:16"
+          },
+          "splitStack": {
+            "type": "object",
+            "description": "Optional 2-panel vertical stack crop from wide footage for 9:16 finales",
+            "required": ["top", "bottom"],
+            "properties": {
+              "top": { "$ref": "#/$defs/cropBox" },
+              "bottom": { "$ref": "#/$defs/cropBox" },
+              "dividerHeight": { "type": "number", "minimum": 0, "default": 6 },
+              "dividerColor": { "type": "string", "default": "#FAF5EC" },
+              "zoomEnd": { "type": "number", "minimum": 1, "default": 1.04 }
+            }
+          },
+          "heroPhoto": {
+            "type": "object",
+            "description": "Animated still-photo hero reveal with spring zoom, shake, arrow, sparkles & tilted badge",
+            "properties": {
+              "badge": { "type": "string" },
+              "accent": { "type": "string" },
+              "zoomOriginY": { "type": "number", "minimum": 0, "maximum": 100, "default": 24 },
+              "scaleStart": { "type": "number", "minimum": 1, "default": 1.3 },
+              "scaleEnd": { "type": "number", "minimum": 1, "default": 1.15 }
+            }
+          },
+          "muted": {
+            "type": "boolean",
+            "default": true,
+            "description": "Keep true when using masterAudio stem"
+          },
+          "volume": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2,
+            "default": 0
+          }
+        }
+      }
+    },
+    "titleCard": {
+      "type": "object",
+      "required": ["start", "duration", "title"],
+      "properties": {
+        "start": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "series": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" }
+      }
+    },
+    "chapters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["number", "title", "start", "duration"],
+        "properties": {
+          "number": { "type": "string" },
+          "title": { "type": "string" },
+          "start": { "type": "number", "minimum": 0 },
+          "duration": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "ingredients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["amount", "name", "start", "duration"],
+        "properties": {
+          "amount": { "type": "string" },
+          "name": { "type": "string" },
+          "note": { "type": "string" },
+          "start": { "type": "number", "minimum": 0 },
+          "duration": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "start", "duration"],
+        "properties": {
+          "tag": { "type": "string" },
+          "text": { "type": "string" },
+          "start": { "type": "number", "minimum": 0 },
+          "duration": { "type": "number", "exclusiveMinimum": 0 },
+          "position": {
+            "type": "string",
+            "enum": ["top-left", "top-right", "bottom-left", "bottom-right"],
+            "default": "top-right"
+          }
+        }
+      }
+    },
+    "endCard": {
+      "type": "object",
+      "required": ["start", "duration", "headline"],
+      "properties": {
+        "start": { "type": "number", "minimum": 0 },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "headline": { "type": "string" },
+        "cta": { "type": "string" },
+        "nextVideo": { "type": "string" }
+      }
+    }
+  },
+  "$defs": {
+    "cropBox": {
+      "type": "object",
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "w": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "h": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    }
+  }
+}
