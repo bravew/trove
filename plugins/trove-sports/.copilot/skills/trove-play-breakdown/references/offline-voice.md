@@ -67,16 +67,21 @@ uv run --project SKILL/scripts playbreak models voice mlx --dir /Volumes/Models/
 ```yaml
 voice:
   provider: mlx
+  pronounce: {Yifei: Yee-fay}          # optional phonetic hint for TTS only
   roles:
-    pbp: {speaker: Ryan}       # English speakers: Ryan, Aiden
-    analyst: {speaker: Aiden}  # Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric
+    pbp: {speaker: Ryan}               # English speakers: Ryan, Aiden
+    analyst: {speaker: Aiden}          # Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric
 ```
 
 ```bash
 uv run --project SKILL/scripts --with mlx-audio==0.6.10 playbreak voice JOB
+# Add `--with faster-whisper` to align local word timings offline when a local Whisper snapshot is cached
 ```
 
-Only CustomVoice weights work; Base and VoiceDesign are rejected. There is no voice
+Under `portrait-coach`, MLX automatically passes a brisk sports-reporter `instruct` prompt
+and trims edge silence unless overridden in `voice.roles.<role>.instruct` or
+`voice.style: neutral`. Optional role keys: `instruct`, `temperature`, `seed`, `max_tokens`,
+`trim_silence`, and `tempo` (`0.85..1.25`). Only CustomVoice weights work; Base and VoiceDesign are rejected. There is no voice
 cloning. It needs a native arm64 Python; use `kokoro` or `offline` on Intel Macs. A
 complete snapshot already in the Hugging Face cache can be registered by passing its
 `snapshots/<revision>` folder as `--dir`.

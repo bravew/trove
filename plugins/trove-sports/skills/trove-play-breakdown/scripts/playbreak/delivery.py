@@ -51,6 +51,57 @@ def storyboard(proj: Project) -> None:
             raise ConfigError(f'{key}.pane.angle must be angled or side')
         if 'zoom' in pane and (type(pane['zoom']) not in (int, float) or not 1 <= pane['zoom'] <= 6):
             raise ConfigError(f'{key}.pane.zoom must be 1..6')
+        if 'zoom_end' in pane and (type(pane['zoom_end']) not in (int, float) or not 1 <= pane['zoom_end'] <= 6):
+            raise ConfigError(f'{key}.pane.zoom_end must be 1..6')
+        if 'footage_zoom' in seg and (type(seg['footage_zoom']) not in (int, float) or not 1 <= seg['footage_zoom'] <= 4):
+            raise ConfigError(f'{key}.footage_zoom must be 1..4')
+        partner_route = pane.get('partner_route')
+        if partner_route is not None and (
+                not isinstance(partner_route, list) or len(partner_route) < 2 or not all(
+                    isinstance(pt, list) and len(pt) == 2 and all(type(x) in (float, int) and math.isfinite(x) for x in pt)
+                    for pt in partner_route)):
+            raise ConfigError(f'{key}.pane.partner_route needs two or more [length, width] points in metres')
+        target_zone = pane.get('target_zone')
+        if target_zone is not None and (
+                not isinstance(target_zone, list) or len(target_zone) != 3
+                or not all(type(x) in (float, int) and math.isfinite(x) for x in target_zone)
+                or target_zone[2] <= 0):
+            raise ConfigError(f'{key}.pane.target_zone must be [length, width, radius_m] with positive radius')
+        for text_field in ('title', 'subtitle', 'callout'):
+            if text_field in pane and (not isinstance(pane[text_field], str) or not pane[text_field].strip()):
+                raise ConfigError(f'{key}.pane.{text_field} must be nonempty text')
+        phases = pane.get('phases')
+        if phases is not None:
+            if not isinstance(phases, list) or not phases:
+                raise ConfigError(f'{key}.pane.phases must be a nonempty list of {{at, label}} entries')
+            for p_idx, phase in enumerate(phases):
+                if (not isinstance(phase, dict) or type(phase.get('at')) not in (int, float)
+                        or not isinstance(phase.get('label'), str) or not phase['label'].strip()):
+                    raise ConfigError(f'{key}.pane.phases[{p_idx}] needs numeric `at` (source frame) and nonempty `label`')
+        if 'minimap' in pane and not isinstance(pane['minimap'], bool):
+            raise ConfigError(f'{key}.pane.minimap must be true or false')
+        if 'coach' in pane:
+            coach = pane['coach']
+            if (not isinstance(coach, list) or len(coach) != 2
+                    or not all(type(x) in (float, int) and math.isfinite(x) for x in coach)):
+                raise ConfigError(f'{key}.pane.coach must be [length, width] in metres')
+        if 'tosses' in pane:
+            tosses = pane['tosses']
+            if not isinstance(tosses, list) or not all(
+                    isinstance(t, dict) and isinstance(t.get('to'), list) and len(t['to']) == 2
+                    and all(type(x) in (float, int) and math.isfinite(x) for x in t['to']) for t in tosses):
+                raise ConfigError(f'{key}.pane.tosses entries need `to: [length, width]`')
+        if 'steps' in pane:
+            steps = pane['steps']
+            if not isinstance(steps, list) or not all(isinstance(s, str) and s.strip() for s in steps):
+                raise ConfigError(f'{key}.pane.steps must be a list of nonempty step labels')
+        if 'partner' in pane:
+            partner = pane['partner']
+            if (not isinstance(partner, dict)
+                    or not all(isinstance(partner.get(k), list) and len(partner[k]) == 2
+                               and all(type(x) in (float, int) and math.isfinite(x) for x in partner[k])
+                               for k in ('start', 'to'))):
+                raise ConfigError(f'{key}.pane.partner needs `start` and `to` [length, width] points in metres')
         spacing = pane.get('spacing')
         if spacing is not None and (not isinstance(spacing, list) or len(spacing) != 2
                                     or not all(isinstance(v, str) and v for v in spacing) or spacing[0] == spacing[1]):

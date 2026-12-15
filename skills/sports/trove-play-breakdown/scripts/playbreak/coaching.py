@@ -18,7 +18,7 @@ from .delivery import storyboard
 from .portrait import Event, sample
 from .timeline import Clip, Segment, _fake_words, build, clips_of
 
-TIMINGS = {"edge": "provider", "provided": "supplied", "estimated": "estimated"}
+TIMINGS = {"edge": "provider", "provided": "supplied", "aligned": "aligned", "estimated": "estimated"}
 # Spec keys that are identifiers, cue expressions or settings, never words on screen or in speech.
 _SILENT_KEYS = {"id", "event", "type", "beat", "view", "subject", "role", "target", "track", "color",
                 "at", "time", "sync", "duration", "src_start", "freeze"}
@@ -110,6 +110,8 @@ def _spoken(spec: dict, index: int) -> list[Clip]:
 def _names(proj: Project, specs: list[dict]) -> dict:
     for path, text in _strings(proj.strings, "strings"):
         _mentions(proj, text, path)
+    if proj.portrait.badge:
+        _mentions(proj, proj.portrait.badge, "portrait.badge")
     for key, value in proj.spec.items():
         if key not in _NOT_DISPLAYED:
             for path, text in _strings(value, key):

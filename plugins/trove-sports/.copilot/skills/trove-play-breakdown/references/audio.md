@@ -56,12 +56,17 @@ keep them apart from what the footage shows. Each `instruction` is at most 80 ch
 (40 in unspaced scripts), and the final list stays up for at least three seconds.
 
 **Voice.** Portrait defaults to a brisk reporter read: Edge `rate: +18%`, `say_rate: 205`,
-`windows_rate: 2`, `kokoro_speed: 1.12`. Role settings in the project or theme win, and
-`voice.style: neutral` turns the style off. MLX has no rate control, and supplied files
+`windows_rate: 2`, `kokoro_speed: 1.12`, and MLX Qwen3-TTS `instruct` (fast-paced sports
+reporter with short pauses and edge silence trimming). Role settings in the project or theme
+win, `voice.style: neutral` turns the reporter defaults off, `voice.pronounce` maps phonetic
+spellings for TTS only (captions and SRT keep the authored spelling), and an optional
+role `tempo` (`0.85..1.25`) sets synthesis playback speed before budgeting. Supplied files
 keep their own pace.
 
 **Timing.** Every take is reported as `provider` (Edge word boundaries), `supplied` (your
-words file, which must spell the script) or `estimated`. Estimated takes get phrase
+words file, which must spell the script), `aligned` (offline local `faster-whisper` alignment
+when installed with a local cached Whisper snapshot, giving real word-by-word caption
+highlights on local MLX/Kokoro/system voices), or `estimated`. Estimated takes get phrase
 captions with no word highlight, and their whole audio length is reserved. Editing the
 text, voice settings or audio makes a take stale; run `playbreak voice` again. Supplied
 takes are fingerprinted by content, so the job folder can move.

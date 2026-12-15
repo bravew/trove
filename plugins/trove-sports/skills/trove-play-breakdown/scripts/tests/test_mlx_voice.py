@@ -77,3 +77,31 @@ class MlxVoiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'CustomVoice'):
             mlx_voice.CustomVoice(self.model, 'metal')
         self.tts.load_model.assert_not_called()
+
+    def test_instruct_seed_temperature_and_trim_silence(self) -> None:
+        self.speak([0.0] * 2400 + [0.4, -0.4] * 120 + [0.0] * 2400)
+        engine = mlx_voice.CustomVoice(self.model, 'metal')
+        generate = self.tts.load_model.return_value.generate_custom_voice
+        role = {'speaker': 'Ryan', 'instruct': 'Fast sports reporter', 'temperature': 0.72, 'seed': 42,
+                'max_tokens': 320, 'trim_silence': True}
+        out = self.model / 'trimmed.wav'
+        engine.write('Watch Yifei!', role, out, 'en')
+        self.mx.random.seed.assert_called_once_with(42)
+        generate.assert_called_with(text='Watch Yifei!', speaker='Ryan', language='English',
+                                    instruct='Fast sports reporter', temperature=0.72, max_tokens=320)
+        with wave.open(str(out), 'rb') as wav:
+            self.assertLess(wav.getnframes(), 5040)
+            self.assertGreater(wav.getnframes(), 240)
+
+    def test_pronounce_and_local_whisper_alignment_map_to_script(self) -> None:
+        from playbreak import voice
+        self.assertEqual(voice.apply_pronounce('Watch Yifei set the ball.', {'Yifei': 'Yee-fay'}),
+                         'Watch Yee-fay set the ball.')
+        script = 'Watch Yifei and back-left cover!'
+        asr = [('Watch', 0.10, 0.35), ('Yee', 0.36, 0.52), ('fay', 0.53, 0.70),
+               ('and', 0.72, 0.85), ('back', 0.86, 1.05), ('left', 1.06, 1.25), ('cover', 1.26, 1.55)]
+        aligned = voice._align_words_to_script(script, asr, 1.70, {'Yifei': 'Yee-fay'})
+        self.assertIsNotNone(aligned)
+        self.assertEqual([w['w'] for w in aligned], ['Watch', 'Yifei', 'and', 'back-left', 'cover!'])
+        self.assertAlmostEqual(aligned[1]['t'], 0.36, places=2)
+        self.assertIsNone(voice._align_words_to_script(script, [('completely', 0.1, 0.5), ('different', 0.6, 1.0)], 1.2))

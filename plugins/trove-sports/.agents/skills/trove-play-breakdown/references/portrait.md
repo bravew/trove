@@ -37,22 +37,25 @@ portrait:
   fallback: board            # board | detail | error when flight XYZ is absent
   focus: a                   # only subject whose aliases may appear in text/speech
   names: {a: [Sam], b: [Jo]}
+  jerseys: {a: "23", b: "25"}   # optional jersey numbers rendered inside court discs
+  teams: {a: home, b: away}     # optional home/away team colours on court views
+  badge: "SAM  #23"             # optional top-left bug (audited by focus name allowlist)
   mentions: 1                # spoken focus-name cap (mirrored captions do not double-count)
   approved: false            # set true only after the user approves the exact script
   srt: true                  # emit paired .srt beside final.mp4
 ```
 
-At 1080×1920 the stacked canvas allocates `[0, 800)` to full-bleed native footage, `[800, 884)` to highlighted captions, `[884, 990)` to the analysis header and state/estimate tag, and `[990, 1920)` to the lower analysis pane (no progress bar). Both panes read one `Frame` per output index, pinning confirmed contacts to their original native frames across speed changes, freezes and cuts.
+At 1080×1920 the stacked canvas allocates `[0, 800)` to full-bleed native footage (with glowing observed ball trails, focus floor rings/chevrons clear of contacts, and optional `footage_zoom`), `[800, 884)` to bold word-highlighted captions, `[884, 990)` to the beat-accented header with live clip clock and tag, and `[990, 1920)` to the lower analysis pane (no progress bar). Both panes read one `Frame` per output index, pinning confirmed contacts to their original native frames across speed changes, freezes and cuts.
 
-Landscape-only segment keys (`overlays`, `diagram`, `transition`, `view`, `zoom`, `enhance`) are rejected under `portrait-coach`. Each portrait segment sets `type` (`live`, `breakdown`, or `footage`), one timing source (`freeze`, `time`, or `src_start` with optional `speed`), optional `crop: [x, y]`, optional `earlier: true` (labels an earlier comparison `EARLIER PLAY`), optional `event`, and `pane`:
+Landscape-only segment keys (`overlays`, `diagram`, `transition`, `view`, `zoom`, `enhance`) are rejected under `portrait-coach`. Each portrait segment sets `type` (`live`, `breakdown`, or `footage`), one timing source (`freeze`, `time`, or `src_start` with optional `speed`), optional `crop: [x, y]`, optional `footage_zoom: 1..4`, optional `earlier: true` (labels an earlier comparison `EARLIER PLAY`), optional `event`, and `pane`. Keep closing beats in matched replay motion (`src_start`/`speed` or `time:`) rather than freezing the top pane on one still frame for the entire close; reserve `freeze` for decisive contact holds or a short `hold: true` tail.
 
 | `pane.view` | Purpose | Key options |
 | --- | --- | --- |
-| `board` | Moving 2D court, observed trails, contact order, optional suggested route | `route: [[l, w], ...]`, `spacing: [id1, id2]` |
-| `flight` | Perspective 3D court, ground trace, net/divider, height scale, per-flight apex | `angle: angled \| side`; marked `ESTIMATE`; falls back if depth missing |
-| `detail` | Zoomed native close-up of the same instant; protects hands/ball at contact | `subject: id`, `zoom: 1..6`; hides marker if unconfirmed or occluded |
-| `drill` | Labelled animated pair drill with repetitions and target | Required with `beat: drill`, `route`, `instruction`, `reps`, `target` |
-| `checklist` | Four-part closing checklist held at least 3 seconds | Required with `beat: cue`, `instruction`, optional `hold: true` |
+| `board` | Full-width moving 2D court, jersey-numbered discs, trails, contact order, routes | `route`, `partner_route`, `spacing: [id1, id2]`, `target_zone: [l, w, r]`, `phases`, `title`, `subtitle` |
+| `flight` | Perspective 3D court, glowing arc, ground trace, net/height scale, apex, live X/Y/Z telemetry | `angle: angled \| side`; marked `ESTIMATE`; falls back if depth missing |
+| `detail` | Zoomed native close-up of the same instant; protects hands/ball at contact | `subject: id`, `zoom: 1..6`, `zoom_end: 1..6`, `callout`; hides marker if unconfirmed or occluded |
+| `drill` | Labelled animated drill (single or pair phase) with repetitions and target | Required with `beat: drill`, `route`, `instruction`, `reps`, `target`; optional `coach`, `tosses`, `steps`, `partner` |
+| `checklist` | Four-part progressive closing checklist (≥ 3s on `cue`) with synced whole-court minimap | Required with `beat: cue`, `instruction`, optional `hold: true`, `minimap: true \| false` |
 
 ## Coaching close, budget fitting and names
 

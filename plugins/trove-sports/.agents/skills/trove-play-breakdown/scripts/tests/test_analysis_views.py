@@ -216,6 +216,45 @@ class AnalysisViews(unittest.TestCase):
         self.assertEqual(c.report()["masks"], {"reels": 7, "linkedin": 7})
         self.assertIn(("outside safe area", "title", "reels"), {(p["problem"], p["item"], p["other"]) for p in problems})
 
+    def test_broadcast_portrait_features_fit_both_masks(self) -> None:
+        def enrich(spec: dict) -> None:
+            spec["portrait"].update(jerseys={"a": "23", "b": "25"}, teams={"a": "home", "b": "away"}, badge="SAM  #23")
+            spec["segments"][1]["footage_zoom"] = 1.5
+            spec["segments"][1]["pane"].update(
+                phases=[{"at": 180, "label": "ATTACK", "note": "Live rally"},
+                        {"at": 260, "label": "RESULT", "note": "Point decided"}],
+                target_zone=[10.0, 4.5, 1.2],
+            )
+            spec["segments"][3]["pane"].update(callout="TWO HANDS", zoom_end=2.5)
+            spec["segments"][6]["pane"].update(partner_route=[[6.0, 4.0], [7.5, 2.5]])
+            spec["segments"][8]["pane"].update(
+                coach=[11.0, 4.5],
+                tosses=[{"to": [9.5, 3.0], "label": "SHORT"}, {"to": [4.0, 6.0], "label": "DEEP"}],
+                steps=["1 TURN", "2 RUN", "3 STOP", "4 TWO HANDS"],
+                partner={"start": [5.5, 6.5], "to": [7.2, 4.8], "label": "PARTNER COVERS", "call": "MINE!"},
+            )
+            spec["segments"][9]["pane"]["minimap"] = True
+
+        c = self.composer("volleyball", edit=enrich)
+        self.assertEqual(c.preflight((720, 1280)), [])
+        self.shot(c, "outcome", 264)
+        self.assertIn("title", self.names(c))
+        self.assertIn("clock", self.names(c))
+        self.shot(c, "detail", 216)
+        self.assertIn("callout", self.names(c))
+        # Checklist with minimap renders visibly in the lower decorative band without breaking masks.
+        cue_img = self.shot(c, "cue", 335)
+        self.assertGreater(cue_img[1554:1876].std(), 15.0)
+        # Badge is also subject to the focus-only name allowlist.
+        with self.assertRaisesRegex(ConfigError, "other than the focus"):
+            bad = self.composer("volleyball", edit=lambda s: s["portrait"].update(badge="Jo #99"))
+            coaching.validate_names(bad.proj, bad.evidence.events)
+
+    def test_detail_contact_clips_to_analysis_pane(self) -> None:
+        clipped = views.Composer._clip_pane((120, 955, 260, 1040), views.ANALYSIS)
+        self.assertEqual(clipped, (120, views.ANALYSIS[1], 260, 1040))
+        self.assertIsNone(views.Composer._clip_pane((120, 820, 260, 960), views.ANALYSIS))
+
 
 class Layout(unittest.TestCase):
     def test_negative_fixture_fails(self) -> None:

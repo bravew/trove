@@ -45,6 +45,7 @@ class CustomVoice:
             mx = import_module('mlx.core')
             if not mx.metal.is_available() or mx.default_device() != mx.gpu:
                 raise ConfigError('mlx needs an available Metal GPU; use kokoro on CPU instead')
+            self._mx = mx
             self.model = import_module('mlx_audio.tts.utils').load_model(str(model))
         except (ImportError, OSError) as exc:
             raise ConfigError(f'Cannot load local MLX voice runtime: {exc}. See references/offline-voice.md') from exc
@@ -54,8 +55,17 @@ class CustomVoice:
         if not lang:
             raise ConfigError(f'Unsupported Qwen speech language {language!r}; choose a supported project language')
         speaker = role.get('speaker', 'Vivian' if lang == 'Chinese' else 'Ryan')
-        chunks = self.model.generate_custom_voice(text=text, speaker=speaker, language=lang)
-        frames = []
+        kwargs: dict[str, object] = {'text': text, 'speaker': speaker, 'language': lang}
+        if role.get('instruct'):
+            kwargs['instruct'] = str(role['instruct'])
+        if role.get('temperature') is not None:
+            kwargs['temperature'] = float(role['temperature'])
+        if role.get('max_tokens') is not None:
+            kwargs['max_tokens'] = int(role['max_tokens'])
+        if role.get('seed') is not None:
+            self._mx.random.seed(int(role['seed']))
+        chunks = self.model.generate_custom_voice(**kwargs)
+        pcms = []
         sample_rate = 0
         for chunk in chunks:
             pcm = np.asarray(chunk.audio, dtype=np.float32).reshape(-1)
@@ -64,10 +74,26 @@ class CustomVoice:
             if sample_rate and chunk.sample_rate != sample_rate:
                 raise ConfigError('MLX returned inconsistent sample rates')
             sample_rate = chunk.sample_rate
-            frames.append((np.clip(pcm, -1, 1) * 32767).astype('<i2'))
-        if not any(np.any(frame) for frame in frames):
+            pcms.append(np.clip(pcm, -1.0, 1.0))
+        audio = np.concatenate(pcms) if pcms else np.zeros(0, dtype=np.float32)
+        if not audio.size or not np.any(audio):
+            raise ConfigError('MLX returned no audible samples')
+        if role.get('trim_silence'):
+            audio = _trim_silence(audio, sample_rate)
+        pcm16 = (audio * 32767).astype('<i2')
+        if not np.any(pcm16):
             raise ConfigError('MLX returned no audible samples')
         with wave.open(str(path), 'wb') as wav:
             wav.setparams((1, 2, sample_rate, 0, 'NONE', 'not compressed'))
-            for frame in frames:
-                wav.writeframes(frame.tobytes())
+            wav.writeframes(pcm16.tobytes())
+
+
+def _trim_silence(audio: np.ndarray, sample_rate: int, threshold: float = 0.008, pad_s: float = 0.05) -> np.ndarray:
+    """Trim dead air at clip edges while preserving a short natural margin."""
+    active = np.flatnonzero(np.abs(audio) >= threshold)
+    if not active.size:
+        return audio
+    pad = round(pad_s * sample_rate)
+    start = max(0, int(active[0]) - pad)
+    end = min(len(audio), int(active[-1]) + pad + 1)
+    return audio[start:end]

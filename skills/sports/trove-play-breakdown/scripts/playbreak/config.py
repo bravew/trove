@@ -162,6 +162,9 @@ class Portrait:
     approved: bool
     srt: bool
     narration: bool
+    jerseys: dict[str, str] = ()
+    teams: dict[str, str] = ()
+    badge: str | None = None
 
     @classmethod
     def parse(cls, spec: dict) -> Portrait | None:
@@ -193,6 +196,11 @@ class Portrait:
         if fallback not in ('board', 'detail', 'error'):
             raise ConfigError('portrait.fallback must be board, detail or error')
         focus, names, mentions = cls._identities(p)
+        jerseys = cls._string_map(p.get('jerseys', {}), 'portrait.jerseys')
+        teams = cls._string_map(p.get('teams', {}), 'portrait.teams', allowed=('home', 'away'))
+        badge = p.get('badge')
+        if badge is not None and (not isinstance(badge, str) or not badge.strip()):
+            raise ConfigError('portrait.badge must be nonempty text')
         for field in ('approved', 'srt'):
             if field in p and not isinstance(p[field], bool):
                 raise ConfigError(f'portrait.{field} must be true or false')
@@ -210,7 +218,8 @@ class Portrait:
             if 'beat' in seg and seg['beat'] not in ('outcome', *CLOSING):
                 raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
         return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
-                   p.get('approved', False), p.get('srt', True), delivery.get('narration', True))
+                   p.get('approved', False), p.get('srt', True), delivery.get('narration', True),
+                   jerseys, teams, badge.strip() if badge else None)
 
     @staticmethod
     def _format(output: dict) -> tuple[str, Fraction]:
@@ -262,6 +271,20 @@ class Portrait:
         if type(mentions) is not int or mentions < 0:
             raise ConfigError('portrait.mentions must be a nonnegative integer')
         return focus, {k: tuple(v) for k, v in names.items()}, mentions
+
+    @staticmethod
+    def _string_map(value: object, where: str, *, allowed: tuple[str, ...] = ()) -> dict[str, str]:
+        if not isinstance(value, dict):
+            raise ConfigError(f'{where} must be a mapping of subject IDs to strings')
+        out: dict[str, str] = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k.strip() or not isinstance(v, (str, int)) or not str(v).strip():
+                raise ConfigError(f'{where}.{k} must be a nonempty label')
+            text = str(v).strip()
+            if allowed and text not in allowed:
+                raise ConfigError(f'{where}.{k} must be one of {", ".join(allowed)}')
+            out[k.strip()] = text
+        return out
 
 
 # ------------------------------------------------------------------ project

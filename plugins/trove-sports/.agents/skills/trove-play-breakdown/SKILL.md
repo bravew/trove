@@ -166,10 +166,14 @@ Use `output.profile: portrait-coach` (`720x1280` or `1080x1920`, H.264 SDR, exac
   labels, captions and SRT. Reserve observed `beat: outcome` plus four clearly separated
   recommendations (`team`, `player`, `drill` with `reps`/`target`, and `cue` checklist held
   at least 3 seconds) before optional replays (`optional: true`, `priority`). Show the
-  exact script and set `portrait.approved: true` only after user approval. Measure real
-  takes (`provider`, `supplied`, or `estimated` with phrase-only captions); never cut or
-  speed up speech—if required speech exceeds `portrait.frames`, report the deficit and
-  request a shorter script.
+  exact script and set `portrait.approved: true` only after user approval. Keep closing
+  beats in matched replay motion rather than freezing one frame across the entire close,
+  and use `portrait.jerseys`, `footage_zoom`, `pane.phases`, `pane.callout`, and rich
+  `drill`/`checklist` options so both panes stay active and readable. Measure real takes
+  (`provider`, `supplied`, `aligned` via optional offline `faster-whisper`, or `estimated`
+  with phrase-only captions; MLX uses brisk sports-reporter `instruct` by default); never
+  cut or speed up speech after synthesis—if required speech exceeds `portrait.frames`,
+  report the deficit and request a shorter script.
 - **Preview, QA and handoff.** Run `playbreak check JOB`, `playbreak voice JOB`,
   `playbreak preview JOB` (stills plus Reels and LinkedIn masks),
   `playbreak preview JOB --motion` (voiced 720×1280 preview on the same frame plan), and

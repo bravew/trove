@@ -2,31 +2,44 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import hashlib
 import json
 import math
+import os
 import platform
 import re
 import shutil
 import subprocess
 import tempfile
+from importlib import import_module
 from pathlib import Path
 
 import aiohttp
+import numpy as np
 from edge_tts import Communicate
 from edge_tts.exceptions import EdgeTTSException
 
-from . import voice_models, windows_voice
+from . import captions, voice_models, windows_voice
 from .config import ConfigError, Project, speaks
 from .kokoro import Kokoro
 from .mlx_voice import CustomVoice
 from .media import need
-from .timeline import Clip, _fake_words, clip_paths, clips_of
+from .timeline import Clip, _fake_words, clip_paths, clips_of, norm_word
 
 PROVIDERS = ("edge", "offline", "say", "sapi", "mlx", "kokoro", "file")
-# A brisk reporter read for portrait shorts. MLX has no rate control and keeps its speaker's pace;
+# A brisk reporter read for portrait shorts. MLX uses `instruct` for sports-reporter energy and pace;
 # supplied files keep theirs.
 REPORTER = {"rate": "+18%", "pitch": "+2Hz", "say_rate": 205, "windows_rate": 2, "kokoro_speed": 1.12}
+MLX_REPORTER_INSTRUCT = {
+    "en": ("Excited, fast-paced sports reporter, American English. Crisp lively play-by-play with rising pitch, "
+           "quick crisp phrasing, energetic emphasis and very short pauses."),
+    "zh": "充满活力的体育解说员，语速紧凑干脆，重点突出，停顿简短自然。",
+    "es": "Reportero deportivo enérgico y ágil, con énfasis vivo, articulación clara y pausas muy breves.",
+    "fr": "Journaliste sportif énergique et rythmé, phrasé vif, emphase claire et pauses très courtes.",
+    "ja": "活気がありテンポの良いスポーツ実況アナウンサー。歯切れ良くメリハリをつけ、間を短く。",
+}
+_WHISPER_PREFERENCE = ("medium", "small", "base", "large-v3", "large-v2", "tiny")
 
 
 def role_settings(proj: Project, name: str) -> dict:
@@ -127,6 +140,208 @@ async def _edge(text: str, role: dict, path: Path) -> list[dict]:
 def _convert(source: Path, dest: Path) -> None:
     _run([need("ffmpeg"), "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
           "-c:a", "libmp3lame", "-q:a", "2", str(dest)])
+
+
+def _apply_tempo(source: Path, dest: Path, tempo: float) -> None:
+    if not math.isfinite(tempo) or not 0.85 <= tempo <= 1.25:
+        raise ConfigError("voice tempo must be between 0.85 and 1.25")
+    _run([need("ffmpeg"), "-v", "error", "-y", "-i", str(source), "-map", "0:a:0",
+          "-af", f"atempo={tempo:.4f}", "-c:a", "libmp3lame", "-q:a", "2", str(dest)])
+
+
+def apply_pronounce(text: str, mapping: dict[str, str] | None) -> str:
+    """Substitute phonetic hints for TTS synthesis only, leaving captions and SRT spelled as authored."""
+    if not mapping:
+        return text
+    out = text
+    for term in sorted(mapping, key=len, reverse=True):
+        spoken = str(mapping[term]).strip()
+        if not term or not spoken:
+            continue
+        pattern = re.compile(rf"(?<!\w){re.escape(str(term))}(?!\w)", re.IGNORECASE)
+        out = pattern.sub(spoken, out)
+    return out
+
+
+def _pronounce_map(proj: Project, role: dict) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    for layer in (proj.voice.get("pronounce"), role.get("pronounce")):
+        if isinstance(layer, dict):
+            for k, v in layer.items():
+                if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                    merged[k.strip()] = v.strip()
+    return merged
+
+
+def _whisper_snapshot(configured: str | None = None) -> Path | None:
+    """Find an already-downloaded local faster-whisper snapshot without touching the network."""
+    if configured:
+        try:
+            path = Path(configured).expanduser()
+            return path if (path / "model.bin").is_file() else None
+        except OSError:
+            return None
+    roots: list[Path] = []
+    for env_key in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+        val = os.environ.get(env_key)
+        if val:
+            roots.append(Path(val).expanduser())
+    if os.environ.get("HF_HOME"):
+        roots.append(Path(os.environ["HF_HOME"]).expanduser() / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    # Also scan mounted external volumes that hold a shared Hugging Face cache beside local models.
+    try:
+        saved_mlx = voice_models.registered("mlx")
+    except (OSError, ConfigError):
+        saved_mlx = None
+    if saved_mlx is not None:
+        for parent in saved_mlx.parents:
+            if parent.name == "hub":
+                roots.append(parent)
+                break
+    seen: set[Path] = set()
+    candidates: list[tuple[int, Path]] = []
+    for root in roots:
+        if root in seen:
+            continue
+        seen.add(root)
+        try:
+            if not root.is_dir():
+                continue
+            model_dirs = list(root.glob("models--Systran--faster-whisper-*"))
+        except OSError:
+            continue
+        for model_dir in model_dirs:
+            try:
+                snap_root = model_dir / "snapshots"
+                snaps = sorted(snap_root.glob("*")) if snap_root.is_dir() else []
+                valid = [s for s in snaps if (s / "model.bin").is_file()]
+            except OSError:
+                continue
+            if not valid:
+                continue
+            name = model_dir.name.lower()
+            rank = next((i for i, tag in enumerate(_WHISPER_PREFERENCE) if tag in name), len(_WHISPER_PREFERENCE))
+            candidates.append((rank, valid[-1]))
+    return min(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
+def _align_words_to_script(text: str, asr_words: list[tuple[str, float, float]], duration: float,
+                           pronounce: dict[str, str] | None = None) -> list[dict] | None:
+    """Map ASR word timestamps back onto exact authored script words; return None on poor match."""
+    raw_tokens = [tok for tok in text.split() if norm_word(tok)]
+    if not raw_tokens or not asr_words:
+        return None
+    asr_clean = [(norm_word(w), max(0.0, float(a)), min(duration, float(b)))
+                 for w, a, b in asr_words if norm_word(w) and float(b) > float(a)]
+    if not asr_clean:
+        return None
+    # Expand hyphenated/multi-word phonetic hints into sub-words linked back to their parent script token.
+    sub_keys: list[str] = []
+    sub_owner: list[int] = []
+    for idx, tok in enumerate(raw_tokens):
+        spoken = apply_pronounce(tok, pronounce)
+        parts = [norm_word(p) for p in re.split(r"[\s\-/—–]+", spoken) if norm_word(p)]
+        if not parts:
+            parts = [norm_word(tok)]
+        for part in parts:
+            sub_keys.append(part)
+            sub_owner.append(idx)
+    asr_keys = [w for w, _, _ in asr_clean]
+    char_ratio = difflib.SequenceMatcher(None, "".join(sub_keys), "".join(asr_keys), autojunk=False).ratio()
+    matcher = difflib.SequenceMatcher(None, sub_keys, asr_keys, autojunk=False)
+    if max(matcher.ratio(), char_ratio) < 0.72:
+        return None
+    sub_mapped: list[tuple[float, float] | None] = [None] * len(sub_keys)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for di in range(i2 - i1):
+                _, a, b = asr_clean[j1 + di]
+                sub_mapped[i1 + di] = (a, b)
+        elif tag == "replace" and i2 > i1 and j2 > j1:
+            span_a = asr_clean[j1][1]
+            span_b = asr_clean[j2 - 1][2]
+            weights = [max(1, len(sub_keys[k])) for k in range(i1, i2)]
+            total_w = sum(weights)
+            cursor = span_a
+            for k, wt in zip(range(i1, i2), weights):
+                step = (span_b - span_a) * wt / total_w
+                sub_mapped[k] = (cursor, cursor + step)
+                cursor += step
+    # Merge sub-word spans back to parent script tokens.
+    mapped: list[tuple[float, float] | None] = [None] * len(raw_tokens)
+    for owner, span in zip(sub_owner, sub_mapped):
+        if span is None:
+            continue
+        cur = mapped[owner]
+        mapped[owner] = span if cur is None else (min(cur[0], span[0]), max(cur[1], span[1]))
+    # Interpolate any unmatched script words cleanly between neighbouring anchors.
+    anchored = [i for i, span in enumerate(mapped) if span is not None]
+    if not anchored:
+        return None
+    for i in range(len(mapped)):
+        if mapped[i] is not None:
+            continue
+        prev = max((k for k in anchored if k < i), default=None)
+        nxt = min((k for k in anchored if k > i), default=None)
+        t0 = mapped[prev][1] if prev is not None else 0.0
+        t1 = mapped[nxt][0] if nxt is not None else duration
+        run_a = (prev + 1) if prev is not None else 0
+        run_b = nxt if nxt is not None else len(mapped)
+        step = max(0.01, (t1 - t0) / max(1, run_b - run_a))
+        idx = i - run_a
+        mapped[i] = (t0 + idx * step, min(duration, t0 + (idx + 1) * step))
+    words: list[dict] = []
+    last = 0.0
+    for tok, span in zip(raw_tokens, mapped):
+        assert span is not None
+        a = max(last, min(duration, span[0]))
+        b = max(a + 0.01, min(duration, span[1]))
+        if a >= duration:
+            a = max(last, duration - 0.01)
+            b = duration
+        words.append({"w": tok, "t": round(a, 4), "d": round(max(0.005, b - a), 4)})
+        last = a
+    return words if captions.align(text, words) is not None else None
+
+
+class _LocalAligner:
+    """Optional offline faster-whisper word aligner for local TTS takes."""
+
+    def __init__(self, model_dir: Path) -> None:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        cls = import_module("faster_whisper").WhisperModel
+        self.model = cls(str(model_dir), device="cpu", compute_type="int8", local_files_only=True)
+
+    def align(self, audio_path: Path, text: str, language: str, duration: float,
+              pronounce: dict[str, str] | None = None) -> list[dict] | None:
+        raw = subprocess.run([need("ffmpeg"), "-v", "error", "-i", str(audio_path), "-ac", "1",
+                              "-ar", "16000", "-f", "f32le", "-"], check=True, capture_output=True).stdout
+        pcm = np.frombuffer(raw, dtype="<f4")
+        if not pcm.size:
+            return None
+        lang = language.lower().replace("_", "-").split("-")[0]
+        segments, _ = self.model.transcribe(pcm, language=lang, word_timestamps=True, initial_prompt=text[:200])
+        asr_words = [(w.word.strip(), float(w.start), float(w.end))
+                     for seg in segments for w in (seg.words or []) if w.word and w.word.strip()]
+        return _align_words_to_script(text, asr_words, duration, pronounce)
+
+
+def _open_aligner(proj: Project) -> _LocalAligner | None:
+    cfg = proj.voice.get("align", "auto")
+    if cfg is False:
+        return None
+    snap = _whisper_snapshot(proj.voice.get("align_model"))
+    if snap is None:
+        if cfg is True:
+            raise ConfigError("voice.align is true, but no local faster-whisper model was found (set voice.align_model)")
+        return None
+    try:
+        return _LocalAligner(snap)
+    except (ImportError, OSError) as exc:
+        if cfg is True:
+            raise ConfigError(f"voice.align requires faster-whisper ({exc})") from exc
+        return None
 
 
 def _mac_voices(language: str) -> list[str]:
@@ -234,9 +449,19 @@ class _Takes:
             # A fresh Mac may not have the language preset installed.
             self._native = self._native or _mac_voices(self.proj.language)
             role = {**role, "say_voice": _pick_mac_voice(self._native, role.get("say_voice"))}
+        if (self.provider == "mlx" and getattr(self.proj, "portrait", None) is not None
+                and self.proj.voice.get("style", "reporter") != "neutral"):
+            lang = self.proj.language.lower().replace("_", "-").split("-")[0]
+            role = {**role}
+            if "instruct" not in role:
+                role["instruct"] = MLX_REPORTER_INSTRUCT.get(lang, MLX_REPORTER_INSTRUCT["en"])
+            if "trim_silence" not in role:
+                role["trim_silence"] = True
+        pronounce = _pronounce_map(self.proj, role)
         audio, words = _external(self.proj, clip.id) if self.provider == "file" else (None, None)
+        extra = {**self.extra, **({"pronounce": pronounce} if pronounce else {})}
         stamp = _fingerprint({"version": 1, "provider": self.provider, "role": clip.role, "settings": role,
-                              "text": clip.text, **self.extra}, audio, words)
+                              "text": clip.text, **extra}, audio, words)
         return role, audio, words, stamp
 
 
@@ -267,6 +492,8 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
     takes = _Takes(proj, provider or proj.voice.get("provider", "edge"))
     provider, model, device = takes.provider, takes.model, takes.device
     engine = None
+    aligner = None
+    aligner_checked = False
     jobs = [clip for i, spec in enumerate(proj.spec.get("segments") or [], 1)
             for clip in clips_of(spec, str(spec.get("id") or f"seg{i:02d}"))]
     if len({clip.id for clip in jobs}) != len(jobs):
@@ -274,6 +501,9 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
     outputs = []
     for clip in jobs:
         role, audio, words_path, stamp = takes.resolve(clip)
+        pronounce = _pronounce_map(proj, role)
+        spoken_text = apply_pronounce(clip.text, pronounce)
+        tempo = float(role["tempo"]) if role.get("tempo") is not None else None
         dest, meta = clip_paths(proj, clip.id)
         if not force and dest.is_file() and dest.stat().st_size and meta.is_file():
             try:
@@ -291,32 +521,53 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
             words = []
             if provider == "edge":
                 try:
-                    words = asyncio.run(_edge(clip.text, role, mp3))
+                    words = asyncio.run(_edge(spoken_text, role, mp3))
+                    if pronounce and words and captions.align(clip.text, words) is None:
+                        words = _align_words_to_script(clip.text, [(w["w"], w["t"], w["t"] + w["d"]) for w in words],
+                                                       _duration(mp3), pronounce) or []
                 except (aiohttp.ClientError, EdgeTTSException, OSError, TimeoutError) as exc:
                     raise ConfigError(f"Edge could not synthesize '{clip.id}': {exc}; retry or use --provider offline, kokoro or file") from exc
             elif provider == "say":
-                _say(clip.text, role, root, mp3)
+                _say(spoken_text, role, root, mp3)
+                if tempo is not None and abs(tempo - 1.0) > 1e-4:
+                    sped = root / "speech_tempo.mp3"
+                    _apply_tempo(mp3, sped, tempo)
+                    sped.replace(mp3)
             elif provider in ("sapi", "mlx", "kokoro"):
                 wav = root / "speech.wav"
                 if provider == "sapi":
-                    windows_voice.write(clip.text, role, wav, proj.language)
+                    windows_voice.write(spoken_text, role, wav, proj.language)
                 elif provider == "mlx":
                     engine = engine or CustomVoice(model, device)
-                    engine.write(clip.text, role, wav, proj.language)
+                    engine.write(spoken_text, role, wav, proj.language)
                 else:
                     engine = engine or Kokoro(model, device)
-                    engine.write(clip.text, role, wav)
-                _convert(wav, mp3)
+                    engine.write(spoken_text, role, wav)
+                if tempo is not None and abs(tempo - 1.0) > 1e-4:
+                    _apply_tempo(wav, mp3, tempo)
+                else:
+                    _convert(wav, mp3)
             else:
                 if audio in (dest, meta) or words_path in (dest, meta):
                     raise ConfigError(f"file provider input for '{clip.id}' must be separate from generated vo/ files")
                 _convert(audio, mp3)
             duration = _duration(mp3)
+            timing = "edge" if provider == "edge" else "provided" if words_path else "estimated"
             if words_path is not None:
                 words = _read_words(words_path, duration)
-            timing = "edge" if provider == "edge" else "provided" if words_path else "estimated"
+            elif provider in ("say", "sapi", "mlx", "kokoro"):
+                if not aligner_checked:
+                    aligner = _open_aligner(proj)
+                    aligner_checked = True
+                if aligner is not None:
+                    aligned = aligner.align(mp3, clip.text, proj.language, duration, pronounce)
+                    if aligned:
+                        words = aligned
+                        timing = "aligned"
             if not words:
                 words = _fake_words(clip.text, duration)
+                if timing == "edge":
+                    timing = "estimated"
             speech_end = min(duration, max(w["t"] + w["d"] for w in words)) if words else duration
             data = {"provider": provider, "role": clip.role, "text": clip.text, "timing": timing,
                     "duration": duration, "speech_end": speech_end, "words": words, "fingerprint": stamp,
