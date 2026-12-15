@@ -41,6 +41,16 @@ ui:
   beat_drill: "練習"
   beat_cue: "次の試合"
   drill_target: "{reps}回中{target}回成功"
+  clip: "クリップ"
+  ai_voice: "AI音声"
+  axis_across: "横"
+  axis_net: "ネットから"
+  axis_height: "高さ"
+  single_camera: "単一カメラ推定"
+  net_clear: "ネット上 ≈ {d} m"
+  net_short: "白帯下 ≈ {d} m"
+  coach: "コーチ"
+  partner: "パートナー"
 voice:
   roles:
     pbp:     {voice: ja-JP-KeitaNeural,  rate: "+12%", pitch: "+3Hz", say_voice: Kyoko}

@@ -172,6 +172,8 @@ class Sheet:
         self.fonts = fonts
         self.items: list[Item] = []
         self.contacts: list[Box] = []
+        self.safe: Box | None = None  # Critical text prefers positions inside this box...
+        self.keepout: list[Box] = []  # ...and outside these platform controls.
         self._text: list[tuple] = []
 
     def _xy(self, points: list[Point]) -> np.ndarray:
@@ -179,6 +181,14 @@ class Sheet:
 
     def _px(self, width: float) -> int:
         return max(1, round(width * self.s))
+
+    def _blend(self, y0: int, y1: int, x0: int, x1: int, color: Color, weight: np.ndarray) -> None:
+        """Mix `color` into a region with a per-pixel weight in 0..1 (zero weight leaves pixels exact)."""
+        roi = self.a[y0:y1, x0:x1]
+        weight = np.ascontiguousarray(weight, np.float32)
+        fill = np.empty_like(roi)
+        fill[:] = color
+        self.a[y0:y1, x0:x1] = cv2.blendLinear(roi, fill, 1.0 - weight, weight)
 
     def line(self, points: list[Point], color: Color, width: float, *, closed: bool = False) -> None:
         if len(points) > 1:
@@ -231,8 +241,9 @@ class Sheet:
                 self.a[y0:y1, x0:x1] = color
             else:
                 roi = self.a[y0:y1, x0:x1]
-                col = np.asarray(color, dtype=np.float32)
-                self.a[y0:y1, x0:x1] = np.clip(roi.astype(np.float32) * (1.0 - a) + col * a, 0, 255).astype(np.uint8)
+                fill = np.empty_like(roi)
+                fill[:] = color
+                self.a[y0:y1, x0:x1] = cv2.addWeighted(roi, 1.0 - a, fill, a, 0.0)
             return
         rw, rh = x1 - x0, y1 - y0
         r = max(1, min(round(radius * self.s), rw // 2, rh // 2))
@@ -241,10 +252,7 @@ class Sheet:
         cv2.rectangle(mask, (0, r), (rw - 1, rh - r - 1), 255, -1)
         for cx, cy in ((r, r), (rw - r - 1, r), (r, rh - r - 1), (rw - r - 1, rh - r - 1)):
             cv2.circle(mask, (cx, cy), r, 255, -1, cv2.LINE_AA)
-        weight = (mask.astype(np.float32) / 255.0) * a
-        roi = self.a[y0:y1, x0:x1].astype(np.float32)
-        col = np.asarray(color, dtype=np.float32)
-        self.a[y0:y1, x0:x1] = np.clip(roi * (1.0 - weight[..., None]) + col * weight[..., None], 0, 255).astype(np.uint8)
+        self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (a / 255.0))
 
     def gradient_v(self, box: Box, color: Color, alpha_top: float, alpha_bottom: float) -> None:
         """Smooth vertical alpha gradient (top/bottom broadcast vignette)."""
@@ -255,11 +263,17 @@ class Sheet:
         y1 = min(h, round(box[3] * self.s))
         if x1 <= x0 or y1 <= y0:
             return
-        ramp = np.linspace(alpha_top, alpha_bottom, y1 - y0, dtype=np.float32)[:, None, None]
-        ramp = np.clip(ramp, 0.0, 1.0)
-        roi = self.a[y0:y1, x0:x1].astype(np.float32)
-        col = np.asarray(color, dtype=np.float32)
-        self.a[y0:y1, x0:x1] = np.clip(roi * (1.0 - ramp) + col * ramp, 0, 255).astype(np.uint8)
+        key = (y1 - y0, x1 - x0, tuple(color), round(alpha_top, 4), round(alpha_bottom, 4))
+        parts = Sheet._ramps.get(key)
+        if parts is None:  # The same vignette repeats on every frame.
+            ramp = np.clip(np.linspace(alpha_top, alpha_bottom, y1 - y0, dtype=np.float32), 0.0, 1.0)
+            weight = np.ascontiguousarray(np.broadcast_to(ramp[:, None], (y1 - y0, x1 - x0)))
+            fill = np.empty((y1 - y0, x1 - x0, 3), np.uint8)
+            fill[:] = color
+            if len(Sheet._ramps) > 64:
+                Sheet._ramps.clear()
+            parts = Sheet._ramps[key] = (1.0 - weight, weight, fill)
+        self.a[y0:y1, x0:x1] = cv2.blendLinear(self.a[y0:y1, x0:x1], parts[2], parts[0], parts[1])
 
     def glow_line(self, points: list[Point], color: Color, width: float, alpha: float = 1.0) -> None:
         """Layered broadcast glow stroke using subpixel antialiased OpenCV polylines."""
@@ -278,14 +292,10 @@ class Sheet:
         local_pts = pts.copy()
         local_pts[:, 0] -= x0 * 16
         local_pts[:, 1] -= y0 * 16
-        roi = self.a[y0:y1, x0:x1].astype(np.float32)
-        col = np.asarray(color, dtype=np.float32)
         for mult, layer_a in ((2.6, 0.22 * alpha), (1.6, 0.42 * alpha)):
             layer = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
             cv2.polylines(layer, [local_pts], False, 255, self._px(width * mult), cv2.LINE_AA, 4)
-            wt = (layer.astype(np.float32) / 255.0) * layer_a
-            roi = roi * (1.0 - wt[..., None]) + col * wt[..., None]
-        self.a[y0:y1, x0:x1] = np.clip(roi, 0, 255).astype(np.uint8)
+            self._blend(y0, y1, x0, x1, color, layer.astype(np.float32) * (layer_a / 255.0))
         self.line(points, color, width)
 
     def disc_alpha(self, p: Point, radius: float, color: Color | None, alpha: float = 1.0,
@@ -304,10 +314,7 @@ class Sheet:
         if color and alpha > 1e-4:
             mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
             cv2.circle(mask, center, r, 255, -1, cv2.LINE_AA, 4)
-            wt = (mask.astype(np.float32) / 255.0) * min(max(alpha, 0.0), 1.0)
-            roi = self.a[y0:y1, x0:x1].astype(np.float32)
-            col = np.asarray(color, dtype=np.float32)
-            self.a[y0:y1, x0:x1] = np.clip(roi * (1.0 - wt[..., None]) + col * wt[..., None], 0, 255).astype(np.uint8)
+            self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (min(max(alpha, 0.0), 1.0) / 255.0))
         if outline:
             self.disc(p, radius, None, outline, width)
 
@@ -324,18 +331,13 @@ class Sheet:
             return
         c_local = (round(center[0] * self.s - x0), round(center[1] * self.s - y0))
         axes = (max(1, round(rx * self.s)), max(1, round(ry * self.s)))
-        col = np.asarray(color, dtype=np.float32)
-        roi = self.a[y0:y1, x0:x1].astype(np.float32)
         if fill_alpha > 1e-4:
             fill_m = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
             cv2.ellipse(fill_m, c_local, axes, 0, 0, 360, 255, -1, cv2.LINE_AA)
-            wt = (fill_m.astype(np.float32) / 255.0) * fill_alpha
-            roi = roi * (1.0 - wt[..., None]) + col * wt[..., None]
+            self._blend(y0, y1, x0, x1, color, fill_m.astype(np.float32) * (fill_alpha / 255.0))
         glow_m = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
         cv2.ellipse(glow_m, c_local, axes, 0, 0, 360, 255, self._px(width * 2.2), cv2.LINE_AA)
-        wt_g = (glow_m.astype(np.float32) / 255.0) * 0.28
-        roi = roi * (1.0 - wt_g[..., None]) + col * wt_g[..., None]
-        self.a[y0:y1, x0:x1] = np.clip(roi, 0, 255).astype(np.uint8)
+        self._blend(y0, y1, x0, x1, color, glow_m.astype(np.float32) * (0.28 / 255.0))
         cv2.ellipse(self.a, (round(center[0] * self.s), round(center[1] * self.s)), axes, 0, 0, 360,
                     color, self._px(width), cv2.LINE_AA)
 
@@ -366,17 +368,83 @@ class Sheet:
         pts[:, 1] -= y0 * 16
         mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
         cv2.polylines(mask, [pts], closed, 255, self._px(width), cv2.LINE_AA, 4)
-        wt = (mask.astype(np.float32) / 255.0) * min(max(alpha, 0.0), 1.0)
-        roi = self.a[y0:y1, x0:x1].astype(np.float32)
-        col = np.asarray(color, dtype=np.float32)
-        self.a[y0:y1, x0:x1] = np.clip(roi * (1.0 - wt[..., None]) + col * wt[..., None], 0, 255).astype(np.uint8)
+        self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (min(max(alpha, 0.0), 1.0) / 255.0))
+
+    def lines_alpha(self, lines: list[list[Point]], color: Color, width: float, alpha: float) -> None:
+        """Several translucent polylines blended once, so overlaps do not double up (court grids)."""
+        lines = [ln for ln in lines if len(ln) >= 2]
+        if not lines or alpha <= 1e-4:
+            return
+        xs = [p[0] for ln in lines for p in ln]
+        ys = [p[1] for ln in lines for p in ln]
+        pad = width + 4
+        h, w = self.a.shape[:2]
+        x0 = max(0, round((min(xs) - pad) * self.s))
+        y0 = max(0, round((min(ys) - pad) * self.s))
+        x1 = min(w, round((max(xs) + pad) * self.s))
+        y1 = min(h, round((max(ys) + pad) * self.s))
+        if x1 <= x0 or y1 <= y0:
+            return
+        shift = np.array([x0 * 16, y0 * 16], np.int32)
+        mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        cv2.polylines(mask, [self._xy(ln) - shift for ln in lines], False, 255, self._px(width), cv2.LINE_AA, 4)
+        self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (min(alpha, 1.0) / 255.0))
+
+    _shadows: dict[tuple, np.ndarray] = {}
+    _ramps: dict[tuple, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+    def soft_shadow(self, box: Box, radius: float = 8, alpha: float = 0.45, blur: float = 9,
+                    offset: Point = (0, 5)) -> None:
+        """Gaussian drop shadow under a rounded box, the way broadcast plates sit on footage.
+
+        The blurred sprite depends only on size, radius, blur and strength, so it is made once and reused."""
+        if alpha <= 1e-4:
+            return
+        h, w = self.a.shape[:2]
+        gx0, gy0 = round((box[0] + offset[0]) * self.s), round((box[1] + offset[1]) * self.s)
+        bw, bh = round((box[2] + offset[0]) * self.s) - gx0, round((box[3] + offset[1]) * self.s) - gy0
+        if bw <= 0 or bh <= 0:
+            return
+        pad = math.ceil((blur * 3 + 2) * self.s)
+        r = max(0, round(radius * self.s))
+        sigma = max(0.5, blur * self.s * 0.6)
+        key = (bw, bh, r, round(sigma, 3), round(alpha, 4), pad)
+        sprite = Sheet._shadows.get(key)
+        if sprite is None:
+            sprite = np.zeros((bh + 2 * pad, bw + 2 * pad), np.float32)
+            bx0, by0, bx1, by1 = pad, pad, pad + bw, pad + bh
+            cv2.rectangle(sprite, (bx0 + r, by0), (bx1 - r, by1), 1.0, -1)
+            cv2.rectangle(sprite, (bx0, by0 + r), (bx1, by1 - r), 1.0, -1)
+            for cx, cy in ((bx0 + r, by0 + r), (bx1 - r, by0 + r), (bx0 + r, by1 - r), (bx1 - r, by1 - r)):
+                cv2.circle(sprite, (cx, cy), r, 1.0, -1, cv2.LINE_AA)
+            sprite = cv2.GaussianBlur(sprite, (0, 0), sigma) * alpha
+            sprite[sprite < 0.01] = 0
+            if len(Sheet._shadows) > 512:
+                Sheet._shadows.clear()
+            Sheet._shadows[key] = sprite
+        sx0, sy0 = gx0 - pad, gy0 - pad
+        x0, y0 = max(0, sx0), max(0, sy0)
+        x1, y1 = min(w, sx0 + sprite.shape[1]), min(h, sy0 + sprite.shape[0])
+        if x1 <= x0 or y1 <= y0:
+            return
+        self._blend(y0, y1, x0, x1, (0, 0, 0), sprite[y0 - sy0:y1 - sy0, x0 - sx0:x1 - sx0])
+
+    def outline(self, box: Box, color: Color, width: float = 1.5, radius: float = 6, alpha: float = 1.0) -> None:
+        """Thin rounded border, for outlined broadcast chips."""
+        x0, y0, x1, y1 = box
+        r = min(radius, (x1 - x0) / 2, (y1 - y0) / 2)
+        pts: list[Point] = []
+        for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+            pts += [(cx + r * math.cos(math.radians(a0 + k * 15)), cy + r * math.sin(math.radians(a0 + k * 15)))
+                    for k in range(7)]
+        self.line_alpha(pts, color, width, alpha, closed=True)
 
     def glyph(self, p: Point, text: str, size: int, color: Color, *, role: str = "display") -> None:
         """Paint a centered non-layout graphic glyph (such as a jersey number inside a court disc)."""
         path = self.fonts.get(role) or self.fonts.get("display")
         font = _font(path, max(1, round(size * self.s)))
-        self._text.append(((text,), font, size * 1.1, (p[0] - size, p[1] - size * 0.6, p[0] + size, p[1] + size * 0.6),
-                           0.0, color, None, "center", None, False, 0.0, 1.0, None))
+        self._text.append(dict(rows=(text,), font=font, step=size * 1.1, pad=0.0, color=color, align="center",
+                               box=(p[0] - size, p[1] - size * 0.6, p[0] + size, p[1] + size * 0.6)))
 
     def arrow(self, tip: Point, toward: Point, color: Color, size: float) -> None:
         angle = math.atan2(tip[1] - toward[1], tip[0] - toward[0])
@@ -393,16 +461,20 @@ class Sheet:
              role: str = "display", lines: int = 1, align: str = "left", fill: Color | None = None,
              pad: float = 0, minimum: int = 26, critical: bool = True, simpler: tuple[str, ...] = (),
              lit: tuple[int, int, Color] | None = None, shadow: bool = False, radius: float = 0.0,
-             fill_alpha: float = 1.0, accent_bar: Color | None = None) -> Box:
+             fill_alpha: float = 1.0, accent_bar: Color | None = None, border: Color | None = None,
+             anchor: str = "top", optional: bool = False) -> Box | None:
         """Place text at the first candidate clear of contacts and other labels.
 
         `simpler` gives shorter wordings to try once every position collides. When nothing is
         clear the first choice is still drawn, so the audit can flag it. `lit` colours one
-        character range of `text`.
+        character range of `text`. `anchor="bottom"` treats each candidate y as the box bottom,
+        so a caption that wraps grows upwards. `border` outlines the plate. An `optional`
+        note is dropped, and None returned, when no position is clear.
         """
         choice = None
+        clear = False
         for wording in (text, *simpler):
-            path = self.fonts.get(role)
+            path = self.fonts.get(role) or self.fonts.get("display")
             if self.fonts.get("unicode") and (_unicode(wording) or not all(_covers(path, c) for c in wording)):
                 path = next((p for p in (self.fonts.get("display"), self.fonts["unicode"])
                              if all(_covers(p, c) for c in wording)), self.fonts["unicode"])
@@ -412,47 +484,82 @@ class Sheet:
             h = step * len(rows) + 2 * pad
             for x, y in at:
                 left = x - w * {"left": 0, "center": 0.5, "right": 1}[align]
+                y = y - h if anchor == "bottom" else y
                 box = (left, y, left + w, y + h)
                 option = (rows, font, step, box)
                 choice = choice or option
-                if not any(overlap(box, c) for c in self.contacts) and not any(
+                masked = not inside(box, (0, 0, PW, PH)) or critical and (
+                    (self.safe and not inside(box, self.safe)) or any(overlap(box, k) for k in self.keepout))
+                if not masked and not any(overlap(box, c) for c in self.contacts) and not any(
                         crosses(i.line, box) if i.line else overlap(box, i.box) for i in self.items):
                     choice = option
+                    clear = True
                     break
             else:
                 continue
             break
+        if optional and not clear:
+            return None
         rows, font, step, box = choice
-        self._text.append((rows, font, step, box, pad, color, fill, align, lit, shadow, radius, fill_alpha, accent_bar))
+        self._text.append(dict(rows=rows, font=font, step=step, box=box, pad=pad, color=color, fill=fill,
+                               align=align, lit=lit, shadow=shadow, radius=radius, fill_alpha=fill_alpha,
+                               accent_bar=accent_bar, border=border))
         self.items.append(Item(name, box, critical))
         return box
 
+    def _rows(self, t: dict):
+        """(x, y, row, begin) for each painted line of one text entry, in pixels."""
+        font, box, pad, step = t["font"], t["box"], t.get("pad", 0.0), t["step"]
+        ascent, descent = font.getmetrics()
+        begin = 0
+        for n, row in enumerate(t["rows"]):
+            free = (box[2] - box[0] - 2 * pad) * self.s - font.getlength(row.rstrip())
+            x = (box[0] + pad) * self.s + free * {"left": 0, "center": 0.5, "right": 1}[t.get("align", "left")]
+            y = (box[1] + pad + step * (n + 0.5)) * self.s - (ascent + descent) / 2
+            yield x, y, row, begin
+            begin += len(row)
+
+    def _text_shadow(self, t: dict) -> None:
+        """A soft blurred shadow under unplated text, so it reads on any footage."""
+        box = t["box"]
+        h, w = self.a.shape[:2]
+        pad = 14
+        x0, y0 = max(0, round((box[0] - pad) * self.s)), max(0, round((box[1] - pad) * self.s))
+        x1, y1 = min(w, round((box[2] + pad) * self.s)), min(h, round((box[3] + pad) * self.s))
+        if x1 <= x0 or y1 <= y0:
+            return
+        layer = Image.new("L", (x1 - x0, y1 - y0), 0)
+        d = ImageDraw.Draw(layer)
+        off = 2.5 * self.s
+        for x, y, row, _ in self._rows(t):
+            d.text((x - x0 + off, y - y0 + off * 1.3), row, font=t["font"], fill=255)
+        mask = cv2.GaussianBlur(np.asarray(layer, np.float32) / 255.0, (0, 0), max(0.6, 3.2 * self.s)) * 0.9
+        mask = np.clip(mask * 1.6, 0, 0.92)
+        mask[mask < 0.02] = 0  # Leave pixels the shadow barely reaches untouched.
+        self._blend(y0, y1, x0, x1, (6, 6, 6), mask)
+
     def finish(self) -> Image.Image:
-        for *_, box, _, _, fill, _, _, shadow, radius, fill_alpha, accent_bar in self._text:
+        for t in self._text:
+            box, fill, radius = t["box"], t.get("fill"), t.get("radius", 0.0)
             if fill:
-                if shadow:
-                    self.rect_alpha((box[0] + 2, box[1] + 4, box[2] + 2, box[3] + 4), (4, 8, 16), 0.42, radius)
-                self.rect_alpha(box, fill, fill_alpha, radius)
-                if accent_bar:
-                    self.rect_alpha((box[0], box[1], box[0] + 6, box[3]), accent_bar, 1.0, min(radius, 3))
+                if t.get("shadow"):
+                    self.soft_shadow(box, radius, 0.5, 8, (0, 4))
+                self.rect_alpha(box, fill, t.get("fill_alpha", 1.0), radius)
+                if t.get("accent_bar"):
+                    self.rect_alpha((box[0], box[1], box[0] + 6, box[3]), t["accent_bar"], 1.0, min(radius, 3))
+                if t.get("border"):
+                    self.outline((box[0] + 0.75, box[1] + 0.75, box[2] - 0.75, box[3] - 0.75), t["border"], 1.6,
+                                 radius, 0.9)
+            elif t.get("shadow"):
+                self._text_shadow(t)
         image = Image.fromarray(self.a)
         d = ImageDraw.Draw(image)
-        off = max(1, round(2.5 * self.s))
-        for rows, font, step, box, pad, color, _, align, lit, shadow, _, _, _ in self._text:
-            begin = 0
-            ascent, descent = font.getmetrics()
-            for n, row in enumerate(rows):
-                free = (box[2] - box[0] - 2 * pad) * self.s - font.getlength(row.rstrip())
-                x = (box[0] + pad) * self.s + free * {"left": 0, "center": 0.5, "right": 1}[align]
-                y = (box[1] + pad + step * (n + 0.5)) * self.s - (ascent + descent) / 2
-                if shadow:
-                    d.text((x + off, y + off), row, font=font, fill=(6, 10, 18))
-                d.text((x, y), row, font=font, fill=color)
+        for t in self._text:
+            font, lit = t["font"], t.get("lit")
+            for x, y, row, begin in self._rows(t):
+                d.text((x, y), row, font=font, fill=t["color"])
                 if lit:
                     a, b = max(lit[0] - begin, 0), min(lit[1] - begin, len(row))
                     if a < b:
-                        if shadow:
-                            d.text((x + font.getlength(row[:a]) + off, y + off), row[a:b], font=font, fill=(6, 10, 18))
                         d.text((x + font.getlength(row[:a]), y), row[a:b], font=font, fill=lit[2])
-                    begin += len(row)
         return image

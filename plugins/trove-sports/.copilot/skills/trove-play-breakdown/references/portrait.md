@@ -45,17 +45,32 @@ portrait:
   srt: true                  # emit paired .srt beside final.mp4
 ```
 
-At 1080×1920 the stacked canvas allocates `[0, 800)` to full-bleed native footage (with glowing observed ball trails, focus floor rings/chevrons clear of contacts, and optional `footage_zoom`), `[800, 884)` to bold word-highlighted captions, `[884, 990)` to the beat-accented header with live clip clock and tag, and `[990, 1920)` to the lower analysis pane (no progress bar). Both panes read one `Frame` per output index, pinning confirmed contacts to their original native frames across speed changes, freezes and cuts.
+At 1080×1920 the stacked canvas allocates `[0, 800)` to full-bleed native footage, `[800, 884)` to a label strip with the live clip clock, `[884, 990)` to the beat-accented header (view title, note, tag chip, or live X/Y/Z telemetry on `flight`), and `[990, 1920)` to the lower analysis pane, with no progress bar. The footage carries top and bottom gradients and bold two-line captions with the spoken word highlighted, sitting on the lower gradient. It also shows the glowing observed ball trail and focus floor ring. With a `homography` track (see [tracking](tracking.md#imported-evidence-bundles-portrait-coach)) the ring is a true court-plane circle and `pane.route` is also drawn on the floor; without one an ellipse is used. A chevron and name chip mark the focus, switching to a shoulder leader when the ball is near the head, and all of it stays clear of contacts. Non-file voices add a `REPLAY · AI VOICE` chip. Both panes read one `Frame` per output index, pinning confirmed contacts to their original native frames across speed changes, freezes and cuts.
 
 Landscape-only segment keys (`overlays`, `diagram`, `transition`, `view`, `zoom`, `enhance`) are rejected under `portrait-coach`. Each portrait segment sets `type` (`live`, `breakdown`, or `footage`), one timing source (`freeze`, `time`, or `src_start` with optional `speed`), optional `crop: [x, y]`, optional `footage_zoom: 1..4`, optional `earlier: true` (labels an earlier comparison `EARLIER PLAY`), optional `event`, and `pane`. Keep closing beats in matched replay motion (`src_start`/`speed` or `time:`) rather than freezing the top pane on one still frame for the entire close; reserve `freeze` for decisive contact holds or a short `hold: true` tail.
 
 | `pane.view` | Purpose | Key options |
 | --- | --- | --- |
-| `board` | Full-width moving 2D court, jersey-numbered discs, trails, contact order, routes | `route`, `partner_route`, `spacing: [id1, id2]`, `target_zone: [l, w, r]`, `phases`, `title`, `subtitle` |
-| `flight` | Perspective 3D court, glowing arc, ground trace, net/height scale, apex, live X/Y/Z telemetry | `angle: angled \| side`; marked `ESTIMATE`; falls back if depth missing |
+| `board` | Full-bleed moving 2D court that pushes in from the whole court to the active players (both teams when tracked), jersey-numbered discs, trails, contact order, routes | `route`, `partner_route`, `spacing: [id1, id2]`, `target_zone: [l, w, r]`, `phases`, `title`, `subtitle`, `reveal`, `push: true \| false` |
+| `flight` | Perspective 3D half court that slowly orbits, net mesh, glowing arc limited to the recent flight, ground trace, apex chip, net-clearance chip, live X/Y/Z header | `angle: angled \| side`, `orbit: 0..90` degrees (default 26); marked `SINGLE-CAMERA ESTIMATE`; falls back if depth missing |
 | `detail` | Zoomed native close-up of the same instant; protects hands/ball at contact | `subject: id`, `zoom: 1..6`, `zoom_end: 1..6`, `callout`; hides marker if unconfirmed or occluded |
 | `drill` | Labelled animated drill (single or pair phase) with repetitions and target | Required with `beat: drill`, `route`, `instruction`, `reps`, `target`; optional `coach`, `tosses`, `steps`, `partner` |
 | `checklist` | Four-part progressive closing checklist (≥ 3s on `cue`) with synced whole-court minimap | Required with `beat: cue`, `instruction`, optional `hold: true`, `minimap: true \| false` |
+
+### Word cues and time curves
+
+Motion follows the narration. Anywhere a timing cue is accepted you may give seconds into the segment, `vo_end`, `end-0.5`, `src=23.4` (a source time), or a spoken word: `@word` (first match), `@word#2` (second match), and `@word+0.2` / `@word-0.3` offsets. Cues resolve against the voiced word timings before the first frame is drawn, so a cue naming a word that is not said stops the render with an error. The following accept cues:
+
+- `pane.reveal`: when a board route starts drawing.
+- `pane.phases[].at`.
+- `pane.steps` entries written as `{text, at}`.
+- `pane.tosses[].at`.
+- `pane.partner.at`.
+- `pane.partner.call_at`.
+
+Prefer word cues over guessed seconds.
+
+Portrait `time:` keyframes follow a monotone cubic curve by default (segment `time_curve: smooth`), so slow motion eases in and out without overshooting a frame; `time_curve: linear` restores straight segments. Confirmed contacts still land on their native frame.
 
 ## Coaching close, budget fitting and names
 

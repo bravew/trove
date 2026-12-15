@@ -61,6 +61,7 @@ required with `players` or `flight`. Unknown keys are errors.
 | `subjects` | `t,id,x,y` (box or body centre) | native image pixels | `raw` |
 | `players` | `t,id,x,y` | court units | `estimate` |
 | `flight` | `t,x,y,z` (optional) | court units, `z` up | `estimate`, never `raw` |
+| `homography` | `t,h11,h12,h13,h21,h22,h23,h31,h32,h33` (optional) | court units → native pixels | `estimate` |
 
 - **Time.** `origin` is the data time of source frame 0, in `frames` or `seconds`, and
   applies to samples, events, cuts, bounces, gaps and calibration. Seconds convert at the
@@ -86,6 +87,15 @@ required with `players` or `flight`. Unknown keys are errors.
   wording; all others are replaced with neutral text. Model proposals start as `candidate`;
   set `confirmed` only after checking native frames. Proximity never assigns an actor.
   Storyboard `event:` IDs must exist and not be rejected.
+
+- **Opponents.** `players` may hold both teams. Give each ID a `portrait.jerseys` number and a
+  `portrait.teams` side (`home` or `away`) so boards draw the opposition too. Only the focus
+  and the `spacing` pair are labelled, and the board frames whoever is near the play.
+- **Homography (optional).** A per-frame 3×3 matrix taking court metres (length, width) to native
+  image pixels, normalised so `h33 = 1`. It lets footage overlays (floor rings and routes)
+  sit on the real court plane. Singular or non-finite rows are rejected. Like court tracks, it
+  breaks at shots and is withheld outside usable calibration. Without it, overlays fall
+  back to image-space ellipses.
 
 Any invalid supplied record stops the import and is listed. Absent optional tracks are
 listed as missing instead. Without depth, use the 2D replay or a marked illustration. A

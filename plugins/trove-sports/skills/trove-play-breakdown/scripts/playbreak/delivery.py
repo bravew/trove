@@ -12,6 +12,15 @@ from .track import Track
 _LANDSCAPE_ONLY = ("overlays", "diagram", "transition", "view", "zoom", "enhance")
 
 
+def _cue(value: object, optional: bool = False) -> bool:
+    """Seconds from the segment start, or a word/marker cue resolved against its narration."""
+    if value is None:
+        return optional
+    if type(value) in (int, float):
+        return math.isfinite(value) and value >= 0
+    return isinstance(value, str) and bool(value.strip())
+
+
 def storyboard(proj: Project) -> None:
     """Validate portrait-specific editorial structure before requesting speech."""
     specs = proj.spec['segments']
@@ -75,9 +84,10 @@ def storyboard(proj: Project) -> None:
             if not isinstance(phases, list) or not phases:
                 raise ConfigError(f'{key}.pane.phases must be a nonempty list of {{at, label}} entries')
             for p_idx, phase in enumerate(phases):
-                if (not isinstance(phase, dict) or type(phase.get('at')) not in (int, float)
+                if (not isinstance(phase, dict) or not (type(phase.get('at')) in (int, float) or _cue(phase.get('at')))
                         or not isinstance(phase.get('label'), str) or not phase['label'].strip()):
-                    raise ConfigError(f'{key}.pane.phases[{p_idx}] needs numeric `at` (source frame) and nonempty `label`')
+                    raise ConfigError(f'{key}.pane.phases[{p_idx}] needs `at` (a source frame, or a word cue such as '
+                                      "'@net') and nonempty `label`")
         if 'minimap' in pane and not isinstance(pane['minimap'], bool):
             raise ConfigError(f'{key}.pane.minimap must be true or false')
         if 'coach' in pane:
@@ -91,10 +101,23 @@ def storyboard(proj: Project) -> None:
                     isinstance(t, dict) and isinstance(t.get('to'), list) and len(t['to']) == 2
                     and all(type(x) in (float, int) and math.isfinite(x) for x in t['to']) for t in tosses):
                 raise ConfigError(f'{key}.pane.tosses entries need `to: [length, width]`')
+            if not all(_cue(t.get('at'), True) for t in tosses):
+                raise ConfigError(f'{key}.pane.tosses[].at must be seconds or a word cue')
+        if not _cue(pane.get('reveal'), True):
+            raise ConfigError(f'{key}.pane.reveal must be seconds or a word cue such as "@lane"')
+        if 'orbit' in pane and (type(pane['orbit']) not in (int, float) or not 0 <= pane['orbit'] <= 90):
+            raise ConfigError(f'{key}.pane.orbit must be 0..90 degrees')
+        if 'push' in pane and not isinstance(pane['push'], bool):
+            raise ConfigError(f'{key}.pane.push must be true or false')
+        if seg.get('time_curve', 'smooth') not in ('smooth', 'linear'):
+            raise ConfigError(f'{key}.time_curve must be smooth or linear')
         if 'steps' in pane:
             steps = pane['steps']
-            if not isinstance(steps, list) or not all(isinstance(s, str) and s.strip() for s in steps):
-                raise ConfigError(f'{key}.pane.steps must be a list of nonempty step labels')
+            if not isinstance(steps, list) or not all(
+                    (isinstance(s, str) and s.strip()) or (isinstance(s, dict) and isinstance(s.get('text'), str)
+                                                          and s['text'].strip() and _cue(s.get('at'), True))
+                    for s in steps):
+                raise ConfigError(f'{key}.pane.steps must be nonempty labels or {{text, at}} entries with a cue')
         if 'partner' in pane:
             partner = pane['partner']
             if (not isinstance(partner, dict)
@@ -102,6 +125,8 @@ def storyboard(proj: Project) -> None:
                                and all(type(x) in (float, int) and math.isfinite(x) for x in partner[k])
                                for k in ('start', 'to'))):
                 raise ConfigError(f'{key}.pane.partner needs `start` and `to` [length, width] points in metres')
+            if not all(_cue(partner.get(k), True) for k in ('at', 'call_at')):
+                raise ConfigError(f'{key}.pane.partner.at and call_at must be seconds or word cues')
         spacing = pane.get('spacing')
         if spacing is not None and (not isinstance(spacing, list) or len(spacing) != 2
                                     or not all(isinstance(v, str) and v for v in spacing) or spacing[0] == spacing[1]):

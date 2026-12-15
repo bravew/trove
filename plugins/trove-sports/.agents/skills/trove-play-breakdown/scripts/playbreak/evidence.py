@@ -30,7 +30,11 @@ TRACKS = {
     "subjects": (("x", "y"), "raw"),
     "players": (("x", "y"), "estimate"),
     "flight": (("x", "y", "z"), "estimate"),
+    # Optional per-frame court-to-image transform: court metres (length, width, 1) to native
+    # pixels, row-major. Moving cameras need one per frame; it is interpolated like a track.
+    "homography": (("h11", "h12", "h13", "h21", "h22", "h23", "h31", "h32", "h33"), "estimate"),
 }
+OPTIONAL = ("homography",)  # Never reported as missing.
 NAMED = ("players", "subjects")  # One sparse series per subject ID.
 COURT = ("players", "flight")  # Court metres; everything else is native pixels.
 BALL = ("ball", "flight")  # Paths end at contacts and bounces.
@@ -398,6 +402,14 @@ def _samples(path: Path, name: str, default: str, clock: _Clock, size: tuple[int
                 samples[frame] = None
                 continue
             values = [_number(row[key], f"{where} {key}") for key in coords]
+            if name == "homography":
+                matrix = np.array(values, float).reshape(3, 3)
+                if abs(matrix[2, 2]) > 1e-12:
+                    matrix = matrix / matrix[2, 2]  # One scale, so neighbouring samples interpolate.
+                if not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-12:
+                    raise _fail(where, "homography is not a finite invertible 3x3 transform")
+                samples[frame] = Observation(frame, tuple(float(v) for v in matrix.ravel()), quality)
+                continue
             if court:
                 decl, order, signs = court
                 scale = UNITS[decl["unit"]]
@@ -507,12 +519,13 @@ def load(proj: Project) -> Bundle:
     dropouts += [(f, f + 1) for f, obs in series.get("ball", {}).get("", {}).items() if obs is None]
     spans: dict[tuple[str, str], tuple[Span, ...]] = {}
     for name, subjects_of in series.items():
-        breaks = cuts | (contacts if name in BALL else set()) | (shots if name in COURT else set())
+        projected = name in COURT or name == "homography"
+        breaks = cuts | (contacts if name in BALL else set()) | (shots if projected else set())
         counts = dict.fromkeys(("declared_gap", "uncalibrated", "unsupported"), 0)
         qualities: dict[str, int] = {}
         for ident, samples in subjects_of.items():
             own = [(a, b) for track, who, a, b in gaps if track in (None, name) and who in (None, ident)]
-            blocked = own + (unsafe if name in COURT else []) + (dropouts if name == "flight" else [])
+            blocked = own + (unsafe if projected else []) + (dropouts if name == "flight" else [])
             spans[name, ident] = runs = _spans(samples, blocked, breaks, info[name]["max_gap"])
             kept = {o.frame for run in runs for o in run}
             for f, obs in samples.items():
@@ -528,7 +541,7 @@ def load(proj: Project) -> Bundle:
         if name in NAMED:
             info[name]["subjects"] = sorted(subjects_of)
 
-    missing = [name for name in TRACKS if name not in tracks]
+    missing = [name for name in TRACKS if name not in tracks and name not in OPTIONAL]
     if "calibration" not in data and any(name in tracks for name in COURT):
         missing.append("calibration")
     limits = ["No automatic actor attribution; only confirmed ledger entries name an actor."]

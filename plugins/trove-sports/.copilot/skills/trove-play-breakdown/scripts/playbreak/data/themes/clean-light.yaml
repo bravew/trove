@@ -12,6 +12,18 @@ colors:
   muted:     "#5B6577"
   diagram_bg: "#E9EDF4"
   diagram_stripe: "#DDE3EE"
+  pane:       "#E9EDF4"
+  board:      "#B9D3E0"
+  board_zone: "#A8C6D6"
+  board_line: "#FFFFFF"
+  strip:      "#F4F6FA"
+  ink:        "#E9EDF4"
+  focus:      "#0BA5C9"
+  ball:       "#FF8A00"
+  home:       "#0E1A2B"
+  away:       "#E0353B"
+  route:      "#14A85A"
+  caption_lit: "#FFB347"
 style:
   panel_opacity: 0.88
   shadow: 0.35

@@ -41,6 +41,16 @@ ui:
   beat_drill: "EXERCICE"
   beat_cue: "PROCHAIN MATCH"
   drill_target: "{target} réussis sur {reps}"
+  clip: "CLIP"
+  ai_voice: "VOIX IA"
+  axis_across: "LARGEUR"
+  axis_net: "DU FILET"
+  axis_height: "HAUTEUR"
+  single_camera: "ESTIMATION MONO-CAMÉRA"
+  net_clear: "AU-DESSUS DU FILET ≈ {d} m"
+  net_short: "SOUS LA BANDE ≈ {d} m"
+  coach: "COACH"
+  partner: "PARTENAIRE"
 voice:
   roles:
     pbp:     {voice: fr-CA-AntoineNeural, rate: "+14%", pitch: "+4Hz", say_voice: Thomas}

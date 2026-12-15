@@ -71,17 +71,26 @@ class AnalysisViews(unittest.TestCase):
             c = self.composer(sport)
             for segment, source in (("slow", 213), ("slow", 216), ("slow", 219), ("outcome", 264)):
                 image = self.shot(c, segment, source)
-                pane = image[990:]
-                ys, xs = np.nonzero((pane == c.colors["court"]).all(axis=2))
-                x0, x1, y0, y1 = xs.min(), xs.max(), ys.min() + 990, ys.max() + 990
-                for ident, color in (("a", "highlight"), ("b", "secondary")):
-                    # Independent of the renderer: fixture pixels to a fraction of the painted court.
+                frame = next(f for f in c.plan if f.segment.id == segment and f.source == source)
+                scale, ox, oy = c._board_at(frame, c.shots[frame.index])
+
+                def to(x: float, y: float) -> tuple[int, int]:
+                    return round(x * scale + ox), round(y * scale + oy)
+
+                # The transform agrees with the painted court wherever its corners are on the canvas.
+                surface = {tuple(c.pal["board"]), tuple(c.pal["zone"])}
+                for x, y in ((0.5, 0.5), (length - 0.5, 0.5), (0.5, width - 0.5), (length - 0.5, width - 0.5)):
+                    X, Y = to(x, y)
+                    if 10 < X < 1070 and 1000 < Y < 1910:
+                        self.assertIn(tuple(int(v) for v in image[Y, X]), surface, (sport, source, x, y))
+                for ident, color in (("a", c.pal["focus"]), ("b", c.colors["secondary"])):
+                    # Independent of the renderer: fixture pixels to court metres.
                     px, py = fixture._subject(source, ident)
                     u, v = (px - 78) / 484, (py + 24 - 88) / 220
-                    patch = image[round(y0 + v * (y1 - y0)) - 3:, round(x0 + u * (x1 - x0)) - 3:][:7, :7]
-                    share = (patch == c.colors[color]).all(axis=2).mean()
+                    X, Y = to(u * length, v * width)
+                    patch = image[Y - 3:Y + 4, X - 3:X + 4]
+                    share = (patch == color).all(axis=2).mean()
                     self.assertGreater(share, 0.5, (sport, source, ident))
-                self.assertAlmostEqual((x1 - x0) / (y1 - y0), length / width, delta=0.05)
 
     def test_camera_matches_opencv(self) -> None:
         corners = [(x, y, z) for x in (0, 18) for y in (0, 9) for z in (0, 4)]
@@ -130,7 +139,7 @@ class AnalysisViews(unittest.TestCase):
         self.assertFalse([n for n in names if n.startswith("contact:")])
         self.assertNotIn("legend:diamond", names)
         self.assertFalse((image[990:1440] == c.colors["secondary"]).all(axis=2).any())
-        self.assertNotIn("Jo", [row for rows, *_ in c.sheet._text for row in rows])
+        self.assertNotIn("Jo", [row for t in c.sheet._text for row in t["rows"]])
 
     def test_detail_identity(self) -> None:
         c = self.composer()
@@ -154,7 +163,7 @@ class AnalysisViews(unittest.TestCase):
             spec["segments"][3]["pane"] = {"view": "detail"}
         c = self.composer(edit=other)
         self.shot(c, "detail", 264)
-        rows = [row for rows, *_ in c.sheet._text for row in rows]
+        rows = [row for t in c.sheet._text for row in t["rows"]]
         self.assertFalse([row for row in rows if "Jo" in row])  # A reviewed actor, but not an approved name.
 
     def test_missing_depth(self) -> None:

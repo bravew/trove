@@ -46,7 +46,8 @@ class PortraitRender(unittest.TestCase):
         root = Path(tmp.name)
         source = root / 'source.mp4'
         fixture._source(source, 'basketball', False, dict(ball=[], subjects=[], players=[]))
-        specs = [dict(id='change', duration=1, time=[[0, {'frame': 0}], [0.5, 0.5], [1, 0.625]]),
+        specs = [dict(id='change', duration=1, time=[[0, {'frame': 0}], [0.5, 0.5], [1, 0.625]],
+                      time_curve='linear'),
                  dict(id='hold', duration=0.5, freeze={'frame': 216}),
                  dict(id='cut', duration=0.5, src_start={'frame': 352})]
         (root / 'project.yaml').write_text(yaml.safe_dump(dict(source=source.name, segments=specs,
@@ -77,6 +78,26 @@ class PortraitRender(unittest.TestCase):
                     self.assertEqual((read_pane(upper, 1), read_pane(lower, 1.25)), (expected, expected), k)
             finally:
                 reader.close()
+
+    def test_smooth_curve_keeps_panes_in_sync(self) -> None:
+        p = Project(self.project.root)
+        p.spec['segments'][0] = {k: v for k, v in p.spec['segments'][0].items() if k != 'time_curve'}
+        segs = timeline.build(p, self.source.fps, frame_grid=30)
+        self.assertEqual(segs[0].curve, 'smooth')
+        plan = schedule(p.portrait, segs, self.source)
+        path = render.render(p, segs, size=(720, 1280), fps=30, encoder='libx264', hwaccel='none',
+                             plan=plan, pane=Pair(), output=p.path('build', 'smooth.mp4'))
+        reader = media.FrameSource(str(path))
+        try:
+            seen = []
+            for k in range(30):
+                upper, lower = np.split(reader.frame(k), 2)
+                seen.append(read_pane(upper, 1))
+                self.assertEqual(seen[-1], read_pane(lower, 1.25), k)
+            self.assertEqual(seen, sorted(seen), 'smooth time never runs backwards')
+            self.assertEqual((seen[0], seen[15]), (0, 30), 'keys stay exact')
+        finally:
+            reader.close()
 
     def test_impossible_maps_and_contact_pin(self) -> None:
         p = self.project.portrait

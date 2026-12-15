@@ -16,10 +16,27 @@ colors:
   court_line: "#FFFFFF"
   diagram_bg: "#081430"
   diagram_stripe: "#0C1C3A"
+  # Portrait-coach roles (landscape output ignores them). Missing keys fall back to the above.
+  pane:       "#092636"  # full-bleed analysis canvas
+  board:      "#205C70"  # court surface on the dark board
+  board_zone: "#194860"  # zones either side of the net
+  board_line: "#E1EEF6"
+  strip:      "#071422"  # segment strip, chips and cards
+  ink:        "#0A1A2C"  # title band
+  focus:      "#51DFD2"  # the focus player everywhere
+  ball:       "#FFE354"  # ball, trails, peak and drill tosses
+  home:       "#0C1C2E"  # other players of the focus team
+  away:       "#E0424A"  # opponents
+  route:      "#8CE878"  # suggested routes and closing advice
+  caption_lit: "#FFE354" # the word being spoken
 fonts:
   # First file that resolves wins: absolute path, 'file.ttc:index', or a family/file name.
   display: ["DIN Condensed Bold", "Oswald-Bold", "Oswald", "BebasNeue", "Bebas Neue", "RobotoCondensed-Bold",
             "Roboto Condensed Bold", "DejaVuSansCondensed-Bold", "Arial Narrow Bold", "Impact", "Arial Bold"]
+  # Condensed heavy display face for portrait captions, titles and chips.
+  headline: ["Avenir Next Condensed.ttc:8", "Oswald-Bold", "Oswald", "BebasNeue", "Bebas Neue",
+             "RobotoCondensed-Black", "RobotoCondensed-Bold", "Roboto Condensed Bold", "DIN Condensed Bold",
+             "DejaVuSansCondensed-Bold", "Arial Narrow Bold", "Impact", "Arial Bold"]
   text: ["DIN Alternate Bold", "Roboto-Medium", "Roboto Medium", "DejaVuSans-Bold", "Arial Bold", "Helvetica"]
   # Used for any string with characters outside Latin (CJK, Cyrillic, Arabic, ...).
   unicode: ["PingFang", "Hiragino Sans GB", "NotoSansCJK", "Noto Sans CJK", "Microsoft YaHei", "msyh",

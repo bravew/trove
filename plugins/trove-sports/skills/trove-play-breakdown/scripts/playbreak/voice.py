@@ -227,8 +227,10 @@ def _whisper_snapshot(configured: str | None = None) -> Path | None:
 
 
 def _align_words_to_script(text: str, asr_words: list[tuple[str, float, float]], duration: float,
-                           pronounce: dict[str, str] | None = None) -> list[dict] | None:
-    """Map ASR word timestamps back onto exact authored script words; return None on poor match."""
+                           pronounce: dict[str, str] | None = None, report: dict | None = None) -> list[dict] | None:
+    """Map ASR word timestamps back onto exact authored script words; return None on poor match.
+
+    When `report` is given, its "accuracy" is set to how closely the ASR heard the script (0..1)."""
     raw_tokens = [tok for tok in text.split() if norm_word(tok)]
     if not raw_tokens or not asr_words:
         return None
@@ -250,6 +252,8 @@ def _align_words_to_script(text: str, asr_words: list[tuple[str, float, float]],
     asr_keys = [w for w, _, _ in asr_clean]
     char_ratio = difflib.SequenceMatcher(None, "".join(sub_keys), "".join(asr_keys), autojunk=False).ratio()
     matcher = difflib.SequenceMatcher(None, sub_keys, asr_keys, autojunk=False)
+    if report is not None:
+        report["accuracy"] = max(matcher.ratio(), char_ratio)
     if max(matcher.ratio(), char_ratio) < 0.72:
         return None
     sub_mapped: list[tuple[float, float] | None] = [None] * len(sub_keys)
@@ -314,7 +318,7 @@ class _LocalAligner:
         self.model = cls(str(model_dir), device="cpu", compute_type="int8", local_files_only=True)
 
     def align(self, audio_path: Path, text: str, language: str, duration: float,
-              pronounce: dict[str, str] | None = None) -> list[dict] | None:
+              pronounce: dict[str, str] | None = None, report: dict | None = None) -> list[dict] | None:
         raw = subprocess.run([need("ffmpeg"), "-v", "error", "-i", str(audio_path), "-ac", "1",
                               "-ar", "16000", "-f", "f32le", "-"], check=True, capture_output=True).stdout
         pcm = np.frombuffer(raw, dtype="<f4")
@@ -324,7 +328,7 @@ class _LocalAligner:
         segments, _ = self.model.transcribe(pcm, language=lang, word_timestamps=True, initial_prompt=text[:200])
         asr_words = [(w.word.strip(), float(w.start), float(w.end))
                      for seg in segments for w in (seg.words or []) if w.word and w.word.strip()]
-        return _align_words_to_script(text, asr_words, duration, pronounce)
+        return _align_words_to_script(text, asr_words, duration, pronounce, report)
 
 
 def _open_aligner(proj: Project) -> _LocalAligner | None:
@@ -342,6 +346,37 @@ def _open_aligner(proj: Project) -> _LocalAligner | None:
         if cfg is True:
             raise ConfigError(f"voice.align requires faster-whisper ({exc})") from exc
         return None
+
+
+MAX_TAKES = 12
+
+
+def _take_metrics(audio: Path, words: list[dict] | None, accuracy: float, duration: float) -> dict:
+    """What a listener hears in one take: script accuracy, dead air between words, pace, loudness."""
+    raw = subprocess.run([need("ffmpeg"), "-v", "error", "-i", str(audio), "-ac", "1", "-ar", "16000",
+                          "-f", "f32le", "-"], check=True, capture_output=True).stdout
+    pcm = np.frombuffer(raw, dtype="<f4")
+    frames = pcm[:len(pcm) // 400 * 400].reshape(-1, 400) if pcm.size >= 400 else pcm.reshape(1, -1)
+    rms = np.sqrt((frames.astype(np.float64) ** 2).mean(axis=1)) if frames.size else np.zeros(1)
+    voiced = rms[rms > 0.01]
+    loud = float(20 * np.log10(np.mean(voiced))) if voiced.size else -90.0
+    gaps = [b["t"] - (a["t"] + a["d"]) for a, b in zip(words or [], (words or [])[1:])]
+    end = min(duration, max(w["t"] + w["d"] for w in words)) if words else duration
+    return {"aligned": bool(words), "accuracy": round(accuracy, 4), "speech_end": round(end, 3),
+            "excess_gap": round(sum(max(0.0, g - 0.3) for g in gaps), 3), "rms_db": round(loud, 2)}
+
+
+def choose_take(takes: list[dict]) -> int:
+    """Index of the take to keep: aligned first, then accurate, gap-free, brisk and energetic."""
+    end0 = min(t["speech_end"] for t in takes) or 1.0
+    loud = max(t["rms_db"] for t in takes)
+    for t in takes:
+        t["score"] = round(100 * t["accuracy"] - 60 * t["excess_gap"] - 25 * (t["speech_end"] / end0 - 1)
+                           + 1.5 * (t["rms_db"] - loud), 3)
+    pool = [i for i, t in enumerate(takes) if t["aligned"]] or list(range(len(takes)))
+    best = max(pool, key=lambda i: (takes[i]["score"], -i))
+    takes[best]["chosen"] = True
+    return best
 
 
 def _mac_voices(language: str) -> list[str]:
@@ -505,6 +540,9 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
         spoken_text = apply_pronounce(clip.text, pronounce)
         tempo = float(role["tempo"]) if role.get("tempo") is not None else None
         dest, meta = clip_paths(proj, clip.id)
+        count = role.get("takes", 1)
+        if type(count) is not int or not 1 <= count <= MAX_TAKES:
+            raise ConfigError(f"voice role '{clip.role}'.takes must be an integer 1..{MAX_TAKES}")
         if not force and dest.is_file() and dest.stat().st_size and meta.is_file():
             try:
                 saved = json.loads(meta.read_text(encoding="utf-8"))
@@ -519,6 +557,8 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
             root = Path(tmp)
             mp3 = root / "speech.mp3"
             words = []
+            picked: list[dict] | None = None
+            scored: list[dict] = []
             if provider == "edge":
                 try:
                     words = asyncio.run(_edge(spoken_text, role, mp3))
@@ -537,13 +577,41 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
                 wav = root / "speech.wav"
                 if provider == "sapi":
                     windows_voice.write(spoken_text, role, wav, proj.language)
+                elif provider == "mlx" and count > 1:
+                    if not aligner_checked:
+                        aligner = _open_aligner(proj)
+                        aligner_checked = True
+                    if aligner is None:
+                        raise ConfigError("voice takes > 1 rate each take with local faster-whisper; "
+                                          "set voice.align_model or use takes: 1")
+                    engine = engine or CustomVoice(model, device)
+                    base = int(role.get("seed", 7))
+                    found = []
+                    for k in range(count):
+                        seed = base + 101 * k
+                        take_wav, take_mp3 = root / f"take{k}.wav", root / f"take{k}.mp3"
+                        engine.write(spoken_text, {**role, "seed": seed}, take_wav, proj.language)
+                        if tempo is not None and abs(tempo - 1.0) > 1e-4:
+                            _apply_tempo(take_wav, take_mp3, tempo)
+                        else:
+                            _convert(take_wav, take_mp3)
+                        length = _duration(take_mp3)
+                        heard = {"accuracy": 0.0}
+                        got = aligner.align(take_mp3, clip.text, proj.language, length, pronounce, heard)
+                        scored.append({"seed": seed, **_take_metrics(take_mp3, got, heard["accuracy"], length)})
+                        found.append((take_mp3, got))
+                    best = choose_take(scored)
+                    found[best][0].replace(mp3)
+                    picked = found[best][1]
                 elif provider == "mlx":
                     engine = engine or CustomVoice(model, device)
                     engine.write(spoken_text, role, wav, proj.language)
                 else:
                     engine = engine or Kokoro(model, device)
                     engine.write(spoken_text, role, wav)
-                if tempo is not None and abs(tempo - 1.0) > 1e-4:
+                if scored:
+                    pass  # The chosen take is already in place.
+                elif tempo is not None and abs(tempo - 1.0) > 1e-4:
                     _apply_tempo(wav, mp3, tempo)
                 else:
                     _convert(wav, mp3)
@@ -555,7 +623,9 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
             timing = "edge" if provider == "edge" else "provided" if words_path else "estimated"
             if words_path is not None:
                 words = _read_words(words_path, duration)
-            elif provider in ("say", "sapi", "mlx", "kokoro"):
+            elif picked:
+                words, timing = picked, "aligned"
+            elif provider in ("say", "sapi", "mlx", "kokoro") and not scored:
                 if not aligner_checked:
                     aligner = _open_aligner(proj)
                     aligner_checked = True
@@ -572,6 +642,8 @@ def generate(proj: Project, provider: str | None = None, force: bool = False) ->
             data = {"provider": provider, "role": clip.role, "text": clip.text, "timing": timing,
                     "duration": duration, "speech_end": speech_end, "words": words, "fingerprint": stamp,
                     "requested": takes.requested, "audio_sha256": sha256(mp3)}
+            if scored:
+                data["takes"] = scored
             sidecar = root / "speech.json"
             sidecar.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             mp3.replace(dest)

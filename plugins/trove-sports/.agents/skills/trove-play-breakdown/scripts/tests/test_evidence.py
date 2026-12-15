@@ -323,3 +323,26 @@ class SyntheticRally(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Homography(Job):
+    """Optional per-frame court-to-image transform for footage overlays."""
+
+    def h(self, t: int, scale: float = 2.0, **over: float) -> dict:
+        row = dict(t=t, h11=scale, h12=0, h13=10 * scale, h21=0, h22=scale, h23=0, h31=0, h32=0, h33=scale)
+        return {**row, **over}
+
+    def test_normalised_and_never_missing(self) -> None:
+        bundle = self.load(ball=rows(range(3), 0, 1), homography=[self.h(0), self.h(1)])
+        self.assertEqual(bundle.point("homography", 0), (1.0, 0.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0))
+        self.assertNotIn("homography", self.load(ball=rows(range(3), 0, 1)).report()["missing"])
+
+    def test_singular_or_non_finite_matrix_is_rejected(self) -> None:
+        self.invalid("homography is not a finite invertible", homography=[self.h(0, h22=0)])
+        self.invalid("homography", homography="t,h11,h12,h13,h21,h22,h23,h31,h32,h33\n0,1,0,0,0,1,0,0,0,nan\n")
+
+    def test_withheld_with_unusable_calibration(self) -> None:
+        self.manifest["calibration"] = [dict(start=0, end=10, quality="good"), dict(start=10, end=20, quality="poor")]
+        bundle = self.load(homography=[self.h(t) for t in range(20)])
+        self.assertIsNotNone(bundle.point("homography", 5))
+        self.assertIsNone(bundle.point("homography", 15))

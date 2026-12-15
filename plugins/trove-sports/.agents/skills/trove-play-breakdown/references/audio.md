@@ -61,7 +61,13 @@ reporter with short pauses and edge silence trimming). Role settings in the proj
 win, `voice.style: neutral` turns the reporter defaults off, `voice.pronounce` maps phonetic
 spellings for TTS only (captions and SRT keep the authored spelling), and an optional
 role `tempo` (`0.85..1.25`) sets synthesis playback speed before budgeting. Supplied files
-keep their own pace.
+keep their own pace. With local MLX, set the role's `takes: 3` (or more) to keep the
+clearest, tightest of several seeded reads (see [offline voice](offline-voice.md)).
+
+**Script style.** Write like a highlight caller: short present-tense clauses, one idea per
+line, verbs up front ("Pass lands. Quick set. Wins it."), and no filler ("as you can see",
+"we notice that"). A long sentence becomes dead air or a cramped caption. Say the word you
+will cue on, so the visual it drives can land with it.
 
 **Timing.** Every take is reported as `provider` (Edge word boundaries), `supplied` (your
 words file, which must spell the script), `aligned` (offline local `faster-whisper` alignment

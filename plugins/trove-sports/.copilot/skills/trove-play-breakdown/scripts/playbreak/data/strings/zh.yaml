@@ -41,6 +41,16 @@ ui:
   beat_drill: "训练"
   beat_cue: "下一场比赛"
   drill_target: "{reps}次中成功{target}次"
+  clip: "片段"
+  ai_voice: "AI配音"
+  axis_across: "横向"
+  axis_net: "离网"
+  axis_height: "高度"
+  single_camera: "单机位估算"
+  net_clear: "过网 ≈ {d} 米"
+  net_short: "低于网带 ≈ {d} 米"
+  coach: "教练"
+  partner: "搭档"
 voice:
   roles:
     pbp:     {voice: zh-CN-YunjianNeural, rate: "+12%", pitch: "+3Hz", say_voice: Tingting}
