@@ -17,6 +17,7 @@ STEREO = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 # Social mastering. AAC can overshoot the limiter, so the encode aims below the delivered ceiling.
 # Stacked shots change on hard cuts, so there is no transition for a whoosh to accompany.
 PORTRAIT_AUDIO = {"target_lufs": -14, "true_peak": -1.0, "aac_headroom": 1.0, "whoosh": 0}
+BROADCAST_WHOOSH = 0.28
 
 
 def audio_settings(proj: Project) -> dict:
@@ -24,6 +25,8 @@ def audio_settings(proj: Project) -> dict:
     if getattr(proj, "portrait", None):
         # The profile outranks the theme preset; the project's own settings outrank the profile.
         cfg.update(PORTRAIT_AUDIO)
+        if getattr(proj.portrait, "presentation", "split") == "broadcast":
+            cfg["whoosh"] = BROADCAST_WHOOSH  # Chapter stingers sweep across the cut.
         cfg.update((proj.spec.get("theme_overrides") or {}).get("audio") or {})
     cfg.update(proj.spec.get("audio") or {})
     values = {k: float(cfg.get(k, v)) for k, v in {"target_lufs": -16, "true_peak": -1.5, "vo_gain": 1,
@@ -203,6 +206,8 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
             defaults = proj.theme.get("transition", {})
             transition = override if isinstance(override, str) else (override or {}).get("type", defaults.get("type", "cut"))
             length = float((override or {}).get("duration", defaults.get("duration", 0.5))) if not isinstance(override, str) else float(defaults.get("duration", 0.5))
+            if getattr(getattr(proj, "portrait", None), "presentation", "split") == "broadcast":
+                transition, length = "stinger", 0.8
             if transition == "cut" or length <= 0:
                 continue
             begin = _bounds(proj, seg)[0]
@@ -213,7 +218,7 @@ def build_graph(proj: Project, segs: list[Segment], duration: float, cfg: dict, 
                          f"afade=t=in:d={half:.6f},afade=t=out:st={half:.6f}:d={half:.6f},{STEREO},"
                          f"volume={cfg['whoosh']},{_delay(begin - half)}[{name}]")
             effects.append(name)
-    if cfg["intro_hit"] and segs[0].type == "title":
+    if cfg["intro_hit"] and (segs[0].type == "title" or segs[0].spec.get("presentation") == "title"):
         graph.append(f"sine=f=56:d=0.85:r=48000,afade=t=in:d=0.035,afade=t=out:st=0.045:d=0.805,{STEREO},"
                      f"volume={cfg['intro_hit']},{_delay(0.13)}[hit]")
         effects.append("hit")
@@ -247,10 +252,13 @@ def master(ffmpeg: str, audio: list[str], video: Path, out: Path, cfg: dict, dur
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         final = Path(tmp) / "final.mp4"
+        # loudnorm runs at 192 kHz; return to 48 kHz before the sample-exact pad and trim. An output
+        # -t is left out: with the filter's latency it dropped the last audio frame of long mixes.
+        samples = round(duration * 48000)
         _run([ffmpeg, "-nostdin", "-v", "error", "-y", "-i", str(video), *audio,
               "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af",
-              f"{output_filter},apad=whole_dur={duration:.8f},atrim=duration={duration:.8f}",
-              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{duration:.8f}",
+              f"{output_filter},aresample=48000,apad=whole_len={samples},atrim=end_sample={samples}",
+              "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
               "-movflags", "+faststart", str(final)])
         final.replace(out)
     return out

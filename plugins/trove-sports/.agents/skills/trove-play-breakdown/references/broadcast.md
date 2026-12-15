@@ -42,7 +42,38 @@ Set `presentation` on each segment:
 - `analysis`: a large tactical/flight/drill view, synchronized footage inset, and an explanation area. Use it when the graphic is the explanation and footage verifies it.
 - `split`: the synchronized side-by-side short layout, available for a deliberate comparison beat.
 
+- `title`, `roster`, `player`, `close`: full-frame programme cards over softened, darkened footage (see below).
+
 A nonempty segment `chapter` string introduces a chapter. Use `pane.title` for the current analytical point and `pane.subtitle` for a short explanation. Every pane reads the same frame plan; changing the layout must not change the source instant.
+
+## Teams, logos, roster and event
+
+Supply only what the user gave you; every field is optional and nothing is invented:
+
+```yaml
+teams:
+  home:
+    name: Harbour Hawks
+    short: HAWKS          # optional, used in the team bug
+    color: '#1F6FD1'
+    logo: brand/hawks.png # png, jpg or webp; relative to the job folder
+    roster:
+    - {number: '4', position: S, subject: p4}   # subject links the focus player
+    - {number: '7', position: L}
+  away: {name: Valley Storm, color: '#C0392B', logo: brand/storm.png}
+event: {name: Spring Cup, venue: North Gym, date: '2026-05-02'}
+```
+
+The roster shows jersey numbers and positions. A roster entry cannot carry a `name`: only the focus player is named, through `subject`, `portrait.focus` and `portrait.names`, the same rule that governs captions and narration. Logos are read locally and are never executed or uploaded.
+
+Graphic chapters each need a `pane: {view: detail}` and a short native source window (`src_start` plus `speed` and `duration`) for the moving backdrop:
+
+- `title`: the home logo scales in over a soft glow (both logos slide in when both are supplied), the team name rises through a masked band, a divider wipes open in the home and away colours, then the opponent, the chapter chip and the event line fade up.
+- `roster`: staggered cards rise into a grid; the focus player's card lights up with the approved name. Requires `teams.home.roster`.
+- `player`: the focus player's own footage beside a large jersey number, name and team, then confirmed touches from the evidence ledger slide in with their clip times. Requires `portrait.focus`.
+- `close`: the logo end card with the opponent, a closing chip, the single-camera estimate and illustrative-drill notes and the event line, fading to black. Close cards may only end the programme, after the `cue` beat.
+
+With `teams.home` supplied, footage chapters carry a compact team bug (logo, both names and a colour bar under each). Every chapter boundary gets a stinger: skewed accent, team-colour and dark bands sweep across the cut with the logo riding the dark band, and the mix adds a matching whoosh. Without a logo, cards use a monogram disc in the team colour.
 
 ## Graphic hierarchy
 

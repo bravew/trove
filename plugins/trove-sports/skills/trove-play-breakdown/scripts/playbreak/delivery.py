@@ -5,6 +5,7 @@ import math
 
 from .config import CLOSING, ConfigError, Project
 from .mix import audio_settings, voice_gain
+from .show import GRAPHIC, PRESENTATIONS, load as load_programme, requirements
 from .timeline import clips_of, job_id
 from .track import Track
 
@@ -24,7 +25,14 @@ def _cue(value: object, optional: bool = False) -> bool:
 def storyboard(proj: Project) -> None:
     """Validate portrait-specific editorial structure before requesting speech."""
     specs = proj.spec['segments']
-    beats = [s.get('beat') for s in specs]
+    # End cards may follow the coaching close; everything else keeps the close last.
+    ends = 0
+    while ends < len(specs) and specs[len(specs) - 1 - ends].get('presentation') == 'close':
+        ends += 1
+    if any(s.get('presentation') == 'close' for s in specs[:len(specs) - ends]):
+        raise ConfigError('segments: a close card may only end the programme')
+    beats = [s.get('beat') for s in specs[:len(specs) - ends]]
+    programme = load_programme(proj) if proj.portrait.presentation == 'broadcast' else None
     if proj.portrait.narration:
         if tuple(beats[-4:]) != CLOSING or any(b in CLOSING for b in beats[:-4]):
             raise ConfigError('segments: finish with beat team, player, drill, cue in that order')
@@ -46,9 +54,10 @@ def storyboard(proj: Project) -> None:
                 or 'time' in seg and any(k in seg for k in ('src_start', 'speed'))):
             raise ConfigError(f'{key}.time: choose freeze, time, or src_start with speed')
         if 'presentation' in seg:
-            if (proj.portrait.presentation != 'broadcast'
-                    or seg['presentation'] not in ('footage', 'analysis', 'split')):
-                raise ConfigError(f'{key}.presentation needs broadcast mode and footage, analysis or split')
+            if proj.portrait.presentation != 'broadcast' or seg['presentation'] not in PRESENTATIONS:
+                raise ConfigError(f'{key}.presentation needs broadcast mode and one of {", ".join(PRESENTATIONS)}')
+            if seg['presentation'] in GRAPHIC:
+                requirements(proj, programme, seg['presentation'], key)
         if 'chapter' in seg and (not isinstance(seg['chapter'], str) or not seg['chapter'].strip()):
             raise ConfigError(f'{key}.chapter must be nonempty text')
         pane = seg.get('pane')

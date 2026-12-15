@@ -154,8 +154,11 @@ frame budget. Alternate full-frame replay chapters with large tactical/flight vi
 synchronized footage insets. Use `presentation: footage | analysis | split` per segment,
 with `chapter` for a chapter heading. Establish the whole play before annotating it;
 explain positioning, technique and a practical drill in separate chapters. No duration
-limit applies. See [broadcast programmes](references/broadcast.md) for sequencing,
-graphics and script approval. Voice-provider wording stays out of on-screen replay bugs.
+limit applies. When the user supplies a logo, roster, venue or team details, add them under
+`teams` and `event` and use `title`, `roster`, `player` and `close` cards; chapters then get a
+team bug and logo stingers. Never invent missing details, and name only the focus player. See
+[broadcast programmes](references/broadcast.md) for sequencing, graphics and script approval.
+Voice-provider wording stays out of on-screen replay bugs.
 
 ## Portrait coaching shorts (opt-in)
 

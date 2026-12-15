@@ -37,6 +37,8 @@ voice:
     analyst: {voice: fr-CA-JeanNeural, rate: '+7%', pitch: '+0Hz'}
 ```
 
+Long-form broadcast programmes also accept `short`, `logo` and `roster` on each team and a top-level `event` (name, venue, date); see [broadcast programmes](broadcast.md#teams-logos-roster-and-event).
+
 Font roles are `display`, `headline`, `text`, `unicode` and, for portrait-coach spoken captions, `caption` (falls back to `headline`). `style.caption_case` (`as-is` or `upper`) sets caption case separately from `style.label_case`.
 
 `broadcast-pro` supplies navy panels, red accents and gold highlights. `clean-light`

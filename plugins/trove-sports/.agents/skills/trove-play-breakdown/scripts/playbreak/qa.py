@@ -210,8 +210,18 @@ def _shift(samples: np.ndarray, lag: int) -> np.ndarray:
     return out
 
 
+SELECT_BATCH = 48  # FFmpeg rejects one very long select expression, so long programmes decode in passes.
+
+
 def _decode_frames(path: Path, indices: list[int], size: tuple[int, int], hwaccel: str) -> dict[int, np.ndarray]:
     wanted = sorted(set(indices))
+    out: dict[int, np.ndarray] = {}
+    for start in range(0, len(wanted), SELECT_BATCH):
+        out.update(_decode_batch(path, wanted[start:start + SELECT_BATCH], size, hwaccel))
+    return out
+
+
+def _decode_batch(path: Path, wanted: list[int], size: tuple[int, int], hwaccel: str) -> dict[int, np.ndarray]:
     if not wanted:
         return {}
     expr = "+".join(f"eq(n,{i})" for i in wanted)

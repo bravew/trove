@@ -30,6 +30,7 @@ from .layout import PH, PW, Box, Color, Item, Point, Sheet, _unicode, audit, ins
 from .panes import Crop
 from .portrait import Evidence, Event, Frame, Observation
 from .render import _legible, _readable
+from .show import GRAPHIC, PRESENTATIONS, Show, requirements
 
 FOOTAGE = (0, 0, PW, 800)
 STRIP = (0, 800, PW, 884)
@@ -137,7 +138,7 @@ def _piecewise(points: Sequence[tuple[float, float]]):
 def _broadcast_layout(height: float, presentation: str) -> Layout:
     base = HORIZONTAL_LAYOUT
     w, h = base.width, height
-    if presentation == "footage":
+    if presentation in ("footage", *GRAPHIC):
         empty = (0, 0, 0, 0)
         return replace(base, height=h, presentation=presentation, footage=(0, 0, w, h),
                        strip=(40, h - 96, w - 40, h - 36), header=empty, analysis=empty, band=empty,
@@ -498,7 +499,8 @@ class Composer:
         size = coach_size(self.settings.size, kind)
         base = layout_for(kind, *size)
         broadcast = self.settings.presentation == "broadcast"
-        modes = {mode: layout_for(kind, *size, mode) for mode in ("footage", "analysis")} if broadcast else {}
+        modes = ({mode: layout_for(kind, *size, mode) for mode in PRESENTATIONS if mode != "split"}
+                 if broadcast else {})
         modes["split"] = base
         self.layouts: dict[int, Layout] = {}
         self.L = base
@@ -516,6 +518,8 @@ class Composer:
         self.times: dict[tuple[int, str], float] = {}
         self.shots: list[Shot] = [None] * len(plan)
         self.crops: list[tuple[Point, Point, float, float]] = [None] * len(plan)
+        self.show = Show(self) if broadcast else None
+        self._native: np.ndarray | None = None
         for (index, _), run in groupby(plan, key=lambda f: (f.segment.index, self._shot(f.source))):
             frames = list(run)
             if index not in self.layouts:
@@ -523,7 +527,9 @@ class Composer:
                 default = "footage" if seg.type == "live" or seg.spec["pane"]["view"] == "detail" else "analysis"
                 mode = seg.spec.get("presentation", default) if broadcast else "split"
                 if not isinstance(mode, str) or mode not in modes:
-                    raise ConfigError(f"segments[{index}].presentation must be footage, analysis or split")
+                    raise ConfigError(f"segments[{index}].presentation must be one of {', '.join(PRESENTATIONS)}")
+                if self.show:
+                    requirements(proj, self.show.programme, mode, f"segments[{index}]")
                 self.layouts[index] = modes[mode]
             self.L = self.layout_at(frames[0])
             self._prepare(frames)
@@ -702,8 +708,10 @@ class Composer:
                                 point("subjects", f.source, subject)) if p] for f in run]
         wide = ([tuple(spec["crop"])] * len(run) if spec.get("crop")
                 else aim(targets, (top.width * 0.84, top.height * 0.84), middle, window))
-        if L.presentation == "footage":
+        if L.presentation in ("footage", *GRAPHIC):
             shot = Shot(view, reason, "", None, (0, 0, 0), None, start=first.index)
+            if L.presentation in GRAPHIC:  # A steady full frame behind the softened card backdrop.
+                wide, fzoom = [middle] * len(run), 1.0
             for f, center in zip(run, wide):
                 self.crops[f.index] = (center, center, fzoom, fzoom)
                 self.shots[f.index] = shot
@@ -895,7 +903,12 @@ class Composer:
         else:
             sheet.safe = (0, 0, L.width, L.height)
             sheet.keepout = []
-        if L.presentation == "analysis":
+        self._native = native
+        if L.presentation in GRAPHIC:
+            self._paste(pixels, native, self._crop(frame, L.footage), (0, 0, L.width, h / s), s)
+            self.show.backdrop(sheet)
+            self.show.card(sheet, frame, L.presentation)
+        elif L.presentation == "analysis":
             self._broadcast_analysis(sheet, frame, shot, native, accent)
         else:
             # A downscaled preview can round its height by a pixel; a replay still fills it.
@@ -909,6 +922,11 @@ class Composer:
         self._caption(sheet, frame)
         image = sheet.finish()
         self._record(frame, sheet)
+        phase = self.show.stinger_phase(frame) if self.show else None
+        if phase is not None:
+            pixels = np.asarray(image).copy()
+            self.show.stinger(pixels, phase)
+            image = Image.fromarray(pixels)
         return image
 
     def _split_view(self, sheet: Sheet, frame: Frame, shot: Shot, native: np.ndarray, accent: Color) -> None:
@@ -1062,7 +1080,8 @@ class Composer:
         # Broadcast identity bug and replay tag (inside both masks; both dodge the ball).
         badge_text = getattr(self.settings, "badge", None)
         fl, fr = L.footage_left, L.footage_right
-        badge_y, tag_y = fy0 + 162, fy0 + 168
+        below_bug = 54 if self.show and self.show.home and L.presentation == "footage" else 0
+        badge_y, tag_y = fy0 + 162 + below_bug, fy0 + 168
         if badge_text:
             badge_box = (fl, badge_y, fl + 330, badge_y + 60)
             if _clear_of(ball_pt, badge_box, 56.0) and not any(overlap(badge_box, c) for c in contacts):
@@ -1211,9 +1230,11 @@ class Composer:
                    minimum=22, accent_bar=accent, **plate)
         sheet.note("clock", f"{self.ui('clip')}  {frame.seconds:05.2f} s", [(right, bottom), (right, top - 8)],
                    26, 260, ink, minimum=20, align="right", **plate)
+        bug = self.show.bug(sheet, frame, (left, 32)) if self.show else None
+        lift = 40 if bug is None else bug[3] + 18
         if chapter := self._chapter(frame):
             slide = _smoothstep(self._local(frame) / 0.32)
-            sheet.note("chapter", chapter, [(left, 40 + 30 * (1 - slide)), (right - 720, 40)],
+            sheet.note("chapter", chapter, [(left, lift + 30 * (1 - slide)), (right - 720, lift)],
                        44, 680, ink, minimum=26, lines=2, role="headline", fill=self.colors["dark"],
                        pad=13, radius=6, fill_alpha=0.78, shadow=True, accent_bar=accent, optional=True)
         callout = pane.get("callout")

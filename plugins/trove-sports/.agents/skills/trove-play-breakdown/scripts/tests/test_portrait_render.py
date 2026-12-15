@@ -10,7 +10,7 @@ import numpy as np
 import yaml
 from PIL import Image
 
-from playbreak import fixture, media, probe, render, timeline
+from playbreak import fixture, media, mix, probe, qa, render, timeline
 from playbreak.config import ConfigError, Project
 from playbreak.panes import Crop
 from playbreak.portrait import Event, Frame
@@ -107,6 +107,35 @@ class PortraitRender(unittest.TestCase):
             finally:
                 reader.close()
         self.assertEqual(failures, [])
+
+    def test_qa_decodes_many_samples_in_batches(self) -> None:
+        # A long programme samples hundreds of frames; one select expression that long fails.
+        path = self.project.path('build', 'many.mp4')
+        path.parent.mkdir(exist_ok=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=64x36:r=30',
+                        '-frames:v', '400', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(path)], check=True)
+        wanted = list(range(3, 400, 3))
+        self.assertGreater(len(wanted), qa.SELECT_BATCH * 2)
+        got = qa._decode_frames(path, wanted, (64, 36), 'none')
+        self.assertEqual(sorted(got), wanted)
+        everything = qa._decode_frames(path, list(range(400)), (64, 36), 'none')
+        for i in wanted:
+            self.assertTrue(np.array_equal(got[i], everything[i]), i)
+
+    def test_mastered_audio_keeps_every_sample(self) -> None:
+        # loudnorm's latency let an output -t drop the final AAC frame (1600 samples here).
+        root = self.project.path('build')
+        root.mkdir(exist_ok=True)
+        duration = 151 / 30
+        samples = round(duration * 48000)
+        video, tone, out = root / 'm.mp4', root / 'm.wav', root / 'm-final.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=s=16x16:r=30', '-frames:v', '151',
+                        '-c:v', 'libx264', '-preset', 'ultrafast', str(video)], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=f=440:r=48000', '-af',
+                        f'atrim=end_sample={samples}', '-ac', '2', '-c:a', 'pcm_f32le', str(tone)], check=True)
+        cfg = {'target_lufs': -14.0, 'true_peak': -1.0, 'aac_headroom': 1.0}
+        mix.master('ffmpeg', ['-i', str(tone)], video, out, cfg, duration)
+        self.assertEqual(qa._pcm(out, 2).shape, (samples, 2))
 
     def test_smooth_curve_keeps_panes_in_sync(self) -> None:
         p = Project(self.project.root)
