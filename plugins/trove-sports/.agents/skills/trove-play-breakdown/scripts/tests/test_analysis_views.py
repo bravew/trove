@@ -266,7 +266,7 @@ class AnalysisViews(unittest.TestCase):
             spec["segments"][9]["pane"]["minimap"] = True
 
         c = self.composer("volleyball", edit=wide)
-        self.assertIs(c.L, views.HORIZONTAL_LAYOUT)
+        self.assertEqual(c.L, views.HORIZONTAL_LAYOUT)
         self.assertEqual(c.masks, ())
         # Every view keeps its labels on the 16:9 canvas and away from protected contacts.
         self.assertEqual(c.preflight((1280, 720)), [])
@@ -284,6 +284,59 @@ class AnalysisViews(unittest.TestCase):
             for item in c.sheet.items:
                 x0, y0, x1, y1 = item.box
                 self.assertTrue(-1 <= x0 and x1 <= 1921 and -1 <= y0 and y1 <= 1081, (segment, item.name, item.box))
+
+    def test_layouts_adapt_to_aspect_ratio(self) -> None:
+        # Same aspect, any resolution: the default layouts exactly.
+        self.assertEqual(views.layout_for("portrait", 2160, 3840), views.PORTRAIT_LAYOUT)
+        self.assertEqual(views.layout_for("horizontal", 3840, 2160), views.HORIZONTAL_LAYOUT)
+        for kind, (w, h) in (("portrait", (1080, 1350)), ("portrait", (1080, 1080)), ("portrait", (1170, 2532)),
+                             ("horizontal", (1440, 1080)), ("horizontal", (2560, 1080))):
+            with self.subTest(kind=kind, size=(w, h)):
+                L = views.layout_for(kind, w, h)
+                self.assertEqual((L.kind, L.height), (kind, round(L.width * h / w)))
+                # Panes tile the design canvas without overlapping; title bands keep their height.
+                self.assertLessEqual(L.footage[3], L.strip[1])
+                self.assertLessEqual(L.strip[3], L.header[1] + 1e-6)
+                self.assertAlmostEqual(L.strip[3] - L.strip[1], views.PORTRAIT_LAYOUT.strip[3] - views.PORTRAIT_LAYOUT.strip[1]
+                                       if kind == "portrait" else 64)
+                self.assertAlmostEqual(L.analysis[3], L.height)
+                if kind == "portrait":
+                    self.assertGreaterEqual(L.analysis[1], L.header[3] - 1e-6)
+                    self.assertGreaterEqual(L.analysis[3] - L.analysis[1], views.MIN_ANALYSIS)
+                else:
+                    self.assertAlmostEqual(L.header[3], L.height)
+                    self.assertGreaterEqual(L.strip[1] - L.footage[3], views.MIN_CAPTION_BAND)
+
+        def enrich(spec: dict) -> None:
+            spec["portrait"].update(jerseys={"a": "23", "b": "25"}, badge="SAM  #23")
+            spec["segments"][9]["pane"]["minimap"] = True
+
+        # The tightest shapes render every view with no placement problem. The audit works in
+        # design units, so a small render size measures the same layout faster.
+        for kind, (w, h) in (("portrait", (1080, 1350)), ("portrait", (1080, 1080)), ("horizontal", (2560, 1080))):
+            def edit(spec: dict, kind=kind, w=w, h=h) -> None:
+                enrich(spec)
+                spec["output"].update(layout=kind, size=f"{w}x{h}")
+
+            with self.subTest(kind=kind, size=(w, h), render=True):
+                c = self.composer("volleyball", edit=edit)
+                small = (round(w / 3 / 2) * 2, round(h / 3 / 2) * 2)
+                self.assertEqual(c.preflight(small), [], (kind, w, h))
+                for segment, source in (("outcome", 264), ("detail", 216), ("cue", 335)):
+                    frame = next(f for f in c.plan if f.segment.id == segment and f.source == source)
+                    image = np.array(c.draw(frame, np.full((360, 640, 3), 90, np.uint8), small))
+                    self.assertEqual(image.shape, (small[1], small[0], 3))
+
+    def test_sizes_outside_the_aspect_range_are_rejected(self) -> None:
+        root, spec = self.jobs["volleyball", True]
+        for layout_kind, size in (("portrait", "1920x1080"), ("portrait", "1080x2700"), ("portrait", "1081x1920"),
+                                  ("horizontal", "1080x1080"), ("horizontal", "3000x1080"), ("portrait", "200x400")):
+            edited = copy.deepcopy(spec)
+            edited["output"].update(layout=layout_kind, size=size)
+            (root / "project.yaml").write_text(yaml.safe_dump(edited, sort_keys=False))
+            with self.subTest(size=size), self.assertRaisesRegex(ConfigError, "aspect ratio"):
+                Project(root)
+        (root / "project.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
 
     def test_horizontal_layout_rejects_portrait_sizes(self) -> None:
         root, spec = self.jobs["volleyball", True]

@@ -106,8 +106,8 @@ between `view` keys. Inspect motion across both sides of each cut, especially in
 
 ## Portrait coaching storyboards (`portrait-coach`)
 
-For vertical coaching shorts (`output.profile: portrait-coach`, `720x1280` or
-`1080x1920`), see [portrait](portrait.md) and adapt
+For vertical coaching shorts (`output.profile: portrait-coach`, default
+`1080x1920`, any aspect from 1:1 to 9:21), see [portrait](portrait.md) and adapt
 [the portrait volleyball example](examples/portrait-coaching.yaml) or
 [the no-XYZ basketball variant](examples/portrait-coaching-no-xyz.yaml). Portrait
 segments use `pane` (`board`, `flight`, `detail`, `drill`, `checklist`), `crop`, `event`,
@@ -125,7 +125,7 @@ playbreak probe JOB zoom --start 21 --end 23 --step 0.1 --center 380 520 --zoom 
 playbreak check JOB
 playbreak voice JOB                 # --provider offline | say | sapi | mlx | kokoro | file
 playbreak preview JOB --require-voice
-playbreak preview JOB --motion --quality draft   # portrait-coach voiced motion preview (720x1280)
+playbreak preview JOB --motion --quality draft   # portrait-coach voiced motion preview (output aspect)
 playbreak render JOB --size 4k --fps 30          # or --size 1080x1920 --fps 30 for portrait-coach
 playbreak mix JOB
 playbreak qa JOB                                 # portrait-coach also accepts --preview build/preview.mp4

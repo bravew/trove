@@ -4,7 +4,8 @@ Both panes read one `Frame`, so they cannot show different instants. Observed po
 solid discs, estimated balls are round markers and suggestions are dashed arrows, each with text.
 Nothing here infers a player, a height or a position that the evidence does not supply.
 
-Layout (1080x1920 design units): footage 0..800 with captions over its lower gradient, a
+Default layout (1080x1920 design units; `layout_for` re-proportions it for other aspect
+ratios, and for the side-by-side horizontal layout): footage 0..800 with captions over its lower gradient, a
 segment strip with the live clip clock at 800..884, a title band or X/Y/Z telemetry at
 884..990, and a full-bleed analysis canvas at 990..1920. Readable text stays inside both
 platform masks; court geometry may run into the masked bottom band.
@@ -15,7 +16,7 @@ import math
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import groupby
 
@@ -24,7 +25,7 @@ import numpy as np
 from PIL import Image
 
 from .captions import Cue
-from .config import CLOSING, ConfigError, Project, resolve_font
+from .config import CLOSING, ConfigError, Project, coach_size, resolve_font
 from .layout import PH, PW, Box, Color, Item, Point, Sheet, _unicode, audit, load_masks, overlap
 from .panes import Crop
 from .portrait import Evidence, Event, Frame, Observation
@@ -82,6 +83,7 @@ class Layout:
     checklist_top: float
     checklist_bottom: float
     band: Box
+    kind: str = "portrait"
 
 
 PORTRAIT_LAYOUT = Layout(
@@ -94,7 +96,75 @@ HORIZONTAL_LAYOUT = Layout(
     1920, 1080, (0, 0, 1280, 720), (0, 900, 1280, 964), (0, 964, 1280, 1080), (1280, 0, 1920, 1080),
     886, (886, 860, 840, 820), 40, 1240, 40, 1240, 1316, 1884, 1044,
     (1316, 28, 1884, 1020), (1284, 4, 1916, 1076), 118.0, (1300, 24, 1900, 1056),
-    (1300, 800, 1900, 1064), 16, 780, (0, 900, 1280, 1080))
+    (1300, 800, 1900, 1064), 16, 780, (0, 900, 1280, 1080), "horizontal")
+
+# Checklist card height at the default portrait size; shorter cards scale their type down.
+DEFAULT_CARD = (PORTRAIT_LAYOUT.checklist_bottom - PORTRAIT_LAYOUT.checklist_top) / 4
+MIN_ANALYSIS = 400  # Design px: the shortest analysis pane a stacked layout may leave.
+MIN_CAPTION_BAND = 120  # Design px: room for two caption lines beside the footage.
+
+
+def _remap(layout: Layout, width: float, height: float, column_y, analysis_y) -> Layout:
+    """The same layout with every y re-proportioned: `column_y` for the footage column and its
+    title bands, `analysis_y` for boxes inside the analysis pane."""
+    def box(b: Box, f) -> Box:
+        return (b[0], f(b[1]), b[2], f(b[3]))
+    a, c = analysis_y, column_y
+    return replace(
+        layout, width=width, height=height, footage=box(layout.footage, c), strip=box(layout.strip, c),
+        header=box(layout.header, c), analysis=box(layout.analysis, a), caption_base=c(layout.caption_base),
+        caption_positions=tuple(c(v) for v in layout.caption_positions),
+        analysis_bottom=a(layout.analysis_bottom), labels=box(layout.labels, a), canvas=box(layout.canvas, a),
+        camera_box=box(layout.camera_box, a), minimap_box=box(layout.minimap_box, a),
+        checklist_top=a(layout.checklist_top), checklist_bottom=a(layout.checklist_bottom),
+        band=box(layout.band, c))
+
+
+def _piecewise(points: Sequence[tuple[float, float]]):
+    """Monotone piecewise-linear map through (from, to) knots, extended flat-sloped at the ends."""
+    xs, ys = zip(*points)
+
+    def f(v: float) -> float:
+        if v <= xs[0]:
+            return ys[0] + (v - xs[0])
+        if v >= xs[-1]:
+            return ys[-1] + (v - xs[-1])
+        return float(np.interp(v, xs, ys))
+    return f
+
+
+def layout_for(kind: str, width: int, height: int) -> Layout:
+    """Pane geometry for an output size. Design width is fixed per layout; design height follows
+    the aspect ratio, and each region (footage, title bands, analysis) is re-proportioned rather
+    than stretched, so text sizes and line weights stay constant across sizes."""
+    if kind == "horizontal":
+        base = HORIZONTAL_LAYOUT
+        dw = base.width
+        dh = round(dw * height / width)
+        bands = base.height - base.strip[1]  # Strip and header keep their height.
+        footage = min(round(dh * base.footage[3] / base.height), dh - bands - MIN_CAPTION_BAND)
+        if footage < 300:
+            raise ConfigError(f"output.size {width}x{height} is too wide for the horizontal layout")
+        column = _piecewise([(0, 0), (base.footage[3], footage), (base.strip[1], dh - bands),
+                             (base.height, dh)])
+        return _remap(base, dw, dh, column, lambda v: v * dh / base.height)
+    base = PORTRAIT_LAYOUT
+    dw = base.width
+    dh = round(dw * height / width)
+    titles = base.analysis[1] - base.footage[3]  # Strip and header keep their height.
+    footage = round(dh * base.footage[3] / base.height)
+    if dh - footage - titles < MIN_ANALYSIS:
+        footage = dh - titles - MIN_ANALYSIS
+    if footage < 360:
+        raise ConfigError(f"output.size {width}x{height} is too short for the stacked portrait layout; "
+                          "use output.layout: horizontal")
+    top = footage + titles
+    column = _piecewise([(0, 0), (base.footage[3], footage), (base.analysis[1], top)])
+    analysis = _piecewise([(base.footage[3], footage), (base.analysis[1], top), (base.height, dh)])
+
+    def either(v: float) -> float:
+        return column(v) if v <= base.analysis[1] else analysis(v)
+    return _remap(base, dw, dh, column, either)
 
 
 def _smoothstep(x: float) -> float:
@@ -391,10 +461,12 @@ class Composer:
         self.fonts = {k: resolve_font(v) for k, v in proj.theme.get("fonts", {}).items()}
         self.fonts["headline"] = self.fonts.get("headline") or self.fonts.get("display")
         self.fonts["caption"] = self.fonts.get("caption") or self.fonts["headline"]
-        self.L = HORIZONTAL_LAYOUT if getattr(proj.portrait, "layout", "portrait") == "horizontal" else PORTRAIT_LAYOUT
+        kind = getattr(proj.portrait, "layout", "portrait")
+        self.L = layout_for(kind, *coach_size(proj.portrait.size, kind))
         path = proj.portrait.masks
-        self.masks = (() if self.L is HORIZONTAL_LAYOUT
-                      else load_masks(proj.portrait.platforms, proj.path(path) if path else None))
+        self.masks = (() if self.L.kind == "horizontal"
+                      else load_masks(proj.portrait.platforms, proj.path(path) if path else None,
+                                      (self.L.width, self.L.height)))
         self.court = proj.sport["court"]
         self.length, self.width = float(self.court["length"]), float(self.court["width"])
         self._courts: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}  # Drawn courts, see _court.
@@ -767,7 +839,7 @@ class Composer:
         self._footage_overlays(sheet, frame, shot)
         # Titles first, so labels in the view avoid them; their band is restored over any overflow.
         self._strip(sheet, frame, shot, accent)
-        if shot.view != "checklist" or L is HORIZONTAL_LAYOUT:
+        if shot.view != "checklist" or L.kind == "horizontal":
             self._header(sheet, frame, shot, accent)
         else:
             sheet.rect(L.header, self.pal["ink"])
@@ -1281,8 +1353,11 @@ class Composer:
         if named:
             x, y = to(spots[focus])
             off = radius * 1.45 + 10
+            # Sides first, then diagonals and a farther lift for tightly packed (shorter) boards.
             sheet.note("name", named.upper(), [(x, y - off - 44), (x, y + off), (x - off - 70, y - 20),
-                                               (x + off + 70, y - 20)],
+                                               (x + off + 70, y - 20), (x - off - 60, y - off - 40),
+                                               (x + off + 60, y - off - 40), (x - off - 60, y + off),
+                                               (x + off + 60, y + off), (x, y - off - 100), (x, y + off + 56)],
                        32, 240, self.pal["focus"], role="headline", align="center", minimum=22, shadow=True)
         L = self.L
         al, ar, top, ab = L.analysis_left, L.analysis_right, L.analysis[1] + 22, L.analysis_bottom
@@ -1637,10 +1712,14 @@ class Composer:
             if beat == "drill" and spec.get("reps"):
                 label += f"  ·  {self.target(spec)}"
             ink = self.colors["text"] if now or cur_beat not in CLOSING else self.colors["muted"]
-            head = sheet.note(f"row:{beat}", label.upper(), [(al + 14, y + 10)], 25, ar - al - 20,
-                              _legible(accent, self.pal["strip"], self.colors["text"]), role="headline", minimum=18)
-            body = sheet.note(f"advice:{beat}", spec["instruction"], [(al + 14, head[3] + 2)], 40,
-                              ar - al - 20, ink, role="headline", lines=2, minimum=24)
+            # Text follows the card: a shorter canvas (4:5, 1:1) gets smaller type, not overflow.
+            fit = min(1.0, height / DEFAULT_CARD)
+            head = sheet.note(f"row:{beat}", label.upper(), [(al + 14, y + 10 * fit)], round(25 * max(fit, 0.72)),
+                              ar - al - 20, _legible(accent, self.pal["strip"], self.colors["text"]),
+                              role="headline", minimum=16)
+            body_size = max(18, min(40, math.floor((card[3] - head[3] - 6) / (2 * 1.18))))
+            body = sheet.note(f"advice:{beat}", spec["instruction"], [(al + 14, head[3] + 2)], body_size,
+                              ar - al - 20, ink, role="headline", lines=2, minimum=min(24, body_size))
             sub = (spec.get("pane") or {}).get("subtitle")
             if sub and body[3] + 34 <= card[3] - 4:
                 sheet.note(f"detail:{beat}", sub, [(al + 14, body[3] + 2)], 25, ar - al - 20,

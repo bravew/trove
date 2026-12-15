@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 from PIL import Image, ImageDraw, ImageFont
 
-from .config import DESIGN_H, DESIGN_W, LANDSCAPE_SIZES, PORTRAIT_SIZES, ConfigError, Project
+from .config import DESIGN_H, DESIGN_W, ConfigError, Project, coach_size
 from .enhance import Enhancer, Window
 from .media import FrameSource, MediaInfo, pick_hwaccel
 
@@ -32,13 +32,16 @@ def open_source(path: str, hwaccel: str = "auto") -> FrameSource:
     return src
 
 
+def preview_size(size: tuple[int, int], long_side: int = 1280) -> tuple[int, int]:
+    """A smaller even size with the same aspect, for previews of any delivery size."""
+    w, h = size
+    k = min(1.0, long_side / max(w, h))
+    return max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
+
+
 def parse_size(value: str, *, portrait: bool = False, horizontal: bool = False) -> tuple[int, int]:
     if portrait:
-        allowed = LANDSCAPE_SIZES if horizontal else PORTRAIT_SIZES
-        if value not in allowed:
-            raise ConfigError(f"output.size must be {' or '.join(allowed)} for portrait-coach")
-        w, h = value.split('x')
-        return int(w), int(h)
+        return coach_size(value, "horizontal" if horizontal else "portrait")
     presets = {"4k": (3840, 2160), "2160p": (3840, 2160), "1080p": (1920, 1080),
                "720p": (1280, 720), "540p": (960, 540)}
     key = value.lower()

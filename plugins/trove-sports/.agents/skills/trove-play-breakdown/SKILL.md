@@ -144,9 +144,10 @@ the delivery report.
 
 ## Portrait coaching shorts (opt-in)
 
-Use `output.profile: portrait-coach` (`720x1280` or `1080x1920`, H.264 SDR, exact
-`portrait.frames`) only when vertical analysis is requested; set `output.layout: horizontal`
-with `1280x720` or `1920x1080` for the same coaching storyboard in a side-by-side 16:9 layout.
+Use `output.profile: portrait-coach` (default `1080x1920`; any even size from 1:1 to 9:21
+tall, such as `1080x1350` for 4:5 feeds; H.264 SDR, exact `portrait.frames`) only when
+vertical analysis is requested. Set `output.layout: horizontal` (default `1920x1080`; 5:4 to
+21:9 wide) for the same coaching storyboard side by side. Panes re-proportion to the aspect.
 See
 [portrait](references/portrait.md), [tracking](references/tracking.md#imported-evidence-bundles-portrait-coach),
 [audio](references/audio.md#portrait-coaching-shorts),

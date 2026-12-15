@@ -21,7 +21,6 @@ from .mix import audio_settings, loudness
 from .portrait import sample
 from .probe import contact_sheet, frame_times, image_from_bgr, open_source
 from .timeline import Segment, total
-from .views import HORIZONTAL_LAYOUT
 
 if TYPE_CHECKING:
     from .shorts import Short
@@ -295,7 +294,8 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
     proj = short.proj
     portrait = proj.portrait
     path = video or shorts.outputs(proj)[0]
-    expected_size = size or probe_mod.parse_size(portrait.size, portrait=True)
+    expected_size = size or probe_mod.parse_size(portrait.size, portrait=True,
+                                                 horizontal=getattr(portrait, "layout", "portrait") == "horizontal")
     expected_fps = portrait.fps
     expected_frames = portrait.frames
     expected_samples = sample(expected_frames, expected_fps)
@@ -489,7 +489,7 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
             x0, y0, x1, y1 = (round(v * s) for v in box)
             return slice(y0, y1), slice(x0, x1)
 
-        if L is HORIZONTAL_LAYOUT:
+        if L.kind == "horizontal":
             sl_u, sl_l = pixel_box(L.footage), pixel_box(L.analysis)
         else:
             y_foot, y_anal = round(L.footage[3] * s), round(L.analysis[1] * s)
@@ -602,15 +602,15 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
             p_frames = _decode_frames(prev_path, p_ids, (pinfo.width, pinfo.height), hwaccel)
             maes = [float(np.abs(cv2.resize(decoded[i], (pinfo.width, pinfo.height), interpolation=cv2.INTER_AREA).astype(np.float32)
                                  - p_frames[i].astype(np.float32)).mean()) for i in p_ids]
-            horizontal = L is HORIZONTAL_LAYOUT
-            aspect_ok = (pinfo.width * 9 == pinfo.height * 16 if horizontal
-                         else pinfo.width * 16 == pinfo.height * 9)
+            # Same aspect as the delivery, within the rounding of an even-sized preview.
+            aspect_ok = abs(pinfo.width / pinfo.height - expected_size[0] / expected_size[1]) <= 2 / min(
+                pinfo.width, pinfo.height)
             geom_ok = (pinfo.frames == expected_frames and abs(pinfo.fps - float(expected_fps)) <= 0.002
                        and aspect_ok and max(maes, default=0.0) <= 12.0)
             preview_report = {"path": shorts.relative(proj, prev_path), "width": pinfo.width, "height": pinfo.height,
                               "frames": pinfo.frames, "max_mae": round(max(maes, default=0.0), 2), "ok": geom_ok}
             check("preview_geometry", geom_ok, preview_report,
-                  "matching plan and " + ("16:9" if horizontal else "9:16") + " geometry")
+                  f"matching plan and {expected_size[0]}:{expected_size[1]} aspect")
 
     report = {
         "file": str(path),

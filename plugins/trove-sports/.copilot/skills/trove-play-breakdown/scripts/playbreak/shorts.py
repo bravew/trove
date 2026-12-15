@@ -24,7 +24,6 @@ from .probe import contact_sheet
 from .schedule import schedule, timestamps
 from .views import Composer
 
-PREVIEW_SIZE = "720x1280"
 SILENT = "video-silent.mp4"
 # A person sets these after looking and listening. No automated check can.
 REVIEW = {"visual": "pending", "listening": "pending", "device": "pending", "independent": "pending"}

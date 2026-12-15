@@ -25,7 +25,7 @@ def _hardware(parser: argparse.ArgumentParser) -> None:
 
 def _video_options(parser: argparse.ArgumentParser) -> None:
     _hardware(parser)
-    parser.add_argument("--size", help="4k, 1080p, 720p, 540p, even 16:9 WxH, or 720x1280 / 1080x1920 for portrait-coach")
+    parser.add_argument("--size", help="4k, 1080p, 720p, 540p or even 16:9 WxH; portrait-coach takes any even WxH in its layout's aspect range")
     parser.add_argument("--fps", type=float, help="output frames per second (default: 30)")
     parser.add_argument("--encoder", choices=("auto", "libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox",
                                                "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_vaapi", "hevc_vaapi"),
@@ -95,7 +95,8 @@ def _parser() -> argparse.ArgumentParser:
     spoken.add_argument("--force", action="store_true", help="regenerate even when inputs match the cache")
     stills = commands.add_parser("preview", help="render representative stills, masked sheets, or a portrait motion preview")
     stills.add_argument("job", type=Path)
-    stills.add_argument("--size", help="preview size (default: 540p landscape, 720x1280 portrait-coach)")
+    stills.add_argument("--size", help="preview size (default: 540p landscape; portrait-coach: output aspect at long side 1280, "
+                             "e.g. 720x1280 for 1080x1920)")
     stills.add_argument("--motion", action="store_true", help="render a voiced motion preview MP4 (portrait-coach)")
     stills.add_argument("--encoder", choices=("auto", "libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox",
                                               "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_vaapi", "hevc_vaapi"),
@@ -227,7 +228,7 @@ def _settings(proj: Project, args: argparse.Namespace, *, default_size: str | No
         raise ConfigError('portrait-coach requires H.264')
     horizontal = bool(preset and getattr(preset, "layout", "portrait") == "horizontal")
     raw_size = (getattr(args, "size", None) or default_size or options.get("size")
-                or ("1920x1080" if horizontal else "1080p"))
+                or (preset.size if preset else "1080p"))
     return {"size": probe.parse_size(raw_size, portrait=bool(preset), horizontal=horizontal), "fps": fps,
             "encoder": encoder,
             "hwaccel": getattr(args, "hwaccel", None) or options.get("hwaccel", "auto"), "codec": codec, "quality": quality}
@@ -279,7 +280,8 @@ def _portrait(proj: Project, args: argparse.Namespace, command: str) -> int:
     if command == "preview":
         bundle = shorts.review(proj)
         horizontal = getattr(proj.portrait, "layout", "portrait") == "horizontal"
-        preview_size = "1280x720" if horizontal else shorts.PREVIEW_SIZE
+        final = probe.parse_size(proj.portrait.size, portrait=True, horizontal=horizontal)
+        preview_size = "x".join(map(str, probe.preview_size(final)))
         if args.motion:
             shorts.require_approval(proj)
             cfg = _settings(proj, args, default_size=preview_size)

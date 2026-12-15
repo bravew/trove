@@ -1,6 +1,7 @@
 """Measured drawing and layout audit for portrait graphics.
 
-Coordinates are 1080x1920 design units at every output size. `Sheet` records what it
+Coordinates are design units: a fixed design width per layout (1080 portrait, 1920
+horizontal) and a design height that follows the output aspect ratio. `Sheet` records what it
 draws; `audit` judges those records alone, so a placement bug cannot excuse itself.
 """
 from __future__ import annotations
@@ -43,7 +44,8 @@ class Item:
     line: tuple[Point, Point] | None = None  # A leader is tested along its length, not by its box.
 
 
-def load_masks(platforms: tuple[str, ...], path: Path | None = None) -> tuple[Mask, ...]:
+def load_masks(platforms: tuple[str, ...], path: Path | None = None,
+               design: tuple[float, float] = (PW, PH)) -> tuple[Mask, ...]:
     path = path or DATA / "masks.yaml"
     data = read_yaml(path)
     if type(data.get("version")) is not int or not isinstance(data.get("platforms"), dict):
@@ -54,7 +56,7 @@ def load_masks(platforms: tuple[str, ...], path: Path | None = None) -> tuple[Ma
                 or not all(type(v) in (int, float) and 0 <= v <= 1 for v in value)
                 or value[0] >= value[2] or value[1] >= value[3]):
             raise ConfigError(f"{path}: {where} must be [left, top, right, bottom] fractions")
-        return value[0] * PW, value[1] * PH, value[2] * PW, value[3] * PH
+        return value[0] * design[0], value[1] * design[1], value[2] * design[0], value[3] * design[1]
 
     masks = []
     for name in platforms:

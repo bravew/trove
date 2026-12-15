@@ -143,8 +143,37 @@ def resolve_font(candidates: list[str]) -> tuple[str, int] | None:
     return None
 
 
-PORTRAIT_SIZES = ('720x1280', '1080x1920')
-LANDSCAPE_SIZES = ('1280x720', '1920x1080')
+# Default output sizes; any even size within these aspect limits is laid out to fit.
+DEFAULT_SIZES = {'portrait': '1080x1920', 'horizontal': '1920x1080'}
+# Long side over short side: 1:1 to 9:21 tall for stacked portrait, 5:4 to 21:9 wide for horizontal.
+ASPECT_LIMITS = {'portrait': (1.0, 2.4), 'horizontal': (1.25, 2.4)}
+SIDE_LIMITS = (360, 4096)
+
+
+def coach_size(value: object, layout: str = 'portrait') -> tuple[int, int]:
+    """Width and height of a portrait-coach output size, e.g. '1080x1350' or '2560x1440'."""
+    lo, hi = ASPECT_LIMITS[layout]
+    shape = 'taller than or as tall as it is wide' if layout == 'portrait' else 'wider than it is tall'
+    rule = (f'output.size must be an even WxH from {SIDE_LIMITS[0]} to {SIDE_LIMITS[1]} px, {shape}, '
+            f'with an aspect ratio from {lo:g}:1 to {hi:g}:1 for {layout} layout '
+            f'(default {DEFAULT_SIZES[layout]})')
+    try:
+        w, h = (int(v) for v in str(value).lower().split('x'))
+    except ValueError as exc:
+        raise ConfigError(rule) from exc
+    long, short = (h, w) if layout == 'portrait' else (w, h)
+    if (w % 2 or h % 2 or not all(SIDE_LIMITS[0] <= v <= SIDE_LIMITS[1] for v in (w, h))
+            or not lo <= long / short <= hi):
+        raise ConfigError(rule)
+    return w, h
+
+
+def _tall(value: object) -> bool:
+    try:
+        w, h = (int(v) for v in str(value).lower().split('x'))
+    except ValueError:
+        return False
+    return h > w
 CLOSING = ('team', 'player', 'drill', 'cue')
 
 
@@ -175,7 +204,7 @@ class Portrait:
         if not isinstance(output, dict):
             raise ConfigError('output must be a mapping')
         profile = output.get('profile')
-        if profile is None and 'portrait' not in spec and output.get('size') not in PORTRAIT_SIZES:
+        if profile is None and 'portrait' not in spec and not _tall(output.get('size')):
             return None
         if profile != 'portrait-coach':
             raise ConfigError('output.profile must be portrait-coach for vertical analysis')
@@ -234,11 +263,8 @@ class Portrait:
 
     @staticmethod
     def _format(output: dict, layout: str = 'portrait') -> tuple[str, Fraction]:
-        size = output.get('size')
-        allowed = LANDSCAPE_SIZES if layout == 'horizontal' else PORTRAIT_SIZES
-        if size not in allowed:
-            options = ' or '.join(allowed)
-            raise ConfigError(f'output.size must be {options} for {layout} layout')
+        size = str(output.get('size', DEFAULT_SIZES[layout]))
+        coach_size(size, layout)
         try:
             fps = Fraction(str(output.get('fps', 30)))
             if not 1 <= fps <= 120:
