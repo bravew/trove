@@ -64,10 +64,13 @@ role `tempo` (`0.85..1.25`) sets synthesis playback speed before budgeting. Supp
 keep their own pace. With local MLX, set the role's `takes: 3` (or more) to keep the
 clearest, tightest of several seeded reads (see [offline voice](offline-voice.md)).
 
-**Script style.** Write like a highlight caller: short present-tense clauses, one idea per
-line, verbs up front ("Pass lands. Quick set. Wins it."), and no filler ("as you can see",
-"we notice that"). A long sentence becomes dead air or a cramped caption. Say the word you
-will cue on, so the visual it drives can land with it.
+**Script style.** Write the whole short as one connected commentary before dividing it
+into segments. Explain how one touch leads to the next, then connect the coaching advice
+to what happened. Use natural sentences with a mix of lengths and brief transitions such
+as "but", "that leaves" and "on the next touch". Avoid a string of isolated calls or spoken
+section labels such as "Team fix" and "Player fix". Read it aloud across each segment
+boundary. Remove filler such as "as you can see" and unsupported judgments. Keep clauses
+short enough for captions, and include the spoken words that drive visual cues.
 
 **Timing.** Every take is reported as `provider` (Edge word boundaries), `supplied` (your
 words file, which must spell the script), `aligned` (offline local `faster-whisper` alignment

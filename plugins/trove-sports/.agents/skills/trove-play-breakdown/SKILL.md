@@ -174,8 +174,8 @@ Use `output.profile: portrait-coach` (`720x1280` or `1080x1920`, H.264 SDR, exac
   with phrase-only captions; MLX uses brisk sports-reporter `instruct` by default, and
   `takes: N` keeps the Whisper-verified clearest of N seeded reads); never
   cut or speed up speech after synthesis—if required speech exceeds `portrait.frames`,
-  report the deficit and request a shorter script. Write punchy highlight-caller lines and
-  drive motion from words (`@word` cues on `reveal`, `phases`, `steps`, `tosses`,
+  report the deficit and request a shorter script. Write connected commentary that follows
+  the play into the coaching advice; read across segment boundaries. Drive motion from words (`@word` cues on `reveal`, `phases`, `steps`, `tosses`,
   `partner.at`, `partner.call_at`) instead of guessed seconds.
 - **Preview, QA and handoff.** Run `playbreak check JOB`, `playbreak voice JOB`,
   `playbreak preview JOB` (stills plus Reels and LinkedIn masks),

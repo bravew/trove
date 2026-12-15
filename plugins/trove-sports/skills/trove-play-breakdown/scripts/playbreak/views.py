@@ -689,8 +689,6 @@ class Composer:
             pts = [(x, y) for x, y in pts if 0 <= x <= PW and 0 <= y <= FOOTAGE[3]]
             if len(pts) >= 2:
                 sheet.glow_line(pts, self.pal["ball"], 5.5, alpha=0.82)
-            if ball_pt and not self.at_contact(source):
-                sheet.disc(ball_pt, 16, None, self.pal["ball"], 3.5)
 
         spec = frame.segment.spec
         focus = self.settings.focus or ""
@@ -706,7 +704,7 @@ class Composer:
             if projected:
                 # Floor ring through the court homography: a true circle on the gym floor.
                 (gx, gy), = projected
-                ring = self._floor_to_native(source, [(floor[0] + 0.55 * math.cos(a), floor[1] + 0.55 * math.sin(a))
+                ring = self._floor_to_native(source, [(floor[0] + 0.32 * math.cos(a), floor[1] + 0.32 * math.sin(a))
                                                       for a in np.linspace(0, 2 * math.pi, 40)])
                 ring = [crop.point(*p) for p in ring] if ring else None
                 if ring:
@@ -716,17 +714,16 @@ class Composer:
                     body_h = max(body_h * 0.6, min(body_h * 1.6, head_room * 1.05))
                     if (0 < box[0] and box[2] < PW and 60 < box[1] and box[3] < FOOTAGE[3] - 8
                             and not any(overlap(box, c) for c in contacts)):
-                        sheet.poly(ring, tuple(int(v * 0.55) for v in self.pal["focus"]))
-                        sheet.glow_line([*ring, ring[0]], self.pal["focus"], 4.5, alpha=0.95)
+                        sheet.line_alpha(ring, self.pal["focus"], 2.5, 0.42, closed=True)
             else:
                 ring_center = (fx, fy + body_h * 0.85)
-                ring_rx = max(22.0, min(56.0, body_h * 0.52))
+                ring_rx = max(14.0, min(33.0, body_h * 0.30))
                 ring_ry = ring_rx * 0.36
                 ring_box = (ring_center[0] - ring_rx, ring_center[1] - ring_ry,
                             ring_center[0] + ring_rx, ring_center[1] + ring_ry)
                 if (0 < ring_center[0] < PW and 60 < ring_center[1] < FOOTAGE[3] - 12
                         and not any(overlap(ring_box, c) for c in contacts)):
-                    sheet.ring_ellipse(ring_center, ring_rx, ring_ry, self.pal["focus"], width=4.0, fill_alpha=0.14)
+                    sheet.ring_ellipse(ring_center, ring_rx, ring_ry, self.pal["focus"], width=2.5, fill_alpha=0.0)
             self._focus_tag(sheet, frame, (fx, fy), body_h, ball_pt, contacts)
 
         # Broadcast identity bug and replay tag (inside both masks; both dodge the ball).
@@ -839,9 +836,13 @@ class Composer:
             if start <= frame.index < end:
                 lit = (at, at + len(match_w), self.pal["lit"])
             at += len(match_w)
-        sheet.note("caption", text, [((LEFT + RIGHT) / 2, CAPTION_BASE), ((LEFT + RIGHT) / 2, 380)], 66,
-                   RIGHT - LEFT, self.pal["caption"], role="headline", align="center", lines=2, minimum=40,
-                   lit=lit, shadow=True, anchor="bottom")
+        positions = [((LEFT + RIGHT) / 2, y) for y in (CAPTION_BASE, 400, 420, 560, 380, 375)]
+        for size in (66, 60, 54, 48, 40):
+            placed = sheet.note("caption", text, positions, size, RIGHT - LEFT, self.pal["caption"],
+                                role="headline", align="center", lines=2, minimum=40,
+                                lit=lit, shadow=True, anchor="bottom", optional=size > 40)
+            if placed is not None:
+                break
 
     def _strip(self, sheet: Sheet, frame: Frame, shot: Shot, accent: Color) -> None:
         """Segment divider: what this beat is, and where the clip clock stands."""
@@ -1005,13 +1006,17 @@ class Composer:
             sheet.glyph(p, num, round(radius * 1.15), ink)
 
     def _ball_marker(self, sheet: Sheet, p: Point, glow: bool = True) -> None:
-        """The estimated ball: a hollow diamond in the ball colour, with a soft glow."""
+        """Round panelled ball for estimated court views; footage keeps only the observed trail."""
         if glow:
-            sheet.disc_alpha(p, 26, self.pal["ball"], 0.22)
+            sheet.disc_alpha(p, 21, self.pal["ball"], 0.12)
         x, y = p
-        diamond = [(x, y - 17), (x + 17, y), (x, y + 17), (x - 17, y)]
-        sheet.line(diamond, self.colors["dark"], 10, closed=True)
-        sheet.line(diamond, self.pal["ball"], 5, closed=True)
+        sheet.disc(p, 13, (246, 245, 225), self.colors["dark"], 2)
+        sheet.line([(x - 10, y - 6), (x - 2, y - 3), (x + 3, y + 3), (x + 4, y + 11)],
+                   self.pal["ball"], 4)
+        sheet.line([(x - 2, y - 12), (x + 3, y - 3), (x + 11, y + 1)],
+                   self.colors["dark"], 2)
+        sheet.line([(x - 11, y + 5), (x - 2, y + 2), (x + 3, y - 3)],
+                   self.colors["dark"], 2)
 
     # ---- board
     def _board(self, sheet: Sheet, frame: Frame, shot: Shot) -> None:
@@ -1277,11 +1282,11 @@ class Composer:
         reach = crop.size[1] / crop.height * self.native[1] * 0.12
         body = [(x - reach * 0.6, y - reach, x + reach * 0.6, y + reach), *sheet.contacts]
         ring_y = y + reach * 0.92
-        ring_rx = max(34.0, min(88.0, reach * 0.62))
+        ring_rx = max(20.0, min(50.0, reach * 0.36))
         ring_ry = ring_rx * 0.36
         ring_box = (x - ring_rx, ring_y - ring_ry, x + ring_rx, ring_y + ring_ry)
         if ANALYSIS[1] + 20 < ring_y < ANALYSIS[3] - 20 and not any(overlap(ring_box, c) for c in sheet.contacts):
-            sheet.ring_ellipse((x, ring_y), ring_rx, ring_ry, self.pal["focus"], width=4.5, fill_alpha=0.14)
+            sheet.ring_ellipse((x, ring_y), ring_rx, ring_ry, self.pal["focus"], width=2.5, fill_alpha=0.0)
 
         label = (self.name(subject) or self.ui("beat_player")).upper()
         box = self._chip(sheet, "name", label, [shot.label], self.pal["focus"], size=38)

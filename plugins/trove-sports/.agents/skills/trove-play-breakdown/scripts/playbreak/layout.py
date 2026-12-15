@@ -335,11 +335,9 @@ class Sheet:
             fill_m = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
             cv2.ellipse(fill_m, c_local, axes, 0, 0, 360, 255, -1, cv2.LINE_AA)
             self._blend(y0, y1, x0, x1, color, fill_m.astype(np.float32) * (fill_alpha / 255.0))
-        glow_m = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
-        cv2.ellipse(glow_m, c_local, axes, 0, 0, 360, 255, self._px(width * 2.2), cv2.LINE_AA)
-        self._blend(y0, y1, x0, x1, color, glow_m.astype(np.float32) * (0.28 / 255.0))
-        cv2.ellipse(self.a, (round(center[0] * self.s), round(center[1] * self.s)), axes, 0, 0, 360,
-                    color, self._px(width), cv2.LINE_AA)
+        edge = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+        cv2.ellipse(edge, c_local, axes, 0, 0, 360, 255, self._px(width), cv2.LINE_AA)
+        self._blend(y0, y1, x0, x1, color, edge.astype(np.float32) * (0.42 / 255.0))
 
     def chevron(self, tip: Point, color: Color, size: float = 14) -> None:
         """Broadcast downward chevron marker above a player's head."""
