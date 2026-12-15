@@ -39,6 +39,15 @@ class PortraitConfig(unittest.TestCase):
             self.assertEqual(p.portrait.fps, 30)
             self.assertEqual(p.portrait.names['a'][1], '山姆')
 
+    def test_footage_trail_option(self) -> None:
+        self.assertEqual(self.project(output=self.output, portrait=self.options).portrait.footage_trail, 'fade')
+        (self.root / 'project.yaml').write_text(yaml.safe_dump({'source': 'game.mp4', 'output': self.output})
+                                                + yaml.safe_dump({'portrait': self.options}).replace(
+                                                    'portrait:\n', 'portrait:\n  footage_trail: off\n', 1))
+        self.assertEqual(Project(self.root).portrait.footage_trail, 'off')  # Bare YAML `off` is false.
+        with self.assertRaisesRegex(ConfigError, 'footage_trail'):
+            self.project(output=self.output, portrait=dict(self.options, footage_trail='glow'))
+
     def test_close_and_diagnostic(self) -> None:
         shots = [dict(id=b, beat=b, instruction='Call the seam', pane=dict(view='board'))
                  for b in ('outcome', 'team', 'player', 'drill', 'cue')]

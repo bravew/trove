@@ -37,6 +37,10 @@ fonts:
   headline: ["Avenir Next Condensed.ttc:8", "Oswald-Bold", "Oswald", "BebasNeue", "Bebas Neue",
              "RobotoCondensed-Black", "RobotoCondensed-Bold", "Roboto Condensed Bold", "DIN Condensed Bold",
              "DejaVuSansCondensed-Bold", "Arial Narrow Bold", "Impact", "Arial Bold"]
+  # Spoken-word subtitles: a demi-bold condensed sans, set in sentence case like broadcast lower thirds.
+  caption: ["Avenir Next Condensed.ttc:2", "Oswald-Medium", "Oswald-SemiBold", "RobotoCondensed-Medium",
+            "Roboto Condensed Medium", "RobotoCondensed-Bold", "DIN Condensed Bold", "DejaVuSansCondensed-Bold",
+            "Arial Narrow Bold", "Arial Bold"]
   text: ["DIN Alternate Bold", "Roboto-Medium", "Roboto Medium", "DejaVuSans-Bold", "Arial Bold", "Helvetica"]
   # Used for any string with characters outside Latin (CJK, Cyrillic, Arabic, ...).
   unicode: ["PingFang", "Hiragino Sans GB", "NotoSansCJK", "Noto Sans CJK", "Microsoft YaHei", "msyh",
@@ -51,6 +55,7 @@ style:
   ring_halo: true           # rotating dashed halo around floor rings
   ring_pulse: true
   label_case: upper         # upper | as-is
+  caption_case: as-is       # spoken captions keep sentence case; upper restores all caps
   banner_skew: 40           # parallelogram skew of banners (0 = square)
   spotlight_dim: 0.38       # brightness outside a spotlight (freeze frames)
 transition:

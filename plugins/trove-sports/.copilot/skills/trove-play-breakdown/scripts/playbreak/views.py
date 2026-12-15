@@ -41,6 +41,11 @@ CANVAS = (6, 1000, PW - 6, 1912)  # Where board geometry is fitted; it may run u
 TRAIL_SECONDS = 1.6
 OTHER_TRAIL_SECONDS = 0.7
 FOOTAGE_TRAIL_SECONDS = 0.75
+CAPTION_SIZES = (46, 43, 40, 37, 34)  # Design px, largest first; the smallest is always placed.
+FOOTAGE_TRAIL_SMOOTH_SECONDS = 0.1  # Half-width of the time window that smooths detector jitter.
+FOOTAGE_TRAIL_ALPHA = 0.55  # Opacity at the head of the footage trail; the tail fades to clear.
+FOOTAGE_BALL_FRACTION = 0.02  # Typical ball diameter as a share of source height, for the head gap.
+FOOTAGE_TRAIL_GAP = 1.8  # Ball diameters kept clear between the ball centre and the trail head.
 FLIGHT_TRAIL_SECONDS = 2.1  # The 3D arc shows the current flight, not the whole rally.
 FLOOR = 0.15  # Metres: a ball centre this low has landed.
 CONTACT_FRAMES = 3  # Native frames either side of a contact in which hands and ball stay clear.
@@ -224,6 +229,63 @@ def smooth_trail(points: Sequence[Point], step: float = 5.0) -> list[Point]:
     return curve
 
 
+def smooth_track(frames: Sequence[float], points: Sequence[Point], half: float) -> list[Point]:
+    """Display positions from noisy per-frame detections: tricube-weighted local quadratics in time.
+
+    A flying ball is close to a parabola over a few tenths of a second, so a local quadratic
+    removes detector jitter (blur, partial occlusion) without flattening the arc the way a
+    spatial filter does. Used only for drawing; the evidence itself is not changed.
+    """
+    t = np.asarray(frames, float)
+    xy = np.asarray(points, float).reshape(-1, 2)
+    if len(t) < 4 or half <= 0:
+        return [tuple(map(float, p)) for p in xy]
+    out = []
+    for f in t:
+        d = np.abs(t - f) / (half + 1.0)
+        near = d < 1.0
+        if near.sum() < 4:
+            out.append(tuple(map(float, xy[np.argmin(np.abs(t - f))])))
+            continue
+        weight = (1.0 - d[near] ** 3) ** 3
+        u = t[near] - f
+        basis = np.stack((np.ones_like(u), u, u * u), axis=1) * np.sqrt(weight)[:, None]
+        coef, *_ = np.linalg.lstsq(basis, xy[near] * np.sqrt(weight)[:, None], rcond=None)
+        out.append((float(coef[0, 0]), float(coef[0, 1])))
+    return out
+
+
+def clear_of(points: Sequence[Point], center: Point, radius: float) -> list[Point]:
+    """The path cut where it last enters a circle around `center`, so it never touches the ball."""
+    pts = [tuple(p) for p in points]
+    while pts and math.dist(pts[-1], center) < radius:
+        inside = pts.pop()
+        if pts and math.dist(pts[-1], center) >= radius:
+            a, b = np.asarray(pts[-1], float), np.asarray(inside, float)
+            d, f = b - a, a - np.asarray(center, float)
+            qa, qb, qc = d @ d, 2 * f @ d, f @ f - radius * radius
+            u = (-qb - math.sqrt(max(qb * qb - 4 * qa * qc, 0.0))) / (2 * qa) if qa > 0 else 0.0
+            pts.append(tuple(map(float, a + d * min(max(u, 0.0), 1.0))))
+            break
+    return pts if len(pts) >= 2 else []
+
+
+def trim_head(points: Sequence[Point], gap: float) -> list[Point]:
+    """The path with its last `gap` units of length removed, so a trail stops behind the ball."""
+    pts = [tuple(p) for p in points]
+    left = gap
+    while len(pts) >= 2 and left > 0:
+        a, b = pts[-2], pts[-1]
+        seg = math.dist(a, b)
+        if seg > left:
+            u = (seg - left) / seg
+            pts[-1] = tuple(p + (q - p) * u for p, q in zip(a, b))
+            return pts
+        left -= seg
+        pts.pop()
+    return pts if len(pts) >= 2 else []
+
+
 def airborne(span: Sequence[Observation], frame: int) -> Sequence[Observation]:
     """The part of a span between the floor touches either side of `frame`, declared or not."""
     floor = [i for i, o in enumerate(span) if o.point[2] <= FLOOR]
@@ -328,6 +390,7 @@ class Composer:
         self.style = proj.theme.get("style") or {}
         self.fonts = {k: resolve_font(v) for k, v in proj.theme.get("fonts", {}).items()}
         self.fonts["headline"] = self.fonts.get("headline") or self.fonts.get("display")
+        self.fonts["caption"] = self.fonts.get("caption") or self.fonts["headline"]
         self.L = HORIZONTAL_LAYOUT if getattr(proj.portrait, "layout", "portrait") == "horizontal" else PORTRAIT_LAYOUT
         path = proj.portrait.masks
         self.masks = (() if self.L is HORIZONTAL_LAYOUT
@@ -769,16 +832,23 @@ class Composer:
         if ball_pt and not (fx0 <= ball_pt[0] <= fx1 and fy0 <= ball_pt[1] <= fy1):
             ball_pt = None
 
-        # Glowing ball trail directly from uninterrupted observed ball detections.
-        ball_span = self.evidence.path("ball", source)
+        # A quiet comet tail from one uninterrupted run of observed detections: smoothed in time,
+        # fading towards its tail, and ending a ball-width behind the ball so the ball stays clear.
+        ball_span = self.evidence.path("ball", source) if self.settings.footage_trail != "off" else ()
         if ball_span:
+            half = max(2.0, FOOTAGE_TRAIL_SMOOTH_SECONDS * frame.source_fps)
             begin = source - round(FOOTAGE_TRAIL_SECONDS * frame.source_fps)
-            pts = [crop.point(*o.point) for o in ball_span if begin <= o.frame <= source]
-            if ball_pt:
-                pts.append(ball_pt)
-            pts = [(x, y) for x, y in pts if fx0 <= x <= fx1 and fy0 <= y <= fy1]
-            if len(pts) >= 2:
-                sheet.glow_line(smooth_trail(pts), self.pal["ball"], 5.5, alpha=0.82)
+            window = [o for o in ball_span if begin - half <= o.frame <= source]
+            if len(window) >= 2:
+                smoothed = smooth_track([o.frame for o in window], [o.point[:2] for o in window], half)
+                pts = [crop.point(*p) for o, p in zip(window, smoothed) if o.frame >= begin]
+                pts = [(x, y) for x, y in pts if fx0 <= x <= fx1 and fy0 <= y <= fy1]
+                ball_d = FOOTAGE_BALL_FRACTION * self.native[1] * crop.size[1] / crop.height
+                gap = max(16.0, FOOTAGE_TRAIL_GAP * ball_d)
+                pts = smooth_trail(pts) if len(pts) >= 2 else []
+                pts = clear_of(pts, ball_pt, gap) if ball_pt else trim_head(pts, gap)
+                if len(pts) >= 2:
+                    sheet.fade_line(pts, self.pal["ball"], 4.0, 0.0, FOOTAGE_TRAIL_ALPHA)
 
         spec = frame.segment.spec
         focus = self.settings.focus or ""
@@ -922,7 +992,7 @@ class Composer:
             return
         cue = self.captions[i]
         raw = " ".join(cue.text.split())
-        upper_mode = self.style.get("label_case") == "upper"
+        upper_mode = self.style.get("caption_case", self.style.get("label_case")) == "upper"
         text = raw.upper() if upper_mode and len(raw.upper()) == len(raw) else raw
         lit, at = None, 0
         for start, end, word in cue.words:
@@ -937,10 +1007,11 @@ class Composer:
         cx = (L.footage_left + L.footage_right) / 2
         positions = [(cx, y) for y in L.caption_positions]
         width = L.footage_right - L.footage_left
-        for size in (66, 60, 54, 48, 40):
+        # Broadcast subtitle scale: legible on a phone without competing with the picture.
+        for size in CAPTION_SIZES:
             placed = sheet.note("caption", text, positions, size, width, self.pal["caption"],
-                                role="headline", align="center", lines=2, minimum=40,
-                                lit=lit, shadow=True, anchor="bottom", optional=size > 40)
+                                role="caption", align="center", lines=2, minimum=CAPTION_SIZES[-1],
+                                lit=lit, shadow=True, anchor="bottom", optional=size > CAPTION_SIZES[-1])
             if placed is not None:
                 break
 

@@ -387,6 +387,42 @@ class Sheet:
         cv2.polylines(mask, [pts], closed, 255, self._px(width), cv2.LINE_AA, 4)
         self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (min(max(alpha, 0.0), 1.0) / 255.0))
 
+    def fade_line(self, points: list[Point], color: Color, width: float, tail: float, head: float,
+                  *, pieces: int = 12) -> None:
+        """Translucent stroke whose opacity ramps from `tail` (first point) to `head` (last).
+
+        Pieces are combined by maximum in one mask, so joints never double their opacity.
+        """
+        if len(points) < 2 or max(tail, head) <= 1e-4:
+            return
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        pad = width + 4
+        h, w = self.a.shape[:2]
+        x0 = max(0, round((min(xs) - pad) * self.s))
+        y0 = max(0, round((min(ys) - pad) * self.s))
+        x1 = min(w, round((max(xs) + pad) * self.s))
+        y1 = min(h, round((max(ys) + pad) * self.s))
+        if x1 <= x0 or y1 <= y0:
+            return
+        # Split by arc length, so the ramp does not depend on how densely the path is sampled.
+        src = np.asarray(points, float)
+        run = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(src, axis=0).T))))
+        if run[-1] <= 1e-6:
+            return
+        cuts = np.linspace(0.0, run[-1], pieces + 1)
+        mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        piece = np.zeros_like(mask)
+        shift = np.array([x0 * 16, y0 * 16], np.int32)
+        for k, (a, b) in enumerate(zip(cuts, cuts[1:])):
+            inner = [tuple(p) for p, r in zip(src, run) if a < r < b]
+            ends = [tuple(np.interp(v, run, src[:, axis]) for axis in (0, 1)) for v in (a, b)]
+            level = tail + (head - tail) * (k + 1) / pieces
+            piece[:] = 0
+            cv2.polylines(piece, [self._xy([ends[0], *inner, ends[1]]) - shift], False,
+                          round(255 * min(max(level, 0.0), 1.0)), self._px(width), cv2.LINE_AA, 4)
+            np.maximum(mask, piece, out=mask)
+        self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) / 255.0)
+
     def lines_alpha(self, lines: list[list[Point]], color: Color, width: float, alpha: float) -> None:
         """Several translucent polylines blended once, so overlaps do not double up (court grids)."""
         lines = [ln for ln in lines if len(ln) >= 2]

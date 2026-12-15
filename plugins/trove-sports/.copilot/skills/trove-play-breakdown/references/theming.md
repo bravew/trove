@@ -37,6 +37,8 @@ voice:
     analyst: {voice: fr-CA-JeanNeural, rate: '+7%', pitch: '+0Hz'}
 ```
 
+Font roles are `display`, `headline`, `text`, `unicode` and, for portrait-coach spoken captions, `caption` (falls back to `headline`). `style.caption_case` (`as-is` or `upper`) sets caption case separately from `style.label_case`.
+
 `broadcast-pro` supplies navy panels, red accents and gold highlights. `clean-light`
 extends it with a light palette. A custom theme can use `extends: broadcast-pro`, then
 replace colors, fonts, styles, audio and UI strings. Project overrides win over the theme.

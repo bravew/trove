@@ -167,6 +167,7 @@ class Portrait:
     teams: dict[str, str] = ()
     badge: str | None = None
     layout: str = 'portrait'
+    footage_trail: str = 'fade'
 
     @classmethod
     def parse(cls, spec: dict) -> Portrait | None:
@@ -206,6 +207,11 @@ class Portrait:
         badge = p.get('badge')
         if badge is not None and (not isinstance(badge, str) or not badge.strip()):
             raise ConfigError('portrait.badge must be nonempty text')
+        footage_trail = p.get('footage_trail', 'fade')
+        if isinstance(footage_trail, bool):  # YAML 1.1 reads a bare `off` as false.
+            footage_trail = 'fade' if footage_trail else 'off'
+        if footage_trail not in ('fade', 'off'):
+            raise ConfigError('portrait.footage_trail must be fade or off')
         for field in ('approved', 'srt'):
             if field in p and not isinstance(p[field], bool):
                 raise ConfigError(f'portrait.{field} must be true or false')
@@ -224,7 +230,7 @@ class Portrait:
                 raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
         return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
                    p.get('approved', False), p.get('srt', True), delivery.get('narration', True),
-                   jerseys, teams, badge.strip() if badge else None, layout)
+                   jerseys, teams, badge.strip() if badge else None, layout, footage_trail)
 
     @staticmethod
     def _format(output: dict, layout: str = 'portrait') -> tuple[str, Fraction]:
