@@ -88,7 +88,8 @@ def crosses(line: tuple[Point, Point], box: Box) -> bool:
     return far - near > 1e-6
 
 
-def audit(items: list[Item], contacts: list[Box], masks: tuple[Mask, ...]) -> list[dict]:
+def audit(items: list[Item], contacts: list[Box], masks: tuple[Mask, ...],
+          size: tuple[float, float] = (PW, PH)) -> list[dict]:
     """Every unresolved collision. `contacts` are the hands-and-ball regions to keep clear."""
     found = []
 
@@ -102,7 +103,7 @@ def audit(items: list[Item], contacts: list[Box], masks: tuple[Mask, ...]) -> li
         for mask in masks if item.critical else ():
             if not inside(item.box, mask.safe) or any(hits(item, b) for b in mask.blocked):
                 report("outside safe area", item, mask.name)
-        if not inside(item.box, (0, 0, PW, PH)):
+        if not inside(item.box, (0, 0, *size)):
             report("off canvas", item)
         if any(hits(item, box) for box in contacts):
             report("covers contact", item)
@@ -166,9 +167,11 @@ def _fit(text: str, path: Font, size: int, width: float, count: int, minimum: in
 class Sheet:
     """Antialiased shapes on an RGB array, with measured text painted last."""
 
-    def __init__(self, pixels: np.ndarray, fonts: dict[str, Font]):
+    def __init__(self, pixels: np.ndarray, fonts: dict[str, Font],
+                 design_width: float = PW, design_height: float = PH):
         self.a = pixels
-        self.s = pixels.shape[1] / PW
+        self.dw, self.dh = design_width, design_height
+        self.s = pixels.shape[1] / design_width
         self.fonts = fonts
         self.items: list[Item] = []
         self.contacts: list[Box] = []
@@ -223,6 +226,22 @@ class Sheet:
     def rect(self, box: Box, color: Color) -> None:
         x0, y0, x1, y1 = (round(v * self.s) for v in box)
         self.a[max(0, y0):max(0, y1), max(0, x0):max(0, x1)] = color
+
+    def poly_alpha(self, points: list[Point], color: Color, alpha: float) -> None:
+        """A translucent surface that preserves the drawing behind it."""
+        if len(points) < 3 or alpha <= 0:
+            return
+        h, w = self.a.shape[:2]
+        x0 = max(0, math.floor(min(p[0] for p in points) * self.s) - 2)
+        y0 = max(0, math.floor(min(p[1] for p in points) * self.s) - 2)
+        x1 = min(w, math.ceil(max(p[0] for p in points) * self.s) + 2)
+        y1 = min(h, math.ceil(max(p[1] for p in points) * self.s) + 2)
+        if x1 <= x0 or y1 <= y0:
+            return
+        mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        pts = self._xy(points) - np.array([x0 * 16, y0 * 16], np.int32)
+        cv2.fillPoly(mask, [pts], 255, cv2.LINE_AA, 4)
+        self._blend(y0, y1, x0, x1, color, mask.astype(np.float32) * (min(alpha, 1.0) / 255.0))
 
     def rect_alpha(self, box: Box, color: Color, alpha: float, radius: float = 0) -> None:
         """Alpha-blended solid or rounded rectangle on the RGB array."""
@@ -437,12 +456,26 @@ class Sheet:
                     for k in range(7)]
         self.line_alpha(pts, color, width, alpha, closed=True)
 
-    def glyph(self, p: Point, text: str, size: int, color: Color, *, role: str = "display") -> None:
+    def glyph(self, p: Point, text: str, size: int, color: Color, *, role: str = "display",
+              immediate: bool = False) -> None:
         """Paint a centered non-layout graphic glyph (such as a jersey number inside a court disc)."""
         path = self.fonts.get(role) or self.fonts.get("display")
         font = _font(path, max(1, round(size * self.s)))
-        self._text.append(dict(rows=(text,), font=font, step=size * 1.1, pad=0.0, color=color, align="center",
-                               box=(p[0] - size, p[1] - size * 0.6, p[0] + size, p[1] + size * 0.6)))
+        entry = dict(rows=(text,), font=font, step=size * 1.1, pad=0.0, color=color, align="center",
+                     box=(p[0] - size, p[1] - size * 0.6, p[0] + size, p[1] + size * 0.6))
+        if immediate:
+            # 3D jersey numbers must be painted before foreground surfaces such as the net.
+            h, w = self.a.shape[:2]
+            x0, y0 = max(0, round((p[0] - size * 2) * self.s)), max(0, round((p[1] - size * 2) * self.s))
+            x1, y1 = min(w, round((p[0] + size * 2) * self.s)), min(h, round((p[1] + size * 2) * self.s))
+            if x1 > x0 and y1 > y0:
+                image = Image.fromarray(self.a[y0:y1, x0:x1])
+                draw = ImageDraw.Draw(image)
+                for x, y, row, _ in self._rows(entry):
+                    draw.text((x - x0, y - y0), row, font=font, fill=color)
+                self.a[y0:y1, x0:x1] = np.asarray(image)
+        else:
+            self._text.append(entry)
 
     def arrow(self, tip: Point, toward: Point, color: Color, size: float) -> None:
         angle = math.atan2(tip[1] - toward[1], tip[0] - toward[0])
@@ -486,7 +519,7 @@ class Sheet:
                 box = (left, y, left + w, y + h)
                 option = (rows, font, step, box)
                 choice = choice or option
-                masked = not inside(box, (0, 0, PW, PH)) or critical and (
+                masked = not inside(box, (0, 0, self.dw, self.dh)) or critical and (
                     (self.safe and not inside(box, self.safe)) or any(overlap(box, k) for k in self.keepout))
                 if not masked and not any(overlap(box, c) for c in self.contacts) and not any(
                         crosses(i.line, box) if i.line else overlap(box, i.box) for i in self.items):

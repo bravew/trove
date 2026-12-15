@@ -1,7 +1,7 @@
 """Stacked coaching views: native footage above a board, estimated flight, detail or advice.
 
 Both panes read one `Frame`, so they cannot show different instants. Observed positions are
-solid discs, estimates are hollow diamonds and suggestions are dashed arrows, each with text.
+solid discs, estimated balls are round markers and suggestions are dashed arrows, each with text.
 Nothing here infers a player, a height or a position that the evidence does not supply.
 
 Layout (1080x1920 design units): footage 0..800 with captions over its lower gradient, a
@@ -25,7 +25,7 @@ from PIL import Image
 
 from .captions import Cue
 from .config import CLOSING, ConfigError, Project, resolve_font
-from .layout import PW, Box, Color, Item, Point, Sheet, _unicode, audit, load_masks, overlap
+from .layout import PH, PW, Box, Color, Item, Point, Sheet, _unicode, audit, load_masks, overlap
 from .panes import Crop
 from .portrait import Evidence, Event, Frame, Observation
 from .render import _legible, _readable
@@ -49,6 +49,47 @@ PUSH_SECONDS = 1.1  # Board push-in from the whole court to the action.
 REVEAL_SECONDS = 1.2  # Suggested routes draw on over this long.
 
 Metres = tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Design canvas and pane boxes. Portrait stacks footage over analysis; horizontal splits them."""
+    width: int
+    height: int
+    footage: Box
+    strip: Box
+    header: Box
+    analysis: Box
+    caption_base: float
+    caption_positions: tuple[float, ...]
+    column_left: float
+    column_right: float
+    footage_left: float
+    footage_right: float
+    analysis_left: float
+    analysis_right: float
+    analysis_bottom: float
+    labels: Box
+    canvas: Box
+    max_board_scale: float
+    camera_box: Box
+    minimap_box: Box
+    checklist_top: float
+    checklist_bottom: float
+    band: Box
+
+
+PORTRAIT_LAYOUT = Layout(
+    PW, PH, FOOTAGE, STRIP, HEADER, ANALYSIS, CAPTION_BASE,
+    (CAPTION_BASE, 400, 420, 560, 380, 375), LEFT, RIGHT, LEFT, RIGHT, LEFT, RIGHT, BOTTOM,
+    LABELS, CANVAS, MAX_BOARD_SCALE, (24, 1090, PW - 24, 1840), (40, 1560, PW - 40, 1900),
+    HEADER[1] + 14, BOTTOM + 2, (0, STRIP[1], PW, HEADER[3]))
+
+HORIZONTAL_LAYOUT = Layout(
+    1920, 1080, (0, 0, 1280, 720), (0, 900, 1280, 964), (0, 964, 1280, 1080), (1280, 0, 1920, 1080),
+    886, (886, 860, 840, 820), 40, 1240, 40, 1240, 1316, 1884, 1044,
+    (1316, 28, 1884, 1020), (1284, 4, 1916, 1076), 118.0, (1300, 24, 1900, 1056),
+    (1300, 800, 1900, 1064), 16, 780, (0, 900, 1280, 1080))
 
 
 def _smoothstep(x: float) -> float:
@@ -161,6 +202,28 @@ class Camera:
         return float((self.axes @ (np.array((x, y, z), float) - self.eye))[2])
 
 
+def smooth_trail(points: Sequence[Point], step: float = 5.0) -> list[Point]:
+    """Round the displayed trace within one uninterrupted flight; never alter its evidence.
+
+    Resample at a fixed design-pixel spacing so dense linear interpolations do not preserve
+    sharp corners. Three bounded corner-cutting passes produce a quadratic spline inside
+    the observed convex hull, with the first and current positions pinned exactly.
+    """
+    pts = [tuple(p) for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 1e-6]
+    if len(pts) < 3:
+        return pts
+    length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+    n = max(2, math.ceil(length / max(8 * step, 1.0)))
+    curve = [pts[0], *[_along(pts, i / n) for i in range(1, n)], pts[-1]]
+    for _ in range(3):
+        rounded = [curve[0]]
+        for a, b in zip(curve, curve[1:]):
+            rounded.extend((tuple(0.75 * x + 0.25 * y for x, y in zip(a, b)),
+                            tuple(0.25 * x + 0.75 * y for x, y in zip(a, b))))
+        curve = [*rounded, curve[-1]]
+    return curve
+
+
 def airborne(span: Sequence[Observation], frame: int) -> Sequence[Observation]:
     """The part of a span between the floor touches either side of `frame`, declared or not."""
     floor = [i for i, o in enumerate(span) if o.point[2] <= FLOOR]
@@ -265,8 +328,10 @@ class Composer:
         self.style = proj.theme.get("style") or {}
         self.fonts = {k: resolve_font(v) for k, v in proj.theme.get("fonts", {}).items()}
         self.fonts["headline"] = self.fonts.get("headline") or self.fonts.get("display")
+        self.L = HORIZONTAL_LAYOUT if getattr(proj.portrait, "layout", "portrait") == "horizontal" else PORTRAIT_LAYOUT
         path = proj.portrait.masks
-        self.masks = load_masks(proj.portrait.platforms, proj.path(path) if path else None)
+        self.masks = (() if self.L is HORIZONTAL_LAYOUT
+                      else load_masks(proj.portrait.platforms, proj.path(path) if path else None))
         self.court = proj.sport["court"]
         self.length, self.width = float(self.court["length"]), float(self.court["width"])
         self._courts: dict[tuple, tuple[np.ndarray, np.ndarray]] = {}  # Drawn courts, see _court.
@@ -442,7 +507,8 @@ class Composer:
         point = self.evidence.point
 
         fzoom = float(spec.get("footage_zoom", 1.0))
-        top = Crop.cover(blank, (PW, FOOTAGE[3]), zoom=fzoom)
+        L = self.L
+        top = Crop.cover(blank, (int(L.footage[2] - L.footage[0]), int(L.footage[3] - L.footage[1])), zoom=fzoom)
         targets = [[p for p in (point("ball", f.source),
                                 point("subjects", f.source, subject)) if p] for f in run]
         wide = ([tuple(spec["crop"])] * len(run) if spec.get("crop")
@@ -450,13 +516,15 @@ class Composer:
 
         zoom = float(pane.get("zoom", 2.2))
         zoom_end = float(pane.get("zoom_end", zoom))
-        low = Crop.cover(blank, (PW, ANALYSIS[3] - ANALYSIS[1]), zoom=max(zoom, zoom_end))
+        low = Crop.cover(blank, (int(L.analysis[2] - L.analysis[0]), int(L.analysis[3] - L.analysis[1])),
+                         zoom=max(zoom, zoom_end))
         close = aim([[p for p in (point("subjects", f.source, subject),) if p] or
                      [p for p in (point("ball", f.source),) if p] for f in run],
                     (low.width * 0.3, low.height * 0.3), middle, window)
         # Put the subject at the middle of the visible part of the pane, clear of platform controls.
-        shift = (0.5 - (LEFT + RIGHT) / 2 / PW,
-                 0.5 - ((ANALYSIS[1] + BOTTOM) / 2 - ANALYSIS[1]) / (ANALYSIS[3] - ANALYSIS[1]))
+        aw, ah = L.analysis[2] - L.analysis[0], L.analysis[3] - L.analysis[1]
+        shift = (0.5 - ((L.analysis_left + L.analysis_right) / 2 - L.analysis[0]) / aw,
+                 0.5 - ((L.analysis[1] + L.analysis_bottom) / 2 - L.analysis[1]) / ah)
         close = [(x + shift[0] * low.width, y + shift[1] * low.height) for x, y in close]
         count = max(1, len(run) - 1)
         for idx, (f, a, b) in enumerate(zip(run, wide, close)):
@@ -519,8 +587,9 @@ class Composer:
         span = min(span, self.length + 2.0)
         x0 = min(max(cx - span / 2, -1.0), self.length + 1.0 - span)
         frame = [(x0, -0.6), (x0 + span, self.width + 0.6)]
-        board = fit_board([*every, *frame], labelled)
-        whole = fit_board([(-0.8, -0.6), (self.length + 0.8, self.width + 0.6)], labelled)
+        board = fit_board([*every, *frame], labelled, self.L.canvas, self.L.labels, self.L.max_board_scale)
+        whole = fit_board([(-0.8, -0.6), (self.length + 0.8, self.width + 0.6)], labelled,
+                          self.L.canvas, self.L.labels, self.L.max_board_scale)
         push = run[0].segment.spec["pane"].get("push", view == "board")
         wide = whole if push and abs(whole[0] - board[0]) > 2 else None
         return board, wide
@@ -544,7 +613,7 @@ class Composer:
         tops = [(at, 0.0, net * 1.1), (at, self.width, net * 1.1)]
         lifted = [(x, y, z * 1.08 + 0.3) for x, y, z in flights]
         return Camera(self.length, self.width, angle, [*corners, *tops, *lifted, *((x, y, 0) for x, y, _ in flights)],
-                      (24, 1090, PW - 24, 1840), yaw)
+                      self.L.camera_box, yaw)
 
     def _camera_at(self, frame: Frame, shot: Shot) -> Camera:
         orbit = float(frame.segment.spec["pane"].get("orbit", 26))
@@ -558,26 +627,30 @@ class Composer:
 
     def _name_anchor(self, run: list[Frame]) -> Point:
         """The corner that stays clear of the action for the longest part of the shot."""
+        L = self.L
         busy = []
         for f in run:
-            crop = self._crop(f, ANALYSIS)
+            crop = self._crop(f, L.analysis)
             points = [p for p in (self.evidence.point("ball", f.source),
                                   self.evidence.point("subjects", f.source, self.subject(f))) if p]
-            busy += [self._to_design(crop, ANALYSIS, (x - 30, y - 30, x + 30, y + 30)) for x, y in points]
-        low = 1330 if run[0].segment.spec.get("instruction") else 1410
-        corners = [(LEFT, 1012), (RIGHT - 300, 1012), (LEFT, low), (RIGHT - 300, low)]
+            busy += [self._to_design(crop, L.analysis, (x - 30, y - 30, x + 30, y + 30)) for x, y in points]
+        low = L.analysis_bottom - (194 if run[0].segment.spec.get("instruction") else 114)
+        top = L.analysis[1] + 22
+        corners = [(L.analysis_left, top), (L.analysis_right - 300, top),
+                   (L.analysis_left, low), (L.analysis_right - 300, low)]
         return min(corners, key=lambda c: sum(overlap((c[0], c[1], c[0] + 300, c[1] + 70), b) for b in busy))
 
     def _crop(self, frame: Frame, pane: Box) -> Crop:
         wide, close, fzoom, zoom = self.crops[frame.index]
         blank = np.empty((self.native[1], self.native[0], 0))
-        return (Crop.cover(blank, (PW, int(pane[3] - pane[1])), wide, fzoom) if pane is FOOTAGE
-                else Crop.cover(blank, (PW, int(pane[3] - pane[1])), close, zoom))
+        size = (int(pane[2] - pane[0]), int(pane[3] - pane[1]))
+        return (Crop.cover(blank, size, wide, fzoom) if pane == self.L.footage
+                else Crop.cover(blank, size, close, zoom))
 
     @staticmethod
     def _to_design(crop: Crop, pane: Box, box: Box) -> Box:
         (x0, y0), (x1, y1) = crop.point(*box[:2]), crop.point(*box[2:])
-        return x0, y0 + pane[1], x1, y1 + pane[1]
+        return x0 + pane[0], y0 + pane[1], x1 + pane[0], y1 + pane[1]
 
     @staticmethod
     def _clip_pane(box: Box, pane: Box) -> Box | None:
@@ -604,9 +677,7 @@ class Composer:
     @lru_cache(maxsize=4)
     def _backdrop(w: int, h: int, pane: Color) -> np.ndarray:
         """Analysis canvas: the theme surface with a soft vignette, built once per size."""
-        s = w / PW
-        y0 = round(ANALYSIS[1] * s)
-        rows, cols = h - y0, w
+        rows, cols = h, w
         yy, xx = np.mgrid[0:rows, 0:cols].astype(np.float32)
         glow = np.exp(-(((xx / cols - 0.5) / 0.7) ** 2 + ((yy / rows - 0.32) / 0.75) ** 2))
         base = np.asarray(pane, np.float32)
@@ -615,31 +686,47 @@ class Composer:
 
     def draw(self, frame: Frame, native: np.ndarray, size: tuple[int, int]) -> Image.Image:
         w, h = size
-        s = w / PW
+        L = self.L
+        s = w / L.width
         shot = self.shots[frame.index]
         accent = self._beat_accent(frame, shot)
         pixels = np.empty((h, w, 3), np.uint8)
-        sheet = self.sheet = Sheet(pixels, self.fonts)
-        sheet.safe = (max(m.safe[0] for m in self.masks), max(m.safe[1] for m in self.masks),
-                      min(m.safe[2] for m in self.masks), min(m.safe[3] for m in self.masks))
-        sheet.keepout = [b for m in self.masks for b in m.blocked]
-        self._paste(pixels, native, self._crop(frame, FOOTAGE), FOOTAGE, s)
+        pixels[:] = self.pal["pane"]
+        sheet = self.sheet = Sheet(pixels, self.fonts, L.width, L.height)
+        if self.masks:
+            sheet.safe = (max(m.safe[0] for m in self.masks), max(m.safe[1] for m in self.masks),
+                          min(m.safe[2] for m in self.masks), min(m.safe[3] for m in self.masks))
+            sheet.keepout = [b for m in self.masks for b in m.blocked]
+        else:
+            sheet.safe = (0, 0, L.width, L.height)
+            sheet.keepout = []
+        self._paste(pixels, native, self._crop(frame, L.footage), L.footage, s)
         self._footage_overlays(sheet, frame, shot)
         # Titles first, so labels in the view avoid them; their band is restored over any overflow.
         self._strip(sheet, frame, shot, accent)
-        if shot.view != "checklist":
+        if shot.view != "checklist" or L is HORIZONTAL_LAYOUT:
             self._header(sheet, frame, shot, accent)
         else:
-            sheet.rect(HEADER, self.pal["ink"])
-        band = slice(round(STRIP[1] * s), round(ANALYSIS[1] * s))
-        titles = pixels[band].copy()
+            sheet.rect(L.header, self.pal["ink"])
+        bx0, by0, bx1, by1 = (round(v * s) for v in L.band)
+        titles = pixels[by0:by1, bx0:bx1].copy()
+        ax0, ay0, ax1, ay1 = (round(v * s) for v in L.analysis)
         if shot.view == "detail":
-            self._paste(pixels, native, self._crop(frame, ANALYSIS), ANALYSIS, s)
-            sheet.gradient_v((0, ANALYSIS[1], PW, ANALYSIS[1] + 90), (4, 8, 18), 0.45, 0.0)
+            self._paste(pixels, native, self._crop(frame, L.analysis), L.analysis, s)
+            sheet.gradient_v((L.analysis[0], L.analysis[1], L.analysis[2], L.analysis[1] + 90),
+                             (4, 8, 18), 0.45, 0.0)
         else:
-            pixels[round(ANALYSIS[1] * s):] = self._backdrop(w, h, self.pal["pane"])
+            pixels[ay0:ay1, ax0:ax1] = self._backdrop(ax1 - ax0, ay1 - ay0, self.pal["pane"])
+        # A board zoomed on the action may run past its pane. Full-width portrait panes lose
+        # that overflow at the frame edge; a side column must not paint over the footage.
+        beside = L.analysis[0] > 0 or L.analysis[2] < L.width
+        outside = pixels.copy() if beside else None
         getattr(self, f"_{shot.view}")(sheet, frame, shot)
-        pixels[band] = titles
+        if outside is not None:
+            inside = pixels[ay0:ay1, ax0:ax1].copy()
+            pixels[:] = outside
+            pixels[ay0:ay1, ax0:ax1] = inside
+        pixels[by0:by1, bx0:bx1] = titles
         self._caption(sheet, frame)
         image = sheet.finish()
         self._record(frame, sheet)
@@ -647,13 +734,14 @@ class Composer:
 
     @staticmethod
     def _paste(pixels: np.ndarray, native: np.ndarray, crop: Crop, pane: Box, s: float) -> None:
-        y0, y1 = round(pane[1] * s), round(pane[3] * s)
+        x0, y0, x1, y1 = (round(v * s) for v in pane)
         roi = native[crop.top:crop.top + crop.height, crop.left:crop.left + crop.width]
-        mode = cv2.INTER_AREA if crop.width > pixels.shape[1] else cv2.INTER_CUBIC
-        pixels[y0:y1] = cv2.cvtColor(cv2.resize(roi, (pixels.shape[1], y1 - y0), interpolation=mode), cv2.COLOR_BGR2RGB)
+        mode = cv2.INTER_AREA if crop.width > x1 - x0 else cv2.INTER_CUBIC
+        pixels[y0:y1, x0:x1] = cv2.cvtColor(cv2.resize(roi, (x1 - x0, y1 - y0), interpolation=mode),
+                                           cv2.COLOR_BGR2RGB)
 
     def _chip(self, sheet: Sheet, name: str, text: str, at: list[Point], color: Color, *, size: int = 26,
-              align: str = "left", filled: bool = True, critical: bool = True, anchor: str = "top") -> Box | None:
+              align: str = "left", filled: bool = True, critical: bool = True, anchor: str = "top", opacity: float | None = None) -> Box | None:
         """Broadcast chip: a filled plate with dark ink, or a dark plate outlined in `color`.
 
         A decorative (non-critical) chip is left out when every position collides; a critical
@@ -661,22 +749,24 @@ class Composer:
         """
         return sheet.note(name, text, at, size, 600, _readable(color) if filled else self.colors["text"],
                           role="headline", align=align, fill=color if filled else self.pal["strip"],
-                          fill_alpha=1.0 if filled else 0.88, border=None if filled else color,
+                          fill_alpha=opacity if opacity is not None else (1.0 if filled else 0.88), border=None if filled else color,
                           pad=size * 0.42, minimum=max(16, size - 10), radius=5, shadow=True,
                           critical=critical, anchor=anchor, optional=not critical)
 
     def _footage_overlays(self, sheet: Sheet, frame: Frame, shot: Shot) -> None:
         """Broadcast telestration on top native footage, keeping contacts and patches clear."""
-        crop = self._crop(frame, FOOTAGE)
+        L = self.L
+        fx0, fy0, fx1, fy1 = L.footage
+        crop = self._crop(frame, L.footage)
         source = frame.source
-        sheet.gradient_v((0, 0, PW, 260), (4, 8, 18), 0.5, 0.0)
-        sheet.gradient_v((0, 470, PW, FOOTAGE[3]), (4, 8, 18), 0.0, 0.9)
+        sheet.gradient_v((fx0, fy0, fx1, fy0 + 260), (4, 8, 18), 0.5, 0.0)
+        sheet.gradient_v((fx0, fy1 - 330, fx1, fy1), (4, 8, 18), 0.0, 0.9)
         contacts = [c for box in self._action(source)
-                    if (c := self._clip_pane(self._to_design(crop, FOOTAGE, box), FOOTAGE))]
+                    if (c := self._clip_pane(self._to_design(crop, L.footage, box), L.footage))]
         sheet.contacts += contacts
         ball_raw = self.evidence.point("ball", source)
         ball_pt = crop.point(*ball_raw) if ball_raw else None
-        if ball_pt and not (0 <= ball_pt[0] <= PW and 0 <= ball_pt[1] <= FOOTAGE[3]):
+        if ball_pt and not (fx0 <= ball_pt[0] <= fx1 and fy0 <= ball_pt[1] <= fy1):
             ball_pt = None
 
         # Glowing ball trail directly from uninterrupted observed ball detections.
@@ -686,9 +776,9 @@ class Composer:
             pts = [crop.point(*o.point) for o in ball_span if begin <= o.frame <= source]
             if ball_pt:
                 pts.append(ball_pt)
-            pts = [(x, y) for x, y in pts if 0 <= x <= PW and 0 <= y <= FOOTAGE[3]]
+            pts = [(x, y) for x, y in pts if fx0 <= x <= fx1 and fy0 <= y <= fy1]
             if len(pts) >= 2:
-                sheet.glow_line(pts, self.pal["ball"], 5.5, alpha=0.82)
+                sheet.glow_line(smooth_trail(pts), self.pal["ball"], 5.5, alpha=0.82)
 
         spec = frame.segment.spec
         focus = self.settings.focus or ""
@@ -704,7 +794,7 @@ class Composer:
             if projected:
                 # Floor ring through the court homography: a true circle on the gym floor.
                 (gx, gy), = projected
-                ring = self._floor_to_native(source, [(floor[0] + 0.32 * math.cos(a), floor[1] + 0.32 * math.sin(a))
+                ring = self._floor_to_native(source, [(floor[0] + 0.22 * math.cos(a), floor[1] + 0.22 * math.sin(a))
                                                       for a in np.linspace(0, 2 * math.pi, 40)])
                 ring = [crop.point(*p) for p in ring] if ring else None
                 if ring:
@@ -712,34 +802,36 @@ class Composer:
                     box = (min(xs), min(ys), max(xs), max(ys))
                     head_room = max(1.0, box[3] - fy)
                     body_h = max(body_h * 0.6, min(body_h * 1.6, head_room * 1.05))
-                    if (0 < box[0] and box[2] < PW and 60 < box[1] and box[3] < FOOTAGE[3] - 8
+                    if (fx0 < box[0] and box[2] < fx1 and fy0 + 60 < box[1] and box[3] < fy1 - 8
                             and not any(overlap(box, c) for c in contacts)):
                         sheet.line_alpha(ring, self.pal["focus"], 2.5, 0.42, closed=True)
             else:
                 ring_center = (fx, fy + body_h * 0.85)
-                ring_rx = max(14.0, min(33.0, body_h * 0.30))
+                ring_rx = max(10.0, min(23.0, body_h * 0.21))
                 ring_ry = ring_rx * 0.36
                 ring_box = (ring_center[0] - ring_rx, ring_center[1] - ring_ry,
                             ring_center[0] + ring_rx, ring_center[1] + ring_ry)
-                if (0 < ring_center[0] < PW and 60 < ring_center[1] < FOOTAGE[3] - 12
+                if (fx0 < ring_center[0] < fx1 and fy0 + 60 < ring_center[1] < fy1 - 12
                         and not any(overlap(ring_box, c) for c in contacts)):
                     sheet.ring_ellipse(ring_center, ring_rx, ring_ry, self.pal["focus"], width=2.5, fill_alpha=0.0)
             self._focus_tag(sheet, frame, (fx, fy), body_h, ball_pt, contacts)
 
         # Broadcast identity bug and replay tag (inside both masks; both dodge the ball).
         badge_text = getattr(self.settings, "badge", None)
+        fl, fr = L.footage_left, L.footage_right
+        badge_y, tag_y = fy0 + 162, fy0 + 168
         if badge_text:
-            badge_box = (LEFT, 162, LEFT + 330, 222)
+            badge_box = (fl, badge_y, fl + 330, badge_y + 60)
             if _clear_of(ball_pt, badge_box, 56.0) and not any(overlap(badge_box, c) for c in contacts):
                 mark = badge_text.find("#")
                 lit = (mark, len(badge_text), self.pal["focus"]) if mark >= 0 else None
-                sheet.note("badge", badge_text, [(LEFT, 162)], 38, 360, self.colors["text"], role="headline",
+                sheet.note("badge", badge_text, [(fl, badge_y)], 38, 360, self.colors["text"], role="headline",
                            fill=self.pal["strip"], pad=11, minimum=24, critical=False, shadow=True, radius=8,
                            fill_alpha=0.93, accent_bar=self.pal["focus"], lit=lit)
         tag = self.ui("replay") + ("  ·  " + self.ui("ai_voice") if self._synthetic() else "")
-        tag_box = (RIGHT - 300, 168, RIGHT, 212)
+        tag_box = (fr - 300, tag_y, fr, tag_y + 44)
         if _clear_of(ball_pt, tag_box, 48.0) and not any(overlap(tag_box, c) for c in contacts):
-            self._chip(sheet, "replay_tag", tag, [(RIGHT, 168)], self.colors["text"], size=24, align="right",
+            self._chip(sheet, "replay_tag", tag, [(fr, tag_y)], self.colors["text"], size=24, align="right",
                        filled=False, critical=False)
 
     def _synthetic(self) -> bool:
@@ -749,19 +841,22 @@ class Composer:
                    contacts: list[Box]) -> None:
         """Bobbing chevron and name above the focus player; a shoulder leader while the ball is near."""
         fx, fy = at
+        L = self.L
         name = self.name(self.settings.focus or "")
         bob = 3.0 * math.sin(frame.seconds * 5.0)
         tip = (fx, fy - body_h * 1.05 - bob)
         head = (tip[0] - 46, tip[1] - 76, tip[0] + 46, tip[1] + 4)
         clear = _fade_by_distance(ball, head, 14, 56)
-        inside = LEFT <= tip[0] <= RIGHT and 236 <= tip[1] <= FOOTAGE[3] - 40
+        fy0, fy1 = L.footage[1], L.footage[3]
+        inside = L.footage_left <= tip[0] <= L.footage_right and fy0 + 236 <= tip[1] <= fy1 - 40
         if inside and clear > 0.5 and not any(overlap(head, c) for c in contacts):
             sheet.chevron(tip, self.pal["focus"], size=12)
             if name:
                 self._chip(sheet, "focus_tag", name.upper(), [(tip[0], tip[1] - 70)], self.pal["focus"], size=24,
                            align="center", critical=False)
             return
-        if not name or not (LEFT + 150 <= fx <= RIGHT - 150 and 200 <= fy <= FOOTAGE[3] - 60):
+        if not name or not (L.footage_left + 150 <= fx <= L.footage_right - 150
+                            and fy0 + 200 <= fy <= fy1 - 60):
             return
         # The ball is at the head: point at the shoulder from the side away from the ball.
         side = -1 if ball is None or ball[0] >= fx else 1
@@ -790,7 +885,8 @@ class Composer:
         if not native:
             return
         pts = [crop.point(*p) for p in native]
-        if not all(-40 <= x <= PW + 40 and 0 <= y <= FOOTAGE[3] for x, y in pts):
+        fx0, fy0, fx1, fy1 = self.L.footage
+        if not all(fx0 - 40 <= x <= fx1 + 40 and fy0 <= y <= fy1 for x, y in pts):
             return
         drawn = _partial_polyline(pts, k)
         if len(drawn) >= 2:
@@ -800,11 +896,12 @@ class Composer:
                 sheet.arrow(drawn[-1], drawn[-2], self.pal["route"], 28)
 
     def _record(self, frame: Frame, sheet: Sheet) -> None:
-        for found in audit(sheet.items, sheet.contacts, self.masks):
+        for found in audit(sheet.items, sheet.contacts, self.masks, (self.L.width, self.L.height)):
             self._problem(frame, **found)
         for box in self._action(frame.source):
             # The viewer must be able to see a scored contact in the native pane.
-            if not self._visible(self._to_design(self._crop(frame, FOOTAGE), FOOTAGE, box), FOOTAGE):
+            if not self._visible(self._to_design(self._crop(frame, self.L.footage), self.L.footage, box),
+                                 self.L.footage):
                 self._problem(frame, "contact outside crop", "footage", "", True)
 
     @staticmethod
@@ -836,9 +933,12 @@ class Composer:
             if start <= frame.index < end:
                 lit = (at, at + len(match_w), self.pal["lit"])
             at += len(match_w)
-        positions = [((LEFT + RIGHT) / 2, y) for y in (CAPTION_BASE, 400, 420, 560, 380, 375)]
+        L = self.L
+        cx = (L.footage_left + L.footage_right) / 2
+        positions = [(cx, y) for y in L.caption_positions]
+        width = L.footage_right - L.footage_left
         for size in (66, 60, 54, 48, 40):
-            placed = sheet.note("caption", text, positions, size, RIGHT - LEFT, self.pal["caption"],
+            placed = sheet.note("caption", text, positions, size, width, self.pal["caption"],
                                 role="headline", align="center", lines=2, minimum=40,
                                 lit=lit, shadow=True, anchor="bottom", optional=size > 40)
             if placed is not None:
@@ -846,25 +946,33 @@ class Composer:
 
     def _strip(self, sheet: Sheet, frame: Frame, shot: Shot, accent: Color) -> None:
         """Segment divider: what this beat is, and where the clip clock stands."""
-        sheet.rect(STRIP, self.pal["strip"])
-        sheet.rect((0, STRIP[1], 12, STRIP[3]), accent)
+        L = self.L
+        strip = L.strip
+        k = (strip[3] - strip[1]) / 84.0
+        sheet.rect(strip, self.pal["strip"])
+        sheet.rect((strip[0], strip[1], strip[0] + 12, strip[3]), accent)
         pane = frame.segment.spec["pane"]
         beat = frame.segment.spec.get("beat")
         titles = {"board": "tactical_view", "flight": "flight_view", "detail": "detail_view",
                   "drill": "drill_view", "checklist": "checklist_title"}
         label = pane.get("title") or self.ui(f"beat_{beat}" if beat in CLOSING else titles[shot.view])
-        clock = sheet.note("clock", f"{frame.seconds:05.2f} s", [(RIGHT, 814)], 48, 220, accent, role="display",
-                           align="right", minimum=30, critical=False)
-        word = sheet.note("clock_label", self.ui("clip"), [(clock[0] - 14, 826)], 26, 120, self.colors["muted"],
-                          role="headline", align="right", minimum=18, critical=False)
-        sheet.disc((word[0] - 18, 842), 8, accent)
-        sheet.note("label", label, [(LEFT - 4, 810)], 50, max(200.0, word[0] - 46 - LEFT), self.colors["text"],
-                   role="headline", minimum=28)
+        clock = sheet.note("clock", f"{frame.seconds:05.2f} s", [(L.column_right, strip[1] + 14 * k)],
+                           max(28, round(48 * k)), 220, accent, role="display",
+                           align="right", minimum=24, critical=False)
+        word = sheet.note("clock_label", self.ui("clip"), [(clock[0] - 14, strip[1] + 26 * k)],
+                          max(18, round(26 * k)), 120, self.colors["muted"],
+                          role="headline", align="right", minimum=16, critical=False)
+        sheet.disc((word[0] - 18, strip[1] + 42 * k), 8 * k, accent)
+        sheet.note("label", label, [(L.column_left - 4, strip[1] + 10 * k)],
+                   max(28, round(50 * k)), max(200.0, word[0] - 46 - L.column_left), self.colors["text"],
+                   role="headline", minimum=24)
 
     def _header(self, sheet: Sheet, frame: Frame, shot: Shot, accent: Color) -> None:
         """Title band between the pictures, or live X / Y / Z for an estimated flight."""
-        sheet.rect(HEADER, self.pal["ink"])
-        sheet.line_alpha([(0, HEADER[1] + 1), (PW, HEADER[1] + 1)], (255, 255, 255), 2, 0.16)
+        L = self.L
+        header = L.header
+        sheet.rect(header, self.pal["ink"])
+        sheet.line_alpha([(header[0], header[1] + 1), (header[2], header[1] + 1)], (255, 255, 255), 2, 0.16)
         if shot.view == "flight" and self._telemetry(sheet, frame):
             return
         spec = frame.segment.spec
@@ -888,15 +996,16 @@ class Composer:
             tag, filled, color = self.ui("estimated"), False, self.colors["text"]
         else:
             tag, filled, color = "", False, accent
-        sheet.rect((LEFT - 16, HEADER[1] + 16, LEFT - 10, HEADER[3] - 16), accent)
-        right = RIGHT
+        left, right = L.column_left, L.column_right
+        sheet.rect((left - 16, header[1] + 16, left - 10, header[3] - 16), accent)
         if tag:
-            box = self._chip(sheet, "tag", tag, [(RIGHT, 895)], color, size=22, align="right", filled=filled)
+            box = self._chip(sheet, "tag", tag, [(right, header[1] + 11)], color, size=22, align="right",
+                             filled=filled)
             right = box[0] - 16
-        sheet.note("title", title, [(LEFT + 4, 892)], 44, max(200.0, right - LEFT - 4), self.colors["text"],
-                   role="headline", minimum=26)
-        sheet.note("state", sub, [(LEFT + 4, 946)], 27, RIGHT - LEFT - 4, self.colors["text"], role="text",
-                   minimum=18)
+        sheet.note("title", title, [(left + 4, header[1] + 8)], 44, max(200.0, right - left - 4),
+                   self.colors["text"], role="headline", minimum=26)
+        sheet.note("state", sub, [(left + 4, header[1] + 62)], 27, L.column_right - left - 4,
+                   self.colors["text"], role="text", minimum=18)
 
     def _telemetry(self, sheet: Sheet, frame: Frame) -> bool:
         ball = self.evidence.point("flight", frame.source)
@@ -906,14 +1015,18 @@ class Composer:
         values = (("X", ball[1], "axis_across", self.pal["focus"]),
                   ("Y", abs(ball[0] - net_x), "axis_net", self.pal["focus"]),
                   ("Z", ball[2], "axis_height", self.pal["ball"]))
-        room = (RIGHT - LEFT) / 3
+        L = self.L
+        left, right = L.column_left, L.column_right
+        room = (right - left) / 3
+        top = L.header[1]
         for i, (axis, value, key, color) in enumerate(values):
-            x = LEFT + i * room
-            letter = sheet.note(f"telemetry:{axis}", axis, [(x, 902)], 46, 40, color, role="display", minimum=30)
-            number = sheet.note(f"telemetry:{axis}:value", f"{value:.1f} m", [(letter[2] + 8, 894)], 62, 150,
+            x = left + i * room
+            letter = sheet.note(f"telemetry:{axis}", axis, [(x, top + 18)], 46, 40, color, role="display",
+                                minimum=30)
+            number = sheet.note(f"telemetry:{axis}:value", f"{value:.1f} m", [(letter[2] + 8, top + 10)], 62, 150,
                                 self.pal["ball"] if axis == "Z" else self.colors["text"], role="display",
                                 minimum=36)
-            sheet.note(f"telemetry:{axis}:name", self.ui(key), [(number[2] + 8, 918)], 22,
+            sheet.note(f"telemetry:{axis}:name", self.ui(key), [(number[2] + 8, top + 34)], 22,
                        max(40.0, x + room - number[2] - 14), self.colors["muted"], role="headline", minimum=14,
                        critical=False)
         return True
@@ -1100,13 +1213,15 @@ class Composer:
             sheet.note("name", named.upper(), [(x, y - off - 44), (x, y + off), (x - off - 70, y - 20),
                                                (x + off + 70, y - 20)],
                        32, 240, self.pal["focus"], role="headline", align="center", minimum=22, shadow=True)
+        L = self.L
+        al, ar, top, ab = L.analysis_left, L.analysis_right, L.analysis[1] + 22, L.analysis_bottom
         if not all(spots.values()) or not spots:
-            sheet.note("missing", self.ui("not_visible"), [(RIGHT, 1012), (LEFT + 260, 1012), (RIGHT, 1310)], 30,
+            sheet.note("missing", self.ui("not_visible"), [(ar, top), (al + 260, top), (ar, ab - 214)], 30,
                        420, self.colors["text"], role="headline", align="right", fill=self.colors["accent"], pad=8,
                        radius=5, shadow=True)
         net = to((float(self.court.get("divider_at", self.length / 2)), self.width))
-        if self.court.get("divider") == "net" and LEFT + 40 < net[0] < RIGHT - 40:
-            self._chip(sheet, "net", self.ui("net"), [(net[0], min(BOTTOM - 40, max(1030, net[1] + 16)))],
+        if self.court.get("divider") == "net" and al + 40 < net[0] < ar - 40:
+            self._chip(sheet, "net", self.ui("net"), [(net[0], min(ab - 40, max(top + 18, net[1] + 16)))],
                        self.colors["text"], size=20, align="center", filled=False, critical=False)
 
     def _order(self, frame: Frame) -> list[tuple[int, Point]]:
@@ -1155,16 +1270,25 @@ class Composer:
             sheet.line([(p[0] - tx, p[1] - ty), (p[0] + tx, p[1] + ty)], self.colors["text"], 3)
         x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
         self._chip(sheet, "spacing", f"≈ {math.dist(*ends):.1f} m", [(x, y - 62), (x, y + 24), (x, y - 120)],
-                   self.colors["text"], size=26, align="center")
+                   self.colors["text"], size=26, align="center", opacity=0.38)
 
     # ---- flight
     def _flight(self, sheet: Sheet, frame: Frame, shot: Shot) -> None:
+        L = self.L
+        al, ar, atop = L.analysis_left, L.analysis_right, L.analysis[1]
         camera, source = self._camera_at(frame, shot), frame.source
         self._floor3d(sheet, camera)
-        self._posts(sheet, camera)
         focus = self.settings.focus or self.subject(frame)
         people = [(i, p) for i in self.evidence.players if (p := self.evidence.point("players", source, i))]
-        for ident, spot in sorted(people, key=lambda q: -camera.depth(q[1][0], q[1][1])):
+        net_x = float(self.court.get("divider_at", self.length / 2))
+        def behind(spot):
+            return (spot[0] - net_x) * (camera.eye[0] - net_x) < 0
+        ordered = sorted(people, key=lambda q: (not behind(q[1]), -camera.depth(q[1][0], q[1][1])))
+        net_drawn = False
+        for ident, spot in ordered:
+            if not behind(spot) and not net_drawn:
+                self._posts(sheet, camera)
+                net_drawn = True
             fill, outline, ink = self._player_colors(ident, focus)
             base = camera.point(spot[0], spot[1], 0.0)
             torso = camera.point(spot[0], spot[1], 0.95)
@@ -1177,26 +1301,29 @@ class Composer:
             sheet.disc(torso, r, fill, outline, 2.5)
             num = self.jersey(ident)
             if num:
-                sheet.glyph(torso, num, r + 3, ink)
+                sheet.glyph(torso, num, r + 3, ink, immediate=True)
             if ident == focus and self.name(focus):
                 sheet.note("name", self.name(focus).upper(), [(torso[0] - r - 12, torso[1] - 20),
                                                               (torso[0] + r + 130, torso[1] - 20)],
                            30, 220, self.pal["focus"], role="headline", align="right", minimum=20,
                            shadow=True, critical=False, optional=True)
 
+        if not net_drawn:
+            self._posts(sheet, camera)
+
         span = airborne(self.evidence.path("flight", source), source)
         ball = self.evidence.point("flight", source)
-        self._chip(sheet, "tag", self.ui("single_camera"), [(LEFT, 1006)], self.colors["text"], size=21,
+        self._chip(sheet, "tag", self.ui("single_camera"), [(al, atop + 16)], self.colors["text"], size=21,
                    filled=False)
         if not ball:
-            sheet.note("missing", self.ui("no_depth"), [(LEFT, 1060)], 30, 420, self.colors["text"],
+            sheet.note("missing", self.ui("no_depth"), [(al, atop + 70)], 30, 420, self.colors["text"],
                        role="headline", fill=self.colors["accent"], pad=8, radius=5, shadow=True)
             return
         since = source - round(FLIGHT_TRAIL_SECONDS * frame.source_fps)
         flown = [o.point for o in span if since <= o.frame <= source]
-        ground = [camera.point(x, y) for x, y, _ in (*flown, ball)]
+        ground = smooth_trail([camera.point(x, y) for x, y, _ in (*flown, ball)])
         sheet.dashes(ground, self.pal["ball"], 3, dash=9, gap=9)
-        sheet.glow_line([camera.point(*p) for p in (*flown, ball)], self.pal["ball"], 7, alpha=0.95)
+        sheet.glow_line(smooth_trail([camera.point(*p) for p in (*flown, ball)]), self.pal["ball"], 7, alpha=0.95)
         now = camera.point(*ball)
         sheet.dashes([now, ground[-1]], self.pal["ball"], 2.5, dash=7, gap=8)
         sheet.disc(ground[-1], 9, None, self.pal["ball"], 2.5)
@@ -1207,7 +1334,7 @@ class Composer:
             sheet.line([(x + 22, y - 4), (x + 60, y - 22), (x + 104, y - 22)], self.pal["focus"], 3.5)
             self._chip(sheet, "apex", f"{self.ui('peak').upper()}  ≈ {top.point[2]:.1f} m",
                        [(x + 106, y - 44), (x - 106, y - 44), (x, y - 96), (x, y + 30)], self.pal["focus"],
-                       size=26)
+                       size=26, opacity=0.38)
         net_h = self._net()
         net_x = float(self.court.get("divider_at", self.length / 2))
         cross = crossing(span, net_x) if net_h else None
@@ -1221,8 +1348,8 @@ class Composer:
             text = (self.ui("net_clear") if gap >= 0 else self.ui("net_short")).format(d=f"{abs(gap):.1f}")
             mid = (p[1] + q[1]) / 2 - 18
             self._chip(sheet, "clearance", text, [(q[0] + 24, mid), (q[0] - 24, mid), (q[0] + 24, max(p[1], q[1]) + 16),
-                                                  (q[0] + 24, min(p[1], q[1]) - 56), (RIGHT, 1060)],
-                       self.pal["focus"], size=24, filled=False, critical=False)
+                                                  (q[0] + 24, min(p[1], q[1]) - 56), (ar, atop + 70)],
+                       self.pal["focus"], size=24, filled=False, critical=False, opacity=0.38)
         sheet.disc_alpha(now, 30, self.pal["ball"], 0.3)
         self._ball_marker(sheet, now)
 
@@ -1240,9 +1367,9 @@ class Composer:
         if net:
             at = float(self.court.get("divider_at", self.length / 2))
             low = net * 0.42
-            sheet.poly([camera.point(at, 0, low), camera.point(at, self.width, low),
-                        camera.point(at, self.width, net), camera.point(at, 0, net)],
-                       tuple(int(c * 0.35 + v * 0.65) for c, v in zip(color, self.pal["pane"])))
+            sheet.poly_alpha([camera.point(at, 0, low), camera.point(at, self.width, low),
+                              camera.point(at, self.width, net), camera.point(at, 0, net)],
+                             color, 0.20)
             for i in range(31):
                 y = self.width * i / 30
                 sheet.line_alpha([camera.point(at, y, low), camera.point(at, y, net)], color, 1, 0.3)
@@ -1264,34 +1391,38 @@ class Composer:
 
     # ---- close-up
     def _detail(self, sheet: Sheet, frame: Frame, shot: Shot) -> None:
-        crop = self._crop(frame, ANALYSIS)
+        L = self.L
+        analysis = L.analysis
+        al, ar, top, ab = L.analysis_left, L.analysis_right, analysis[1] + 22, L.analysis_bottom
+        crop = self._crop(frame, analysis)
         sheet.contacts += [c for box in self._action(frame.source)
-                           if (c := self._clip_pane(self._to_design(crop, ANALYSIS, box), ANALYSIS))]
+                           if (c := self._clip_pane(self._to_design(crop, analysis, box), analysis))]
         subject = self.subject(frame)
         spot = self.evidence.point("subjects", frame.source, subject)
         if not self.confirmed(frame):
-            sheet.note("missing", self.ui("unconfirmed"), [(LEFT, 1012), (LEFT, 1440)], 32, 600, self.colors["text"],
+            sheet.note("missing", self.ui("unconfirmed"), [(al, top), (al, ab - 84)], 32, 600, self.colors["text"],
                        role="headline", fill=self.colors["accent"], pad=8, radius=5, shadow=True)
             return
         if not spot:
-            sheet.note("missing", self.ui("not_visible"), [(LEFT, 1012), (LEFT, 1440)], 32, 600, self.colors["text"],
+            sheet.note("missing", self.ui("not_visible"), [(al, top), (al, ab - 84)], 32, 600, self.colors["text"],
                        role="headline", fill=self.colors["accent"], pad=8, radius=5, shadow=True)
             return
         x, y = crop.point(*spot)
-        y += ANALYSIS[1]
+        x += analysis[0]
+        y += analysis[1]
         reach = crop.size[1] / crop.height * self.native[1] * 0.12
         body = [(x - reach * 0.6, y - reach, x + reach * 0.6, y + reach), *sheet.contacts]
         ring_y = y + reach * 0.92
-        ring_rx = max(20.0, min(50.0, reach * 0.36))
+        ring_rx = max(14.0, min(35.0, reach * 0.25))
         ring_ry = ring_rx * 0.36
         ring_box = (x - ring_rx, ring_y - ring_ry, x + ring_rx, ring_y + ring_ry)
-        if ANALYSIS[1] + 20 < ring_y < ANALYSIS[3] - 20 and not any(overlap(ring_box, c) for c in sheet.contacts):
+        if analysis[1] + 20 < ring_y < analysis[3] - 20 and not any(overlap(ring_box, c) for c in sheet.contacts):
             sheet.ring_ellipse((x, ring_y), ring_rx, ring_ry, self.pal["focus"], width=2.5, fill_alpha=0.0)
 
         label = (self.name(subject) or self.ui("beat_player")).upper()
         box = self._chip(sheet, "name", label, [shot.label], self.pal["focus"], size=38)
         start = (min(max(x, box[0]), box[2]), box[3] if y > box[3] else box[1])
-        if LEFT <= x <= RIGHT and ANALYSIS[1] < y < BOTTOM:
+        if al <= x <= ar and analysis[1] < y < ab:
             end = self._stop(start, (x, y), body)
             if math.dist(start, end) > 12:
                 sheet.leader(start, end, self.pal["focus"], "name")
@@ -1300,7 +1431,7 @@ class Composer:
         callout = frame.segment.spec["pane"].get("callout")
         if callout:
             candidates = [(box[0], box[3] + 12), (box[2] + 14, box[1]), (box[0], box[1] - 62),
-                          (LEFT, 1012), (RIGHT - 320, 1012), (LEFT, 1320), (RIGHT - 320, 1320)]
+                          (al, top), (ar - 320, top), (al, ab - 204), (ar - 320, ab - 204)]
             self._chip(sheet, "callout", callout, candidates, self.pal["ball"], size=30)
 
     @staticmethod
@@ -1324,6 +1455,8 @@ class Composer:
             return p[0] * scale + ox, p[1] * scale + oy
 
         self._court(sheet, to)
+        L = self.L
+        al, ar, top, ab = L.analysis_left, L.analysis_right, L.analysis[1] + 22, L.analysis_bottom
         spec = frame.segment.spec
         pane = spec["pane"]
         now = self._local(frame)
@@ -1377,7 +1510,7 @@ class Composer:
         if done and pair < 0.5:
             step = done[-1]["text"] if isinstance(done[-1], dict) else done[-1]
             self._chip(sheet, "step", step, [(here[0], here[1] + 40), (here[0], here[1] - 96),
-                                             (max(LEFT + 120, here[0]), 1012)],
+                                             (max(al + 120, here[0]), top)],
                        self.pal["focus"], size=32, align="center", critical=False)
 
         if partner and pair > 0:
@@ -1388,20 +1521,20 @@ class Composer:
             sheet.disc((px, py), 24, self.pal["home"], self.colors["text"], 3)
             sheet.glyph((px, py), "P", 26, self.colors["text"])
             label = partner.get("label") or self.ui("partner")
-            self._chip(sheet, "partner", label, [(px, py + 34), (px, py - 80), (RIGHT - 140, 1012)],
+            self._chip(sheet, "partner", label, [(px, py + 34), (px, py - 80), (ar - 140, top)],
                        self.colors["text"], size=22, align="center", filled=False, critical=False)
             if partner.get("call") and now >= self.when(frame, "call"):
                 said = str(partner["call"]).strip("“”\"' ")
                 self._chip(sheet, "call", f"“{said}”",
-                           [(here[0], here[1] + 40), (here[0], here[1] - 100), (LEFT + 120, 1012)],
+                           [(here[0], here[1] + 40), (here[0], here[1] - 100), (al + 120, top)],
                            self.pal["focus"], size=34, align="center", critical=False)
 
         if spec.get("reps"):
-            self._chip(sheet, "target", self.target(spec), [(RIGHT, 1010), (RIGHT, 1440)], self.pal["ball"],
+            self._chip(sheet, "target", self.target(spec), [(ar, top), (ar, ab - 84)], self.pal["ball"],
                        size=26, align="right")
         net = to((float(self.court.get("divider_at", self.length / 2)), self.width))
-        if self.court.get("divider") == "net" and LEFT + 40 < net[0] < RIGHT - 40:
-            self._chip(sheet, "net", self.ui("net"), [(net[0], min(BOTTOM - 40, max(1030, net[1] + 16)))],
+        if self.court.get("divider") == "net" and al + 40 < net[0] < ar - 40:
+            self._chip(sheet, "net", self.ui("net"), [(net[0], min(ab - 40, max(top + 18, net[1] + 16)))],
                        self.colors["text"], size=20, align="center", filled=False, critical=False)
 
     def target(self, spec: dict) -> str:
@@ -1414,13 +1547,15 @@ class Composer:
         cur_beat = frame.segment.spec.get("beat")
         accents = {"team": self.colors["text"], "player": self.pal["focus"], "drill": self.pal["ball"],
                    "cue": self.pal["route"]}
-        top, bottom = HEADER[1] + 14, BOTTOM + 2
+        L = self.L
+        al, ar = L.analysis_left, L.analysis_right
+        top, bottom = L.checklist_top, L.checklist_bottom
         height = (bottom - top) / max(1, len(rows))
         for i, (beat, spec) in enumerate(rows):
             y = top + i * height
             now = beat == cur_beat
             accent = accents.get(beat, self.pal["ball"])
-            card = (LEFT - 16, y, RIGHT + 16, y + height - 12)
+            card = (al - 16, y, ar + 16, y + height - 12)
             sheet.soft_shadow(card, 10, 0.4, 10, (0, 5))
             sheet.rect_alpha(card, self.pal["strip"], 0.96, radius=10)
             if now:
@@ -1431,20 +1566,20 @@ class Composer:
             if beat == "drill" and spec.get("reps"):
                 label += f"  ·  {self.target(spec)}"
             ink = self.colors["text"] if now or cur_beat not in CLOSING else self.colors["muted"]
-            head = sheet.note(f"row:{beat}", label.upper(), [(LEFT + 14, y + 10)], 25, RIGHT - LEFT - 20,
+            head = sheet.note(f"row:{beat}", label.upper(), [(al + 14, y + 10)], 25, ar - al - 20,
                               _legible(accent, self.pal["strip"], self.colors["text"]), role="headline", minimum=18)
-            body = sheet.note(f"advice:{beat}", spec["instruction"], [(LEFT + 14, head[3] + 2)], 40,
-                              RIGHT - LEFT - 20, ink, role="headline", lines=2, minimum=24)
+            body = sheet.note(f"advice:{beat}", spec["instruction"], [(al + 14, head[3] + 2)], 40,
+                              ar - al - 20, ink, role="headline", lines=2, minimum=24)
             sub = (spec.get("pane") or {}).get("subtitle")
             if sub and body[3] + 34 <= card[3] - 4:
-                sheet.note(f"detail:{beat}", sub, [(LEFT + 14, body[3] + 2)], 25, RIGHT - LEFT - 20,
+                sheet.note(f"detail:{beat}", sub, [(al + 14, body[3] + 2)], 25, ar - al - 20,
                            self.colors["muted"], role="text", minimum=18)
         if frame.segment.spec["pane"].get("minimap", True) and self.evidence.players:
             self._minimap(sheet, frame)
 
     def _minimap(self, sheet: Sheet, frame: Frame) -> None:
         """Whole court on the clip clock in the masked bottom band. Nothing here has to be read."""
-        box = (40, 1560, PW - 40, 1900)
+        box = self.L.minimap_box
         scale, ox, oy = fit_board([(-0.4, -0.4), (self.length + 0.4, self.width + 0.4)], [], box, box, 200)
 
         def to(p: Sequence[float]) -> Point:

@@ -96,6 +96,16 @@ required with `players` or `flight`. Unknown keys are errors.
   sit on the real court plane. Singular or non-finite rows are rejected. Like court tracks, it
   breaks at shots and is withheld outside usable calibration. Without it, overlays fall
   back to image-space ellipses.
+- **Native ball refinement.** An imported ball track can hold interpolated guesses
+  labelled `raw`, which shows as a trail that misses the ball. `playbreak track JOB refine
+  [--radius 120]` re-detects the ball in each native frame near the imported point. It
+  drops any detection that leaves the recent constant-velocity path, so a light, hand or
+  net tape cannot pull the trail off course. It writes `tracks/ball.native.csv` (native
+  pixels, a blank row for each dropout) and `tracks/ball.native.review.json` (the guide,
+  candidate, offset and rejection reason for each frame). It does not change the manifest.
+  Check crops at the largest offsets and at every rejection. Then point
+  `tracks.ball.file` at the refined CSV and record the change in `provenance`. Refining
+  again while the manifest already uses the refined file is refused.
 
 Any invalid supplied record stops the import and is listed. Absent optional tracks are
 listed as missing instead. Without depth, use the 2D replay or a marked illustration. A

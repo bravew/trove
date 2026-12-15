@@ -21,7 +21,7 @@ from .mix import audio_settings, loudness
 from .portrait import sample
 from .probe import contact_sheet, frame_times, image_from_bgr, open_source
 from .timeline import Segment, total
-from .views import ANALYSIS, FOOTAGE
+from .views import HORIZONTAL_LAYOUT
 
 if TYPE_CHECKING:
     from .shorts import Short
@@ -482,8 +482,18 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
         verify_ids, sheet_ids = _portrait_samples(short)
         all_ids = sorted(set(verify_ids) | set(sheet_ids))
         decoded = _decode_frames(path, all_ids, expected_size, hwaccel)
-        s = expected_size[0] / layout.PW
-        y_foot, y_anal = round(FOOTAGE[3] * s), round(ANALYSIS[1] * s)
+        L = short.composer.L
+        s = expected_size[0] / L.width
+
+        def pixel_box(box):
+            x0, y0, x1, y1 = (round(v * s) for v in box)
+            return slice(y0, y1), slice(x0, x1)
+
+        if L is HORIZONTAL_LAYOUT:
+            sl_u, sl_l = pixel_box(L.footage), pixel_box(L.analysis)
+        else:
+            y_foot, y_anal = round(L.footage[3] * s), round(L.analysis[1] * s)
+            sl_u, sl_l = (slice(0, y_foot), slice(None)), (slice(y_anal, None), slice(None))
         src = open_source(str(proj.source), hwaccel)
         src.strict = True
         color_acc: dict[str, list[tuple[float, int]]] = {}
@@ -505,8 +515,8 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
             for idx in verify_ids:
                 got = decoded[idx]
                 ref, items = expected_frame(idx)
-                u_mae = float(np.abs(got[:y_foot].astype(np.float32) - ref[:y_foot].astype(np.float32)).mean())
-                l_mae = float(np.abs(got[y_anal:].astype(np.float32) - ref[y_anal:].astype(np.float32)).mean())
+                u_mae = float(np.abs(got[sl_u].astype(np.float32) - ref[sl_u].astype(np.float32)).mean())
+                l_mae = float(np.abs(got[sl_l].astype(np.float32) - ref[sl_l].astype(np.float32)).mean())
                 upper_max, lower_max = max(upper_max, u_mae), max(lower_max, l_mae)
                 if u_mae > 14.0:
                     sync_report["skew_failures"].append({"frame": idx, "pane": "upper", "mae": round(u_mae, 2)})
@@ -522,7 +532,7 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
                     if not changes:
                         continue
                     alt, _ = expected_frame(neighbor)
-                    for pane_name, sl in (("upper", slice(0, y_foot)), ("lower", slice(y_anal, expected_size[1]))):
+                    for pane_name, sl in (("upper", sl_u), ("lower", sl_l)):
                         rp, ap, gp = ref[sl], alt[sl], got[sl]
                         mask = np.abs(rp.astype(np.int16) - ap.astype(np.int16)).max(axis=2) > 24
                         if int(mask.sum()) < 30:
@@ -592,11 +602,15 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
             p_frames = _decode_frames(prev_path, p_ids, (pinfo.width, pinfo.height), hwaccel)
             maes = [float(np.abs(cv2.resize(decoded[i], (pinfo.width, pinfo.height), interpolation=cv2.INTER_AREA).astype(np.float32)
                                  - p_frames[i].astype(np.float32)).mean()) for i in p_ids]
+            horizontal = L is HORIZONTAL_LAYOUT
+            aspect_ok = (pinfo.width * 9 == pinfo.height * 16 if horizontal
+                         else pinfo.width * 16 == pinfo.height * 9)
             geom_ok = (pinfo.frames == expected_frames and abs(pinfo.fps - float(expected_fps)) <= 0.002
-                       and pinfo.width * 16 == pinfo.height * 9 and max(maes, default=0.0) <= 12.0)
+                       and aspect_ok and max(maes, default=0.0) <= 12.0)
             preview_report = {"path": shorts.relative(proj, prev_path), "width": pinfo.width, "height": pinfo.height,
                               "frames": pinfo.frames, "max_mae": round(max(maes, default=0.0), 2), "ok": geom_ok}
-            check("preview_geometry", geom_ok, preview_report, "matching plan and 9:16 geometry")
+            check("preview_geometry", geom_ok, preview_report,
+                  "matching plan and " + ("16:9" if horizontal else "9:16") + " geometry")
 
     report = {
         "file": str(path),

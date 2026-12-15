@@ -1,10 +1,12 @@
 """Seeded ball/foot tracking and contact-bounded 2D flight fits."""
 from __future__ import annotations
 
+import csv
 import json
 import math
 import sys
 from bisect import bisect_left
+from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
@@ -35,8 +37,9 @@ def _point(value: list | tuple) -> Point:
 def _ball(frame: np.ndarray, prev: np.ndarray, predicted: np.ndarray, radius: float,
           cfg: dict) -> np.ndarray | None:
     px, py = predicted
-    x0, x1 = max(0, int(px - radius)), min(DESIGN_W, int(px + radius + 1))
-    y0, y1 = max(0, int(py - radius)), min(DESIGN_H, int(py + radius + 1))
+    height, width = frame.shape[:2]
+    x0, x1 = max(0, int(px - radius)), min(width, int(px + radius + 1))
+    y0, y1 = max(0, int(py - radius)), min(height, int(py + radius + 1))
     if x0 >= x1 or y0 >= y1:
         return None
     patch = frame[y0:y1, x0:x1]
@@ -51,7 +54,7 @@ def _ball(frame: np.ndarray, prev: np.ndarray, predicted: np.ndarray, radius: fl
     options = []
     for i in range(1, count):
         x, y, w, h, area = stats[i]
-        if not cfg.get("min_area", 8) <= area <= cfg.get("max_area", 900) or max(w, h) > 4 * min(w, h):
+        if not cfg.get("min_area", 8) <= area <= cfg.get("max_area", 900) or max(w, h) > float(cfg.get("max_aspect", 4)) * min(w, h):
             continue
         center = centers[i] + (x0, y0)
         distance = float(np.linalg.norm(center - predicted))
@@ -152,6 +155,105 @@ def follow(proj: Project, kind: str, name: str, seeds: list[list[float]], *,
         # A new observation pass makes any previously saved fit obsolete.
         proj.path("tracks", f"{name}.fit.json").unlink(missing_ok=True)
         return out
+    finally:
+        src.close()
+
+
+class TrajectoryGate:
+    """Reject a detection that leaves the ball's recent constant-velocity path.
+
+    A blob near the guide can be a light, hand or net tape; a real ball cannot jump
+    farther than ``step`` pixels per frame from where its last accepted motion predicts.
+    The allowance grows with each consecutive dropout so the track can re-acquire.
+    """
+
+    def __init__(self, step: float):
+        self.step = step
+        self.reset()
+
+    def reset(self) -> None:
+        self.last, self.velocity, self.gap, self.moving = None, np.zeros(2), 0, False
+
+    def __call__(self, point: Sequence[float] | None) -> tuple[list[float] | None, str]:
+        accepted, reason = (list(point) if point is not None else None), ""
+        if accepted is not None and self.last is not None:
+            jump = math.dist(accepted, self.last + self.velocity * (self.gap + 1))
+            # Until a second sample gives a velocity, the ball may already be moving.
+            limit = self.step * (1.0 + 0.25 * self.gap) * (1.0 if self.moving else 2.0)
+            if jump > limit:
+                accepted, reason = None, f"trajectory jump {jump:.1f} px > {limit:.1f} px"
+        if accepted is None:
+            self.gap += 1
+            return None, reason
+        here = np.asarray(accepted, float)
+        if self.last is not None:
+            step = (here - self.last) / (self.gap + 1)
+            self.velocity = self.velocity * 0.25 + step * 0.75 if self.moving else step
+            self.moving = True
+        self.last, self.gap = here, 0
+        return accepted, reason
+
+
+def refine_native(proj: Project, name: str = "ball", *, radius: float | None = None,
+                  hwaccel: str = "auto") -> tuple[Path, Path]:
+    """Propose native-frame detections around an imported ball track, without replacing it.
+
+    Coordinates in the CSV are native pixels. The audit records how far each candidate
+    moves from its guide; a missing detection is an explicit dropout, never a prediction.
+    Candidates require native-frame review before the evidence manifest is changed.
+    """
+    from . import evidence
+
+    bundle = evidence.load(proj)
+    if not any(k[0] == "ball" for k in bundle.spans):
+        raise ConfigError("refine needs a portrait evidence bundle with a ball track")
+    name = job_id(name)
+    radius = 120.0 if radius is None else radius
+    if not math.isfinite(radius) or not 6 <= radius <= 500:
+        raise ConfigError("tracking radius must be between 6 and 500 design pixels")
+    dest = proj.path("tracks", f"{name}.native.csv")
+    guide_file = (proj.root / proj.portrait.evidence).parent / bundle.summary["tracks"]["ball"]["file"]
+    if guide_file.resolve() == dest.resolve():
+        # Guiding with our own output would drop its reviewed dropouts and drift over repeats.
+        raise ConfigError(f"the evidence ball track already is {dest.name}; "
+                          "point it back at the imported track before refining again")
+    src = open_source(str(proj.source), hwaccel)
+    candidates, audit = [], []
+    try:
+        area_scale = src.w * src.h / (DESIGN_W * DESIGN_H)
+        cfg = {"hsv_lo": [0, 0, 170], "hsv_hi": [180, 70, 255], "min_area": 8, "max_area": 900,
+               "max_aspect": 1.9, **proj.sport.get("ball", {}),
+               **(proj.spec.get("tracking") or {}).get("ball", {})}
+        cfg = {**cfg, "min_area": cfg["min_area"] * area_scale,
+               "max_area": cfg["max_area"] * area_scale}
+        previous = None
+        gate = TrajectoryGate(55.0 * math.sqrt(area_scale))
+        for f in range(src.n):
+            guide = bundle.point("ball", f)
+            if guide is None:
+                previous = None
+                gate.reset()
+                continue
+            frame = src.frame(f)
+            if previous is None:
+                previous = src.frame(max(0, f - 1))
+            found = _ball(frame, previous, np.asarray(guide), radius * math.sqrt(area_scale), cfg)
+            previous = frame
+            point = [round(float(v), 2) for v in found] if found is not None else None
+            accepted, reason = gate(point)
+            candidates.append({"t": f, "x": accepted[0] if accepted else "", "y": accepted[1] if accepted else "",
+                               "quality": "raw"})
+            audit.append({"frame": f, "guide": list(guide), "candidate": point, "accepted": accepted,
+                          "reason": reason, "offset_native_px": round(math.dist(guide, point), 2) if point else None})
+        temp = dest.with_suffix(".csv.tmp")
+        with temp.open("w", newline="", encoding="utf-8") as out:
+            writer = csv.DictWriter(out, fieldnames=("t", "x", "y", "quality"))
+            writer.writeheader()
+            writer.writerows(candidates)
+        temp.replace(dest)
+        report = _json(dest.with_suffix(".review.json"), {"status": "candidate", "space": "native",
+                        "review_required": True, "frames": audit})
+        return dest, report
     finally:
         src.close()
 

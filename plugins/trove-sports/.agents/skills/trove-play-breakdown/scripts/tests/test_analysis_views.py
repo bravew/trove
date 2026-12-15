@@ -259,6 +259,40 @@ class AnalysisViews(unittest.TestCase):
             bad = self.composer("volleyball", edit=lambda s: s["portrait"].update(badge="Jo #99"))
             coaching.validate_names(bad.proj, bad.evidence.events)
 
+    def test_horizontal_layout_places_panes_side_by_side(self) -> None:
+        def wide(spec: dict) -> None:
+            spec["output"].update(layout="horizontal", size="1920x1080")
+            spec["portrait"].update(jerseys={"a": "23", "b": "25"}, badge="SAM  #23")
+            spec["segments"][9]["pane"]["minimap"] = True
+
+        c = self.composer("volleyball", edit=wide)
+        self.assertIs(c.L, views.HORIZONTAL_LAYOUT)
+        self.assertEqual(c.masks, ())
+        # Every view keeps its labels on the 16:9 canvas and away from protected contacts.
+        self.assertEqual(c.preflight((1280, 720)), [])
+        for segment, source in (("outcome", 264), ("slow", 216), ("detail", 216), ("cue", 335)):
+            frame = next(f for f in c.plan if f.segment.id == segment and f.source == source)
+            image = np.array(c.draw(frame, np.full((360, 640, 3), 90, np.uint8), (1920, 1080)))
+            self.assertEqual(image.shape, (1080, 1920, 3), segment)
+            # The footage occupies the left 2/3; the analysis column on the right is drawn, not footage grey.
+            self.assertLess(np.abs(image[200:500, 300:900].astype(int) - 90).mean(), 40, segment)
+            self.assertGreater(image[60:1020, 1300:1900].std(), 8.0, segment)
+            # A board zoomed on the action never spills its court surface over the footage.
+            footage = image[:720, :1280].reshape(-1, 3)
+            for surface in (c.pal["board"], c.pal["zone"]):
+                self.assertEqual(int((footage == np.array(surface)).all(axis=1).sum()), 0, (segment, surface))
+            for item in c.sheet.items:
+                x0, y0, x1, y1 = item.box
+                self.assertTrue(-1 <= x0 and x1 <= 1921 and -1 <= y0 and y1 <= 1081, (segment, item.name, item.box))
+
+    def test_horizontal_layout_rejects_portrait_sizes(self) -> None:
+        root, spec = self.jobs["volleyball", True]
+        spec = copy.deepcopy(spec)
+        spec["output"].update(layout="horizontal", size="1080x1920")
+        (root / "project.yaml").write_text(yaml.safe_dump(spec, sort_keys=False))
+        with self.assertRaisesRegex(ConfigError, "1920x1080"):
+            Project(root)
+
     def test_detail_contact_clips_to_analysis_pane(self) -> None:
         clipped = views.Composer._clip_pane((120, 955, 260, 1040), views.ANALYSIS)
         self.assertEqual(clipped, (120, views.ANALYSIS[1], 260, 1040))

@@ -75,7 +75,7 @@ def _parser() -> argparse.ArgumentParser:
 
     tracking = commands.add_parser("track", help="seed ball/player tracking or fit ball flights")
     tracking.add_argument("job")
-    tracking.add_argument("mode", metavar="{ball,player,fit}")
+    tracking.add_argument("mode", metavar="{ball,player,fit,refine}")
     tracking.add_argument("--id", help="track name (default: ball or player)")
     tracking.add_argument("--seed", nargs=3, action="append", type=float, metavar=("FRAME", "X", "Y"),
                          help="repeatable seed on integer source frame; bottom-centre foot point for player")
@@ -225,8 +225,10 @@ def _settings(proj: Project, args: argparse.Namespace, *, default_size: str | No
     encoder = getattr(args, "encoder", None) or options.get("encoder", "auto")
     if preset and (codec != 'h264' or encoder in ('libx265', 'hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_vaapi')):
         raise ConfigError('portrait-coach requires H.264')
-    raw_size = getattr(args, "size", None) or default_size or options.get("size", "1080p")
-    return {"size": probe.parse_size(raw_size, portrait=bool(preset)), "fps": fps,
+    horizontal = bool(preset and getattr(preset, "layout", "portrait") == "horizontal")
+    raw_size = (getattr(args, "size", None) or default_size or options.get("size")
+                or ("1920x1080" if horizontal else "1080p"))
+    return {"size": probe.parse_size(raw_size, portrait=bool(preset), horizontal=horizontal), "fps": fps,
             "encoder": encoder,
             "hwaccel": getattr(args, "hwaccel", None) or options.get("hwaccel", "auto"), "codec": codec, "quality": quality}
 
@@ -276,9 +278,11 @@ def _portrait(proj: Project, args: argparse.Namespace, command: str) -> int:
         return 0
     if command == "preview":
         bundle = shorts.review(proj)
+        horizontal = getattr(proj.portrait, "layout", "portrait") == "horizontal"
+        preview_size = "1280x720" if horizontal else shorts.PREVIEW_SIZE
         if args.motion:
             shorts.require_approval(proj)
-            cfg = _settings(proj, args, default_size=shorts.PREVIEW_SIZE)
+            cfg = _settings(proj, args, default_size=preview_size)
             prev_out = proj.path("build", "preview.mp4")
             with shorts.delivering(proj, "preview", [prev_out]):
                 short = shorts.prepare(proj, bundle, need_voice=True)
@@ -287,7 +291,7 @@ def _portrait(proj: Project, args: argparse.Namespace, command: str) -> int:
             report_notices(short)
             print(path)
             return 0
-        size = probe.parse_size(args.size or shorts.PREVIEW_SIZE, portrait=True)
+        size = probe.parse_size(args.size or preview_size, portrait=True, horizontal=horizontal)
         hw = args.hwaccel or (proj.spec.get("output") or {}).get("hwaccel", "auto")
         short = shorts.prepare(proj, bundle, need_voice=args.require_voice)
         problems = shorts.preflight(short, size)
@@ -326,7 +330,9 @@ def _portrait(proj: Project, args: argparse.Namespace, command: str) -> int:
         bundle = shorts.review(proj)
         short = shorts.prepare(proj, bundle, need_voice=True)
         video = _path(proj, args.video) or shorts.outputs(proj)[0]
-        size = probe.parse_size(args.size, portrait=True) if args.size else None
+        size = (probe.parse_size(args.size, portrait=True,
+                                 horizontal=getattr(proj.portrait, "layout", "portrait") == "horizontal")
+                if args.size else None)
         hw = args.hwaccel or (proj.spec.get("output") or {}).get("hwaccel", "auto")
         report = qa.verify_portrait(short, video, size=size, hwaccel=hw, min_silence=args.min_silence,
                                     noise=args.noise, preview=_path(proj, args.preview))
@@ -387,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "probe":
             mode = _mode(args, ("info", "sheet", "grid", "zoom"))
         elif command == "track":
-            mode = _mode(args, ("ball", "player", "fit"))
+            mode = _mode(args, ("ball", "player", "fit", "refine"))
         proj = Project(args.job)
         if proj.portrait and command not in ("probe", "track"):
             return _portrait(proj, args, command)
@@ -410,7 +416,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if command == "track":
             name = args.id or ("player" if mode == "player" else "ball")
-            if mode == "fit":
+            if mode == "refine":
+                for path in track.refine_native(proj, name, radius=args.radius, hwaccel=hw):
+                    print(path)
+            elif mode == "fit":
                 print(track.fit(proj, name, args.contacts, start=args.start, end=args.end,
                                 degree=args.degree, max_error=args.max_error))
             else:

@@ -144,6 +144,7 @@ def resolve_font(candidates: list[str]) -> tuple[str, int] | None:
 
 
 PORTRAIT_SIZES = ('720x1280', '1080x1920')
+LANDSCAPE_SIZES = ('1280x720', '1920x1080')
 CLOSING = ('team', 'player', 'drill', 'cue')
 
 
@@ -165,6 +166,7 @@ class Portrait:
     jerseys: dict[str, str] = ()
     teams: dict[str, str] = ()
     badge: str | None = None
+    layout: str = 'portrait'
 
     @classmethod
     def parse(cls, spec: dict) -> Portrait | None:
@@ -176,7 +178,10 @@ class Portrait:
             return None
         if profile != 'portrait-coach':
             raise ConfigError('output.profile must be portrait-coach for vertical analysis')
-        size, fps = cls._format(output)
+        layout = output.get('layout', 'portrait')
+        if layout not in ('portrait', 'horizontal'):
+            raise ConfigError('output.layout must be portrait or horizontal')
+        size, fps = cls._format(output, layout)
         p = spec.get('portrait')
         if not isinstance(p, dict) or type(p.get('version')) is not int or p['version'] != 1:
             raise ConfigError('portrait.version must be 1')
@@ -219,13 +224,15 @@ class Portrait:
                 raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
         return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
                    p.get('approved', False), p.get('srt', True), delivery.get('narration', True),
-                   jerseys, teams, badge.strip() if badge else None)
+                   jerseys, teams, badge.strip() if badge else None, layout)
 
     @staticmethod
-    def _format(output: dict) -> tuple[str, Fraction]:
+    def _format(output: dict, layout: str = 'portrait') -> tuple[str, Fraction]:
         size = output.get('size')
-        if size not in PORTRAIT_SIZES:
-            raise ConfigError('output.size must be 720x1280 or 1080x1920')
+        allowed = LANDSCAPE_SIZES if layout == 'horizontal' else PORTRAIT_SIZES
+        if size not in allowed:
+            options = ' or '.join(allowed)
+            raise ConfigError(f'output.size must be {options} for {layout} layout')
         try:
             fps = Fraction(str(output.get('fps', 30)))
             if not 1 <= fps <= 120:

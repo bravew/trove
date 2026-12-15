@@ -98,7 +98,9 @@ OpenCV filters. See [enhancement](references/enhancement.md).
    `type: trail`, `head: false` and an open ring; `type: ball` draws a dot. Fitting is a
    separate required step, not an automatic effect of tracking or antialiasing. Do not
    replace an untrackable flight with an invented curve. Keep illustrative alternatives
-   distinct from measured tracks. See [tracking](references/tracking.md).
+   distinct from measured tracks. When an imported evidence bundle's ball trail misses
+   the ball, run `playbreak track JOB refine` and review it before switching the manifest.
+   See [tracking](references/tracking.md).
 6. **Enhance replays.** Crop from the native source before resizing; avoid a 1080p
    intermediate in a 4K render. Use area reduction for downscaling, Lanczos for zoom,
    restrained denoising/sharpening and motion interpolation for slow playback when it
@@ -140,7 +142,9 @@ the delivery report.
 ## Portrait coaching shorts (opt-in)
 
 Use `output.profile: portrait-coach` (`720x1280` or `1080x1920`, H.264 SDR, exact
-`portrait.frames`) only when vertical analysis is requested. See
+`portrait.frames`) only when vertical analysis is requested; set `output.layout: horizontal`
+with `1280x720` or `1920x1080` for the same coaching storyboard in a side-by-side 16:9 layout.
+See
 [portrait](references/portrait.md), [tracking](references/tracking.md#imported-evidence-bundles-portrait-coach),
 [audio](references/audio.md#portrait-coaching-shorts),
 [the portrait example](references/examples/portrait-coaching.yaml) and

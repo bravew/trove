@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 from PIL import Image, ImageDraw, ImageFont
 
-from .config import DESIGN_H, DESIGN_W, PORTRAIT_SIZES, ConfigError, Project
+from .config import DESIGN_H, DESIGN_W, LANDSCAPE_SIZES, PORTRAIT_SIZES, ConfigError, Project
 from .enhance import Enhancer, Window
 from .media import FrameSource, MediaInfo, pick_hwaccel
 
@@ -32,10 +32,11 @@ def open_source(path: str, hwaccel: str = "auto") -> FrameSource:
     return src
 
 
-def parse_size(value: str, *, portrait: bool = False) -> tuple[int, int]:
+def parse_size(value: str, *, portrait: bool = False, horizontal: bool = False) -> tuple[int, int]:
     if portrait:
-        if value not in PORTRAIT_SIZES:
-            raise ConfigError('output.size must be 720x1280 or 1080x1920 for portrait-coach')
+        allowed = LANDSCAPE_SIZES if horizontal else PORTRAIT_SIZES
+        if value not in allowed:
+            raise ConfigError(f"output.size must be {' or '.join(allowed)} for portrait-coach")
         w, h = value.split('x')
         return int(w), int(h)
     presets = {"4k": (3840, 2160), "2160p": (3840, 2160), "1080p": (1920, 1080),
