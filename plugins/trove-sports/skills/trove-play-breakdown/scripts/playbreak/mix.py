@@ -286,11 +286,12 @@ def mix(proj: Project, segs: list[Segment], video: Path | None = None, output: P
     duration = info.frames / info.fps
     portrait = getattr(proj, "portrait", None)
     if portrait:
-        if (info.frames != portrait.frames or abs(info.fps - float(portrait.fps)) > 0.01
-                or round(total(segs) * portrait.fps) != portrait.frames):
-            raise ConfigError(f"silent render and timeline must both hold {portrait.frames} frames at "
+        frames = portrait.frames or round(total(segs) * portrait.fps)
+        if (info.frames != frames or abs(info.fps - float(portrait.fps)) > 0.01
+                or round(total(segs) * portrait.fps) != frames):
+            raise ConfigError(f"silent render and timeline must both hold {frames} frames at "
                               f"{portrait.fps} fps; plan and render again")
-        duration = sample(portrait.frames, portrait.fps) / 48000
+        duration = sample(frames, portrait.fps) / 48000
     elif abs(total(segs) - duration) > 1 / info.fps + 0.012:
         raise ConfigError(f"silent render duration {duration:.3f}s does not match current timeline {total(segs):.3f}s; re-render")
     cfg = audio_settings(proj)

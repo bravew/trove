@@ -83,6 +83,21 @@ class Job(unittest.TestCase):
 
 
 class BudgetTest(Job):
+    def test_broadcast_duration_follows_all_segments_without_padding_or_dropping(self):
+        def programme(spec):
+            spec["output"].update(layout="horizontal", presentation="broadcast", size="1920x1080")
+            spec["portrait"].pop("frames")
+            next(s for s in spec["segments"] if not s.get("beat"))["optional"] = True
+            spec["segments"][-1]["duration"] += 3.0
+        proj = self.project(programme)
+        plan = self.plan(proj)
+        self.assertEqual(proj.portrait.frames, 0)
+        self.assertEqual(len(plan.segments), len(proj.spec["segments"]))
+        self.assertEqual(plan.dropped, [])
+        self.assertEqual(plan.timing["held_frames"], 0)
+        self.assertEqual(plan.timing["frames"], round(sum(s.dur for s in plan.segments) * 30))
+        self.assertEqual(plan.timing["samples"], sample(plan.timing["frames"], proj.portrait.fps))
+
     def test_supplied_takes_fit_exact_frames_samples_and_close(self):
         proj = self.project()
         plan = self.plan(proj)

@@ -59,3 +59,5 @@ Keep text inside the 1920×1080 design canvas with safe margins; the renderer sc
 coordinates and fonts to output resolution. Shorten labels or reduce size rather than
 hiding the decisive action. Court geometry and ball HSV defaults belong in the sport
 profile, not the visual theme.
+
+In coaching views, the replay bug is a compact return-arrow icon on a 64% opaque dark plate. Identity bugs use the same plate opacity. The graphic conveys replay status without naming the voice provider. Broadcast full-screen chapters use smaller translucent lower thirds; analysis chapters keep titles and explanatory text beside the graphic.

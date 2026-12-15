@@ -10,7 +10,7 @@ import json
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -72,7 +72,8 @@ def prepare(proj: Project, bundle: evidence.Bundle, *, need_voice: bool) -> Shor
     source = media.probe(str(proj.source))
     plan = coaching.plan(proj, source.fps, need_voice=need_voice)
     timestamps(proj.source, Fraction(source.fps).limit_denominator(1_000_000), source.frames)
-    frames = schedule(proj.portrait, plan.segments, source, tuple(bundle.events.values()))
+    settings = replace(proj.portrait, frames=plan.timing["frames"])
+    frames = schedule(settings, plan.segments, source, tuple(bundle.events.values()))
     composer = Composer(proj, bundle, frames, (source.width, source.height), plan.captions)
     return Short(proj, source, bundle, plan, frames, composer, _digest(proj, plan, frames, bundle, composer.fonts))
 

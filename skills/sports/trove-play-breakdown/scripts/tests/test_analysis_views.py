@@ -175,6 +175,18 @@ class AnalysisViews(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "no flight evidence"):
             self.composer(xyz=False, edit=lambda spec: spec["portrait"].update(fallback="error"))
 
+        def broadcast(spec: dict) -> None:
+            spec["output"].update(layout="horizontal", presentation="broadcast", size="1920x1080")
+            spec["segments"][0].update(presentation="analysis")
+            spec["segments"][1].update(presentation="footage")
+
+        c = self.composer(xyz=False, edit=broadcast)
+        image = np.asarray(c.draw(next(f for f in c.plan if f.segment.id == "success"), np.zeros((360, 640, 3), np.uint8), (960, 540)))
+        self.assertIn("tag", self.names(c))
+        self.assertEqual([f["segment"] for f in c.report()["fallbacks"]], ["success"])
+        self.assertGreater(image[80:220, 60:420].std(), 8.0)  # The degraded board is visible.
+        self.assertEqual(c.report()["problems"], [])
+
     def test_every_language_fits_both_masks(self) -> None:
         keys = {lang: set(read_yaml(DATA / "strings" / f"{lang}.yaml")["ui"]) for lang in LANGUAGES}
         for lang in LANGUAGES:
@@ -284,6 +296,102 @@ class AnalysisViews(unittest.TestCase):
             for item in c.sheet.items:
                 x0, y0, x1, y1 = item.box
                 self.assertTrue(-1 <= x0 and x1 <= 1921 and -1 <= y0 and y1 <= 1081, (segment, item.name, item.box))
+
+    def test_broadcast_switches_at_segment_edges(self) -> None:
+        def edit(spec: dict) -> None:
+            spec["output"].update(layout="horizontal", presentation="broadcast", size="1920x1080")
+            spec["segments"][0].update(type="live", chapter="The rally at full speed")
+            spec["segments"][1].update(chapter="Where the ball landed")
+            spec["segments"][2].update(presentation="split")
+            spec["segments"][4].update(presentation="analysis")  # An explicit close-up plus inset.
+            spec["segments"][6].update(presentation="footage")  # An explicit native board replay.
+
+        c = self.composer(edit=edit)
+        starts = {f.segment.id: f for f in c.plan if not f.local}
+        expected = {"success": "footage", "outcome": "analysis", "slow": "split", "detail": "footage",
+                    "freeze": "analysis", "cut": "analysis", "team": "footage", "player": "footage",
+                    "drill": "analysis", "cue": "analysis"}
+        self.assertEqual({key: c.layout_at(f).presentation for key, f in starts.items()}, expected)
+        for f in list(starts.values())[1:]:
+            before = c.plan[f.index - 1]
+            self.assertEqual(c.layout_at(before).presentation, expected[before.segment.id])
+            self.assertEqual(c.layout_at(f).presentation, expected[f.segment.id])
+        native = np.full((360, 640, 3), 90, np.uint8)
+        outcome_chapter = next(f for f in c.plan if f.segment.id == "outcome" and f.local >= 15)
+        # Seek out of sequence, as QA and preview do. Crops and the chapter clock follow the frame.
+        for f, chapter in ((starts["drill"], False), (c.plan[75], False), (c.plan[20], True),
+                           (outcome_chapter, True), (starts["slow"], False), (starts["detail"], False),
+                           (c.plan[20], True)):
+            image = np.asarray(c.draw(f, native, (960, 540)))
+            self.assertEqual(image.shape, (540, 960, 3))
+            self.assertIs(c.L, c.layout_at(f))
+            self.assertEqual("chapter" in self.names(c), chapter)
+            if chapter:
+                self.assertTrue({"clock", "caption"} <= set(self.names(c)))
+                self.assertNotIn("replay_tag", self.names(c))
+                if f.segment.id == "success":
+                    self.assertIn("title", self.names(c))
+                    self.assertEqual(c.L.footage, (0, 0, 1920, 1080))
+                    self.assertEqual(c.L.analysis, (0, 0, 0, 0))
+                    self.assertEqual(tuple(image[260, 940]), (90, 90, 90))
+                else:
+                    self.assertNotIn("title", self.names(c))
+                    self.assertTrue(layout.inside(next(i for i in c.sheet.items if i.name == "chapter").box,
+                                                  c.layout_at(f).header))
+            if f.segment.id == "detail":
+                self.assertIn("replay_tag", self.names(c))
+        # Keep the last row covered when downscaled preview dimensions round differently.
+        for h in (359, 361):
+            image = np.asarray(c.draw(starts["success"], native, (640, h)))
+            self.assertEqual(image.shape, (h, 640, 3))
+            self.assertNotEqual(tuple(image[-1, -1]), c.pal["pane"])
+
+    def test_broadcast_inset_is_native_and_analysis_stays_in_its_pane(self) -> None:
+        native = np.empty((360, 640, 3), np.uint8)
+        native[..., 0] = np.arange(640) % 255
+        native[..., 1] = (np.arange(360) % 255)[:, None]
+        native[..., 2] = 241
+        for w, h in ((1440, 1080), (1920, 1080), (2560, 1080)):
+            with self.subTest(size=(w, h)):
+                def edit(spec: dict) -> None:
+                    spec["output"].update(layout="horizontal", presentation="broadcast", size=f"{w}x{h}")
+                    spec["segments"][2]["pane"].update(push=True, phases=[dict(at=180, label="Second touch",
+                                                                               note="Cover the open lane.")])
+                    spec["segments"][2]["footage_zoom"] = 1.3
+
+                c = self.composer(edit=edit)
+                size = (w // 2, h // 2)
+                for segment, at in (("success", 118), ("slow", 216), ("drill", 335), ("cue", 335)):
+                    f = next(f for f in c.plan if f.segment.id == segment and f.source == at and f.local >= 24)
+                    L = c.layout_at(f)
+                    image = np.asarray(c.draw(f, native, size))
+                    s = size[0] / L.width
+                    x0, y0, x1, y1 = (round(v * s) for v in L.footage)
+                    crop = c._crop(f, L.footage)
+                    self.assertTrue(0.63 < (L.analysis[2] - L.analysis[0]) / L.width < 0.72)
+                    self.assertFalse(layout.overlap(L.footage, L.analysis))
+                    self.assertTrue(all(layout.inside(i.box, (0, 0, L.width, L.height)) for i in c.sheet.items))
+                    # Compare the entire inset to the direct crop, with no chart or card pixels in it.
+                    roi = native[crop.top:crop.top + crop.height, crop.left:crop.left + crop.width]
+                    mode = cv2.INTER_AREA if crop.width > x1 - x0 else cv2.INTER_CUBIC
+                    expected = cv2.cvtColor(cv2.resize(roi, (x1 - x0, y1 - y0), interpolation=mode), cv2.COLOR_BGR2RGB)
+                    np.testing.assert_array_equal(image[y0:y1, x0:x1], expected)
+                    ax0, ay0, ax1, ay1 = (round(v * s) for v in L.analysis)
+                    board = image[ay0:ay1, ax0:ax1]
+                    self.assertGreater(board.std(), 8.0, segment)
+                    for surface in (c.pal["board"], c.pal["zone"]):
+                        matches = (image == surface).all(axis=2)
+                        matches[ay0:ay1, ax0:ax1] = False
+                        self.assertFalse(matches.any(), (segment, surface))
+                    if segment == "slow":
+                        self.assertIn("explanation", self.names(c))
+                    for label in c.sheet.items:
+                        if label.name in ("title", "explanation"):
+                            self.assertTrue(layout.inside(label.box, L.header), label)
+                        if label.name == "caption":
+                            self.assertGreaterEqual(label.box[1], L.analysis[3])
+                            self.assertLessEqual(label.box[2], L.analysis[2])
+                self.assertEqual(c.report()["problems"], [])
 
     def test_layouts_adapt_to_aspect_ratio(self) -> None:
         # Same aspect, any resolution: the default layouts exactly.

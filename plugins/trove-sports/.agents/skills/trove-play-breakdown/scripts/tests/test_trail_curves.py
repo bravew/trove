@@ -72,3 +72,13 @@ class TrailCurves(unittest.TestCase):
         self.assertEqual(clear_of(path, (0.0, 0.0), 500.0), [])
         self.assertEqual(clear_of(path, (300.0, 0.0), 30.0), path)
 
+
+    def test_replay_icon_has_translucent_plate_and_no_voice_label(self):
+        pixels = np.full((192, 108, 3), 100, np.uint8)
+        sheet = Sheet(pixels, {})
+        sheet.replay_icon((100, 100, 580, 500), (255, 255, 255), (0, 0, 0))
+        # Interior plate away from the icon mixes background through the navy plate.
+        self.assertTrue(30 <= int(pixels[14, 14, 0]) <= 40)
+        self.assertTrue(np.array_equal(pixels[60, 60], (100, 100, 100)))
+        self.assertEqual([(i.name, i.critical) for i in sheet.items], [("replay_tag", False)])
+        self.assertEqual(sheet._text, [])

@@ -297,7 +297,7 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
     expected_size = size or probe_mod.parse_size(portrait.size, portrait=True,
                                                  horizontal=getattr(portrait, "layout", "portrait") == "horizontal")
     expected_fps = portrait.fps
-    expected_frames = portrait.frames
+    expected_frames = short.plan.timing["frames"]
     expected_samples = sample(expected_frames, expected_fps)
     duration_target = float(expected_frames / expected_fps)
     info = probe(str(path))
@@ -515,6 +515,10 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
             for idx in verify_ids:
                 got = decoded[idx]
                 ref, items = expected_frame(idx)
+                current_layout = short.composer.layout_at(short.frames[idx])
+                sl_u = pixel_box(current_layout.footage)
+                analysis_box = current_layout.analysis
+                sl_l = pixel_box(analysis_box if analysis_box[2] > analysis_box[0] else current_layout.footage)
                 u_mae = float(np.abs(got[sl_u].astype(np.float32) - ref[sl_u].astype(np.float32)).mean())
                 l_mae = float(np.abs(got[sl_l].astype(np.float32) - ref[sl_l].astype(np.float32)).mean())
                 upper_max, lower_max = max(upper_max, u_mae), max(lower_max, l_mae)

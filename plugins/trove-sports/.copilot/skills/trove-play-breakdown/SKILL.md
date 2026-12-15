@@ -139,6 +139,18 @@ come from narration. Then run `render` and deliver `build/video-silent.mp4`, whi
 audio track. `build` and `mix` would add venue sound and effects. Explain the override in
 the delivery report.
 
+## Long-form horizontal coaching programmes
+
+For YouTube or television breakdowns, use `output.profile: portrait-coach`,
+`output.layout: horizontal`, `output.presentation: broadcast` and omit `portrait.frames`.
+The programme follows the authored segments and measured narration rather than a short's
+frame budget. Alternate full-frame replay chapters with large tactical/flight views and
+synchronized footage insets. Use `presentation: footage | analysis | split` per segment,
+with `chapter` for a chapter heading. Establish the whole play before annotating it;
+explain positioning, technique and a practical drill in separate chapters. No duration
+limit applies. See [broadcast programmes](references/broadcast.md) for sequencing,
+graphics and script approval. Voice-provider wording stays out of on-screen replay bugs.
+
 ## Portrait coaching shorts (opt-in)
 
 Use `output.profile: portrait-coach` (default `1080x1920`; any even size from 1:1 to 9:21

@@ -48,6 +48,18 @@ class PortraitConfig(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, 'footage_trail'):
             self.project(output=self.output, portrait=dict(self.options, footage_trail='glow'))
 
+    def test_broadcast_programme_is_horizontal_and_can_omit_frame_budget(self) -> None:
+        options = {k: v for k, v in self.options.items() if k != 'frames'}
+        output = dict(self.output, layout='horizontal', presentation='broadcast', size='2560x1440')
+        p = self.project(output=output, portrait=options)
+        self.assertEqual((p.portrait.presentation, p.portrait.frames), ('broadcast', 0))
+        with self.assertRaisesRegex(ConfigError, 'presentation'):
+            self.project(output=dict(self.output, presentation='broadcast'), portrait=options)
+        with self.assertRaisesRegex(ConfigError, 'frames'):
+            self.project(output=self.output, portrait=options)
+        with self.assertRaisesRegex(ConfigError, 'broadcast duration'):
+            self.project(output=dict(output, duration=90), portrait=options)
+
     def test_close_and_diagnostic(self) -> None:
         shots = [dict(id=b, beat=b, instruction='Call the seam', pane=dict(view='board'))
                  for b in ('outcome', 'team', 'player', 'drill', 'cue')]

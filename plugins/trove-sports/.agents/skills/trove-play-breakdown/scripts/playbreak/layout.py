@@ -181,6 +181,20 @@ class Sheet:
         self.keepout: list[Box] = []  # ...and outside these platform controls.
         self._text: list[tuple] = []
 
+    def replay_icon(self, box: Box, ink: Color, background: Color, alpha: float = 0.64) -> None:
+        """Compact circular-return replay bug; one translucent plate, no provider label."""
+        x0, y0, x1, y1 = box
+        self.rect_alpha(box, background, alpha, radius=4)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        r = min(x1 - x0, y1 - y0) * 0.29
+        arc = [(cx + r * math.cos(a), cy + r * math.sin(a))
+               for a in np.linspace(-0.8, 4.1, 32)]
+        self.line(arc, ink, 2.0)
+        tip = arc[-1]
+        self.poly([tip, (tip[0] + r * 0.7, tip[1] - r * 0.15),
+                   (tip[0] + r * 0.15, tip[1] + r * 0.65)], ink)
+        self.items.append(Item("replay_tag", box, False))
+
     def _xy(self, points: list[Point]) -> np.ndarray:
         return np.rint(np.asarray(points, float) * self.s * 16).astype(np.int32)
 

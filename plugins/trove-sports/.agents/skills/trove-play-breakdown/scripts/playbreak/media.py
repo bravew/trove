@@ -210,6 +210,8 @@ class FrameSource:
 
     Reads sequentially and restarts the pipe on a backward or long forward jump. The seek lands
     half a frame early so the first frame out is exactly frame i under accurate seeking.
+    Frames pass through untouched: a constant-rate output would re-time the half-frame offset
+    and can emit the first frame twice, shifting every later frame of that pipe by one.
     """
 
     def __init__(self, path: str, hwaccel: str | None = None, cache: int = 6):
@@ -229,7 +231,7 @@ class FrameSource:
         self.close()
         ss = max(0.0, (i - 0.5) / self.fps)
         cmd = ["ffmpeg", "-v", "error", *decode_args(self.hw), "-ss", f"{ss:.6f}", "-i", self.path,
-               "-an", "-sn", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+               "-an", "-sn", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=self.bytes * 2)
         self.pos = i - 1
 

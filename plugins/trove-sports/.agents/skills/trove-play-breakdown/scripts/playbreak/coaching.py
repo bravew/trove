@@ -196,6 +196,8 @@ def _select(proj: Project, source_fps: float, need_voice: bool) -> tuple[list[di
         for key in ("optional", "hold"):
             if not isinstance(spec.get(key, False), bool):
                 raise ConfigError(f"segments[{i}].{key} must be true or false")
+    if not budget:
+        return specs, _timeline(proj, specs, source_fps, need_voice), []
     chosen = {i for i, spec in enumerate(specs) if not spec.get("optional")}
     if not chosen:
         raise ConfigError("segments: at least one segment must be required")
@@ -238,6 +240,8 @@ def _fill(proj: Project, specs: list[dict], segs: list[Segment], dropped: list[d
           source_fps: float, need_voice: bool) -> tuple[list[dict], list[Segment], int]:
     """Make up unused frames on a frozen picture, keeping the requested duration exact."""
     budget, fps = proj.portrait.frames, proj.portrait.fps
+    if not budget:
+        return specs, segs, 0
     spare = budget - _frames(proj, segs)
     if not spare:
         return specs, segs, 0
@@ -358,7 +362,7 @@ def plan(proj: Project, source_fps: float, *, need_voice: bool = True) -> Plan:
     warnings: list[str] = []
     clips, cues = _voice_clips(proj, segs, takes, warnings)
     checklist, observation = _close(proj, segs)
-    fps, frames = proj.portrait.fps, proj.portrait.frames
+    fps, frames = proj.portrait.fps, proj.portrait.frames or _frames(proj, segs)
     rows = []
     for seg in segs:
         first, end = _bounds(proj, seg)

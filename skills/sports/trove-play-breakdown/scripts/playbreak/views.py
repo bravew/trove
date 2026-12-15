@@ -26,7 +26,7 @@ from PIL import Image
 
 from .captions import Cue
 from .config import CLOSING, ConfigError, Project, coach_size, resolve_font
-from .layout import PH, PW, Box, Color, Item, Point, Sheet, _unicode, audit, load_masks, overlap
+from .layout import PH, PW, Box, Color, Item, Point, Sheet, _unicode, audit, inside, load_masks, overlap
 from .panes import Crop
 from .portrait import Evidence, Event, Frame, Observation
 from .render import _legible, _readable
@@ -59,9 +59,9 @@ Metres = tuple[float, float, float]
 
 @dataclass(frozen=True)
 class Layout:
-    """Design canvas and pane boxes. Portrait stacks footage over analysis; horizontal splits them."""
+    """Design canvas and pane boxes for one segment's presentation."""
     width: int
-    height: int
+    height: float
     footage: Box
     strip: Box
     header: Box
@@ -84,6 +84,7 @@ class Layout:
     checklist_bottom: float
     band: Box
     kind: str = "portrait"
+    presentation: str = "split"
 
 
 PORTRAIT_LAYOUT = Layout(
@@ -133,12 +134,44 @@ def _piecewise(points: Sequence[tuple[float, float]]):
     return f
 
 
-def layout_for(kind: str, width: int, height: int) -> Layout:
+def _broadcast_layout(height: float, presentation: str) -> Layout:
+    base = HORIZONTAL_LAYOUT
+    w, h = base.width, height
+    if presentation == "footage":
+        empty = (0, 0, 0, 0)
+        return replace(base, height=h, presentation=presentation, footage=(0, 0, w, h),
+                       strip=(40, h - 96, w - 40, h - 36), header=empty, analysis=empty, band=empty,
+                       footage_left=40, footage_right=w - 40,
+                       caption_base=h - 120, caption_positions=(h - 120, h - 170, h - 230))
+    # The inset preserves a 16:9 camera view. Extra height goes to the board and the notes card.
+    edge, left, right = 32, 1344, w - 32
+    inset_bottom = edge + (right - left) * 9 / 16
+    panel = (edge, edge, left - 24, h - 144)
+    x0, y0, x1, y1 = panel
+    title_top = inset_bottom + 14
+    return replace(base, height=h, presentation=presentation,
+                   footage=(left, edge, right, inset_bottom),
+                   strip=(left, title_top, right, title_top + 56), header=(left, title_top + 56, right, h - edge),
+                   analysis=panel, band=(left, title_top, right, h - edge),
+                   caption_base=h - 28, caption_positions=(h - 28,),
+                   column_left=left + 22, column_right=right - 22,
+                   footage_left=left + 22, footage_right=right - 22,
+                   analysis_left=x0 + 30, analysis_right=x1 - 30, analysis_bottom=y1 - 30,
+                   labels=(x0 + 102, y0 + 96, x1 - 102, y1 - 96),
+                   canvas=(x0 + 16, y0 + 24, x1 - 16, y1 - 24),
+                   camera_box=(x0 + 48, y0 + 66, x1 - 48, y1 - 36),
+                   minimap_box=(x0 + 40, y0 + 0.72 * (y1 - y0), x1 - 40, y1 - 16),
+                   checklist_top=y0 + 16, checklist_bottom=y0 + 0.72 * (y1 - y0) - 8)
+
+
+def layout_for(kind: str, width: int, height: int, presentation: str = "split") -> Layout:
     """Pane geometry for an output size. Design width is fixed per layout; design height follows
     the aspect ratio, and each region (footage, title bands, analysis) is re-proportioned rather
     than stretched, so text sizes and line weights stay constant across sizes."""
     if kind == "horizontal":
         base = HORIZONTAL_LAYOUT
+        if presentation != "split":
+            return _broadcast_layout(base.width * height / width, presentation)
         dw = base.width
         dh = round(dw * height / width)
         bands = base.height - base.strip[1]  # Strip and header keep their height.
@@ -461,9 +494,15 @@ class Composer:
         self.fonts = {k: resolve_font(v) for k, v in proj.theme.get("fonts", {}).items()}
         self.fonts["headline"] = self.fonts.get("headline") or self.fonts.get("display")
         self.fonts["caption"] = self.fonts.get("caption") or self.fonts["headline"]
-        kind = getattr(proj.portrait, "layout", "portrait")
-        self.L = layout_for(kind, *coach_size(proj.portrait.size, kind))
-        path = proj.portrait.masks
+        kind = self.settings.layout
+        size = coach_size(self.settings.size, kind)
+        base = layout_for(kind, *size)
+        broadcast = self.settings.presentation == "broadcast"
+        modes = {mode: layout_for(kind, *size, mode) for mode in ("footage", "analysis")} if broadcast else {}
+        modes["split"] = base
+        self.layouts: dict[int, Layout] = {}
+        self.L = base
+        path = self.settings.masks
         self.masks = (() if self.L.kind == "horizontal"
                       else load_masks(proj.portrait.platforms, proj.path(path) if path else None,
                                       (self.L.width, self.L.height)))
@@ -477,8 +516,23 @@ class Composer:
         self.times: dict[tuple[int, str], float] = {}
         self.shots: list[Shot] = [None] * len(plan)
         self.crops: list[tuple[Point, Point, float, float]] = [None] * len(plan)
-        for _, run in groupby(plan, key=lambda f: (f.segment.index, self._shot(f.source))):
-            self._prepare(list(run))
+        for (index, _), run in groupby(plan, key=lambda f: (f.segment.index, self._shot(f.source))):
+            frames = list(run)
+            if index not in self.layouts:
+                seg = frames[0].segment
+                default = "footage" if seg.type == "live" or seg.spec["pane"]["view"] == "detail" else "analysis"
+                mode = seg.spec.get("presentation", default) if broadcast else "split"
+                if not isinstance(mode, str) or mode not in modes:
+                    raise ConfigError(f"segments[{index}].presentation must be footage, analysis or split")
+                self.layouts[index] = modes[mode]
+            self.L = self.layout_at(frames[0])
+            self._prepare(frames)
+        if plan:
+            self.L = self.layout_at(plan[0])
+
+    def layout_at(self, frame: Frame) -> Layout:
+        """The crop and analysis geometry for this frame, regardless of draw order."""
+        return self.layouts[frame.segment.index]
 
     @staticmethod
     def _palette(colors: dict) -> dict[str, Color]:
@@ -631,8 +685,9 @@ class Composer:
         return self.settings.fallback, "no_depth"
 
     def _prepare(self, run: list[Frame]) -> None:
-        view, reason = self._resolve(run)
         first, spec = run[0], run[0].segment.spec
+        L = self.L
+        view, reason = (spec["pane"]["view"], "") if L.presentation == "footage" else self._resolve(run)
         self._resolve_cues(first.segment)
         pane = spec["pane"]
         blank = np.empty((self.native[1], self.native[0], 0))
@@ -642,12 +697,17 @@ class Composer:
         point = self.evidence.point
 
         fzoom = float(spec.get("footage_zoom", 1.0))
-        L = self.L
         top = Crop.cover(blank, (int(L.footage[2] - L.footage[0]), int(L.footage[3] - L.footage[1])), zoom=fzoom)
         targets = [[p for p in (point("ball", f.source),
                                 point("subjects", f.source, subject)) if p] for f in run]
         wide = ([tuple(spec["crop"])] * len(run) if spec.get("crop")
                 else aim(targets, (top.width * 0.84, top.height * 0.84), middle, window))
+        if L.presentation == "footage":
+            shot = Shot(view, reason, "", None, (0, 0, 0), None, start=first.index)
+            for f, center in zip(run, wide):
+                self.crops[f.index] = (center, center, fzoom, fzoom)
+                self.shots[f.index] = shot
+            return
 
         zoom = float(pane.get("zoom", 2.2))
         zoom_end = float(pane.get("zoom_end", zoom))
@@ -779,7 +839,7 @@ class Composer:
         wide, close, fzoom, zoom = self.crops[frame.index]
         blank = np.empty((self.native[1], self.native[0], 0))
         size = (int(pane[2] - pane[0]), int(pane[3] - pane[1]))
-        return (Crop.cover(blank, size, wide, fzoom) if pane == self.L.footage
+        return (Crop.cover(blank, size, wide, fzoom) if pane == self.layout_at(frame).footage
                 else Crop.cover(blank, size, close, zoom))
 
     @staticmethod
@@ -821,7 +881,7 @@ class Composer:
 
     def draw(self, frame: Frame, native: np.ndarray, size: tuple[int, int]) -> Image.Image:
         w, h = size
-        L = self.L
+        L = self.L = self.layout_at(frame)
         s = w / L.width
         shot = self.shots[frame.index]
         accent = self._beat_accent(frame, shot)
@@ -835,8 +895,25 @@ class Composer:
         else:
             sheet.safe = (0, 0, L.width, L.height)
             sheet.keepout = []
-        self._paste(pixels, native, self._crop(frame, L.footage), L.footage, s)
-        self._footage_overlays(sheet, frame, shot)
+        if L.presentation == "analysis":
+            self._broadcast_analysis(sheet, frame, shot, native, accent)
+        else:
+            # A downscaled preview can round its height by a pixel; a replay still fills it.
+            dest = (0, 0, L.width, h / s) if L.presentation == "footage" else L.footage
+            self._paste(pixels, native, self._crop(frame, L.footage), dest, s)
+            self._footage_overlays(sheet, frame, shot)
+            if L.presentation == "footage":
+                self._lower_third(sheet, frame, accent)
+            else:
+                self._split_view(sheet, frame, shot, native, accent)
+        self._caption(sheet, frame)
+        image = sheet.finish()
+        self._record(frame, sheet)
+        return image
+
+    def _split_view(self, sheet: Sheet, frame: Frame, shot: Shot, native: np.ndarray, accent: Color) -> None:
+        L = self.L
+        pixels, s = sheet.a, sheet.s
         # Titles first, so labels in the view avoid them; their band is restored over any overflow.
         self._strip(sheet, frame, shot, accent)
         if shot.view != "checklist" or L.kind == "horizontal":
@@ -846,26 +923,50 @@ class Composer:
         bx0, by0, bx1, by1 = (round(v * s) for v in L.band)
         titles = pixels[by0:by1, bx0:bx1].copy()
         ax0, ay0, ax1, ay1 = (round(v * s) for v in L.analysis)
-        if shot.view == "detail":
-            self._paste(pixels, native, self._crop(frame, L.analysis), L.analysis, s)
-            sheet.gradient_v((L.analysis[0], L.analysis[1], L.analysis[2], L.analysis[1] + 90),
-                             (4, 8, 18), 0.45, 0.0)
-        else:
-            pixels[ay0:ay1, ax0:ax1] = self._backdrop(ax1 - ax0, ay1 - ay0, self.pal["pane"])
         # A board zoomed on the action may run past its pane. Full-width portrait panes lose
         # that overflow at the frame edge; a side column must not paint over the footage.
         beside = L.analysis[0] > 0 or L.analysis[2] < L.width
         outside = pixels.copy() if beside else None
-        getattr(self, f"_{shot.view}")(sheet, frame, shot)
+        self._draw_view(sheet, frame, shot, native)
         if outside is not None:
             inside = pixels[ay0:ay1, ax0:ax1].copy()
             pixels[:] = outside
             pixels[ay0:ay1, ax0:ax1] = inside
         pixels[by0:by1, bx0:bx1] = titles
-        self._caption(sheet, frame)
-        image = sheet.finish()
-        self._record(frame, sheet)
-        return image
+
+    def _draw_view(self, sheet: Sheet, frame: Frame, shot: Shot, native: np.ndarray) -> None:
+        box, s = self.L.analysis, sheet.s
+        if shot.view == "detail":
+            self._paste(sheet.a, native, self._crop(frame, box), box, s)
+            sheet.gradient_v((box[0], box[1], box[2], box[1] + 90), (4, 8, 18), 0.45, 0.0)
+        else:
+            x0, y0, x1, y1 = (round(v * s) for v in box)
+            sheet.a[y0:y1, x0:x1] = self._backdrop(x1 - x0, y1 - y0, self.pal["pane"])
+        getattr(self, f"_{shot.view}")(sheet, frame, shot)
+
+    def _broadcast_analysis(self, sheet: Sheet, frame: Frame, shot: Shot,
+                            native: np.ndarray, accent: Color) -> None:
+        L = self.L
+        panel = Sheet(sheet.a, self.fonts, L.width, L.height)
+        panel.safe = L.analysis
+        self._draw_view(panel, frame, shot, native)
+        x0, y0, x1, y1 = (round(v * sheet.s) for v in L.analysis)
+        # Mask both the geometry and the deferred type to the board, not just the court pixels.
+        rendered = np.asarray(panel.finish())
+        sheet.a[:] = self.pal["pane"]
+        sheet.a[y0:y1, x0:x1] = rendered[y0:y1, x0:x1]
+        for item in panel.items:
+            if inside(item.box, L.analysis):
+                sheet.items.append(item)
+            elif item.critical:
+                self._problem(frame, "outside analysis pane", item.name, "", True)
+        sheet.contacts.extend(panel.contacts)
+        sheet.outline(L.analysis, self.pal["line"], 1.5, 0, 0.36)
+        crop = self._crop(frame, L.footage)
+        self._paste(sheet.a, native, crop, L.footage, sheet.s)
+        sheet.contacts.extend(c for box in self._action(frame.source)
+                              if (c := self._clip_pane(self._to_design(crop, L.footage, box), L.footage)))
+        self._analysis_card(sheet, frame, shot, accent)
 
     @staticmethod
     def _paste(pixels: np.ndarray, native: np.ndarray, crop: Crop, pane: Box, s: float) -> None:
@@ -969,15 +1070,12 @@ class Composer:
                 lit = (mark, len(badge_text), self.pal["focus"]) if mark >= 0 else None
                 sheet.note("badge", badge_text, [(fl, badge_y)], 38, 360, self.colors["text"], role="headline",
                            fill=self.pal["strip"], pad=11, minimum=24, critical=False, shadow=True, radius=8,
-                           fill_alpha=0.93, accent_bar=self.pal["focus"], lit=lit)
-        tag = self.ui("replay") + ("  ·  " + self.ui("ai_voice") if self._synthetic() else "")
-        tag_box = (fr - 300, tag_y, fr, tag_y + 44)
-        if _clear_of(ball_pt, tag_box, 48.0) and not any(overlap(tag_box, c) for c in contacts):
-            self._chip(sheet, "replay_tag", tag, [(fr, tag_y)], self.colors["text"], size=24, align="right",
-                       filled=False, critical=False)
-
-    def _synthetic(self) -> bool:
-        return self.settings.narration and str(self.proj.voice.get("provider", "edge")) != "file"
+                           fill_alpha=0.64, accent_bar=self.pal["focus"], lit=lit)
+        # Replay status is a quiet symbol, independent of who or what voiced the commentary.
+        tag_box = (fr - 48, tag_y, fr, tag_y + 40)
+        if (frame.segment.type != "live" and _clear_of(ball_pt, tag_box, 48.0)
+                and not any(overlap(tag_box, c) for c in contacts)):
+            sheet.replay_icon(tag_box, self.colors["text"], self.pal["strip"])
 
     def _focus_tag(self, sheet: Sheet, frame: Frame, at: Point, body_h: float, ball: Point | None,
                    contacts: list[Box]) -> None:
@@ -1076,9 +1174,10 @@ class Composer:
                 lit = (at, at + len(match_w), self.pal["lit"])
             at += len(match_w)
         L = self.L
-        cx = (L.footage_left + L.footage_right) / 2
-        positions = [(cx, y) for y in L.caption_positions]
-        width = L.footage_right - L.footage_left
+        left, right = ((L.analysis_left, L.analysis_right) if L.presentation == "analysis"
+                       else (L.footage_left, L.footage_right))
+        positions = [((left + right) / 2, y) for y in L.caption_positions]
+        width = right - left
         # Broadcast subtitle scale: legible on a phone without competing with the picture.
         for size in CAPTION_SIZES:
             placed = sheet.note("caption", text, positions, size, width, self.pal["caption"],
@@ -1087,6 +1186,80 @@ class Composer:
             if placed is not None:
                 break
 
+    def _view_label(self, frame: Frame, shot: Shot) -> str:
+        spec = frame.segment.spec
+        beat = spec.get("beat")
+        titles = {"board": "tactical_view", "flight": "flight_view", "detail": "detail_view",
+                  "drill": "drill_view", "checklist": "checklist_title"}
+        return spec["pane"].get("title") or self.ui(f"beat_{beat}" if beat in CLOSING else titles[shot.view])
+
+    def _chapter(self, frame: Frame) -> str | None:
+        title = frame.segment.spec.get("chapter")
+        return title.strip() if isinstance(title, str) and self._local(frame) < 2.0 else None
+
+    def _lower_third(self, sheet: Sheet, frame: Frame, accent: Color) -> None:
+        """Compact title and source clock without replacing any of the native picture."""
+        left, top, right, bottom = self.L.strip
+        spec = frame.segment.spec
+        pane, beat = spec["pane"], spec.get("beat")
+        label = f"beat_{beat}" if beat in CLOSING else ("live" if frame.segment.type == "live" else "replay")
+        title = pane.get("title") or pane.get("subtitle") or self.ui(label)
+        ink = self.pal["caption"]
+        plate = dict(role="headline", fill=self.colors["dark"], fill_alpha=0.76, pad=9, radius=5,
+                     shadow=True, anchor="bottom", optional=True)
+        sheet.note("title", title, [(left, bottom), (left, top - 8)], 32, 700, ink,
+                   minimum=22, accent_bar=accent, **plate)
+        sheet.note("clock", f"{self.ui('clip')}  {frame.seconds:05.2f} s", [(right, bottom), (right, top - 8)],
+                   26, 260, ink, minimum=20, align="right", **plate)
+        if chapter := self._chapter(frame):
+            slide = _smoothstep(self._local(frame) / 0.32)
+            sheet.note("chapter", chapter, [(left, 40 + 30 * (1 - slide)), (right - 720, 40)],
+                       44, 680, ink, minimum=26, lines=2, role="headline", fill=self.colors["dark"],
+                       pad=13, radius=6, fill_alpha=0.78, shadow=True, accent_bar=accent, optional=True)
+        callout = pane.get("callout")
+        if callout:
+            self._chip(sheet, "callout", callout, [(left, top - 142), (right - 560, top - 142)],
+                       accent, size=28, critical=False)
+
+    def _analysis_card(self, sheet: Sheet, frame: Frame, shot: Shot, accent: Color) -> None:
+        """An inset clock, headline, and explanation, all beside (never over) the board."""
+        L = self.L
+        left, right = L.column_left, L.column_right
+        top = L.strip[1]
+        sheet.rect(L.strip, self.pal["strip"])
+        sheet.rect(L.header, self.pal["ink"])
+        sheet.rect((L.header[0], L.header[1], L.header[0] + 5, L.header[3]), accent)
+        clock = sheet.note("clock", f"{frame.seconds:05.2f} s", [(right, top + 10)], 29, 150,
+                           _legible(accent, self.pal["strip"], self.colors["text"]),
+                           role="display", minimum=20, align="right")
+        sheet.note("state", self._state(frame), [(left, top + 15)], 22, clock[0] - left - 16,
+                   self.colors["text"], role="headline", minimum=16)
+        spec, phase = frame.segment.spec, self._phase(frame)
+        beat, pane = spec.get("beat"), spec["pane"]
+        kind = shot.reason or ("practice" if beat == "drill" else "recommendation" if beat in CLOSING else
+                               "estimated" if shot.view in ("board", "flight") else "")
+        y = L.header[1] + 24
+        if kind:
+            label = sheet.note("tag", self.ui(kind), [(left, y)], 22, right - left,
+                               _legible(accent, self.pal["ink"], self.colors["text"]), role="headline", minimum=16)
+            y = label[3] + 10
+        title = phase["label"] if phase else self._view_label(frame, shot)
+        chapter = self._chapter(frame)
+        head = sheet.note("chapter" if chapter else "title", chapter or title, [(left, y)], 44, right - left,
+                          self.colors["text"], role="headline", lines=2, minimum=27)
+        y = head[3] + 14
+        note = (phase.get("note") if phase else None) or spec.get("instruction") or pane.get("subtitle")
+        if note and note != (chapter or title):
+            body = sheet.note("explanation", note, [(left, y)], 31, right - left, self.colors["text"],
+                              role="text", lines=3, minimum=21)
+            y = body[3] + 18
+        ball = self.evidence.point("flight", frame.source) if shot.view == "flight" else None
+        if ball:
+            at = float(self.court.get("divider_at", self.length / 2))
+            meters = f"X {ball[1]:.1f} m    Y {abs(ball[0] - at):.1f} m    Z {ball[2]:.1f} m"
+            sheet.note("telemetry", meters, [(left, y)], 27, right - left,
+                       _legible(accent, self.pal["ink"], self.colors["text"]), role="display", minimum=20)
+
     def _strip(self, sheet: Sheet, frame: Frame, shot: Shot, accent: Color) -> None:
         """Segment divider: what this beat is, and where the clip clock stands."""
         L = self.L
@@ -1094,11 +1267,7 @@ class Composer:
         k = (strip[3] - strip[1]) / 84.0
         sheet.rect(strip, self.pal["strip"])
         sheet.rect((strip[0], strip[1], strip[0] + 12, strip[3]), accent)
-        pane = frame.segment.spec["pane"]
-        beat = frame.segment.spec.get("beat")
-        titles = {"board": "tactical_view", "flight": "flight_view", "detail": "detail_view",
-                  "drill": "drill_view", "checklist": "checklist_title"}
-        label = pane.get("title") or self.ui(f"beat_{beat}" if beat in CLOSING else titles[shot.view])
+        label = self._view_label(frame, shot)
         clock = sheet.note("clock", f"{frame.seconds:05.2f} s", [(L.column_right, strip[1] + 14 * k)],
                            max(28, round(48 * k)), 220, accent, role="display",
                            align="right", minimum=24, critical=False)

@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
@@ -78,6 +79,34 @@ class PortraitRender(unittest.TestCase):
                     self.assertEqual((read_pane(upper, 1), read_pane(lower, 1.25)), (expected, expected), k)
             finally:
                 reader.close()
+
+    def test_forward_reads_after_a_seek_return_the_requested_frame(self) -> None:
+        # A seek lands half a frame early. With an audio track in the file, a constant-rate pipe
+        # re-timed that offset and emitted the first frame twice, so frame(s) followed by
+        # frame(s + k) returned frame s + k - 1.
+        path = self.project.path('build', 'with-audio.mp4')
+        path.parent.mkdir(exist_ok=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=96x54:r=60000/1001',
+                        '-f', 'lavfi', '-i', 'sine=r=48000', '-frames:v', '120', '-t', '2', '-c:v', 'libx264',
+                        '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-video_track_timescale', '60000',
+                        str(path)], check=True)
+        sequential = media.FrameSource(str(path))
+        sequential.strict = True
+        try:
+            expected = [sequential.frame(i).copy() for i in range(100)]
+        finally:
+            sequential.close()
+        failures = []
+        for start in range(1, 13):
+            reader = media.FrameSource(str(path))
+            reader.strict = True
+            try:
+                for i in (start, start + 1, start + 40):
+                    if not np.array_equal(reader.frame(i), expected[i]):
+                        failures.append((start, i))
+            finally:
+                reader.close()
+        self.assertEqual(failures, [])
 
     def test_smooth_curve_keeps_panes_in_sync(self) -> None:
         p = Project(self.project.root)

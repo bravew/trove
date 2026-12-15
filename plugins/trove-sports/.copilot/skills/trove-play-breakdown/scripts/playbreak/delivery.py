@@ -45,6 +45,12 @@ def storyboard(proj: Project) -> None:
         if ('freeze' in seg and any(k in seg for k in ('time', 'src_start', 'speed'))
                 or 'time' in seg and any(k in seg for k in ('src_start', 'speed'))):
             raise ConfigError(f'{key}.time: choose freeze, time, or src_start with speed')
+        if 'presentation' in seg:
+            if (proj.portrait.presentation != 'broadcast'
+                    or seg['presentation'] not in ('footage', 'analysis', 'split')):
+                raise ConfigError(f'{key}.presentation needs broadcast mode and footage, analysis or split')
+        if 'chapter' in seg and (not isinstance(seg['chapter'], str) or not seg['chapter'].strip()):
+            raise ConfigError(f'{key}.chapter must be nonempty text')
         pane = seg.get('pane')
         if not isinstance(pane, dict) or pane.get('view') not in ('board', 'flight', 'detail', 'drill', 'checklist'):
             raise ConfigError(f'{key}.pane.view must be board, flight, detail, drill or checklist')

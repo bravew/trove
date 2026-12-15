@@ -197,6 +197,7 @@ class Portrait:
     badge: str | None = None
     layout: str = 'portrait'
     footage_trail: str = 'fade'
+    presentation: str = 'split'
 
     @classmethod
     def parse(cls, spec: dict) -> Portrait | None:
@@ -215,6 +216,9 @@ class Portrait:
         p = spec.get('portrait')
         if not isinstance(p, dict) or type(p.get('version')) is not int or p['version'] != 1:
             raise ConfigError('portrait.version must be 1')
+        presentation = output.get('presentation', 'split')
+        if presentation not in ('split', 'broadcast') or (presentation == 'broadcast' and layout != 'horizontal'):
+            raise ConfigError('output.presentation must be split, or broadcast with horizontal layout')
         frames = cls._budget(p, output, fps)
         platforms = p.get('platforms', ['reels', 'linkedin'])
         if (not isinstance(platforms, list) or not platforms or any(v not in ('reels', 'linkedin') for v in platforms)
@@ -259,7 +263,7 @@ class Portrait:
                 raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
         return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
                    p.get('approved', False), p.get('srt', True), delivery.get('narration', True),
-                   jerseys, teams, badge.strip() if badge else None, layout, footage_trail)
+                   jerseys, teams, badge.strip() if badge else None, layout, footage_trail, presentation)
 
     @staticmethod
     def _format(output: dict, layout: str = 'portrait') -> tuple[str, Fraction]:
@@ -281,6 +285,10 @@ class Portrait:
     @staticmethod
     def _budget(p: dict, output: dict, fps: Fraction) -> int:
         frames = p.get('frames')
+        if frames is None and output.get('presentation') == 'broadcast':
+            if 'duration' in output:
+                raise ConfigError('broadcast duration follows segments; use portrait.frames for an exact budget')
+            return 0  # Resolved from the authored segments and measured takes by coaching.plan.
         if type(frames) is not int or frames < 1:
             raise ConfigError('portrait.frames must be a positive integer')
         if 'duration' in output:
