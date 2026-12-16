@@ -348,14 +348,14 @@ sources:
       - id: trove-docs-sync-audit
         upstream_path: skills/docs-sync-audit
         local_path: skills/review/trove-docs-sync-audit
-        base_sha: 7568a482ce2df38f8965ab5336a3220db796a4ba
-        base_tree_digest: sha256:18436e1a71d392b99e6e67506e23989f0b1316bbc7200ea5020502bc8089d16e
-        local_tree_digest: sha256:ac77f718a1ce3f8d37c1c877774926b22df1ffcde6106a6285ba74e25955da57
+        base_sha: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
+        base_tree_digest: sha256:525c9e22656f3493d54fa693ad67a4ded3e5c8dc12ab45c232bb9a19999bf5c8
+        local_tree_digest: sha256:6a76a1cb900fe4118133b76d6dad12c162b31207f6c1a76e1da046905c02d864
         patch_digest: sha256:33ea1e99bb85328dcb44b3eeee4ea87e1c6d429aebec6d0d0c4dfa520292ea14
-        checked_sha: 7568a482ce2df38f8965ab5336a3220db796a4ba
-        checked_at: "2026-09-09T00:00:00Z"
+        checked_sha: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
+        checked_at: "2026-12-16T03:14:19Z"
         candidate_sha: null
-        imported_at: "2026-09-09T00:00:00Z"
+        imported_at: "2026-12-16T03:14:19Z"
         include:
           - SKILL.md
           - scripts/**
