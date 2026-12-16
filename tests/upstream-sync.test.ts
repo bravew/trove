@@ -9,6 +9,7 @@ import YAML from "yaml";
 import { maintainedSkills } from "../scripts/lib/eval-structure";
 import {
   checkOffline,
+  checkOnline,
   digestTree,
   renderMarkdown,
   rewriteLockFields,
@@ -1425,6 +1426,29 @@ describe("one-artifact updater", () => {
       expect(runGit(fixture.root, ["status", "--porcelain"])).toBe(before);
       expect(fs.readFileSync(path.join(fixture.root, "skills/coding/trove-example/references/a.md"), "utf8"))
         .toContain("local override");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  test.each([
+    ["add", "update-available"],
+    ["edit", "update-available"],
+    ["delete", "conflict"],
+    ["rename", "conflict"],
+    ["conflict", "conflict"],
+    ["license", "license-changed"],
+    ["oversize", "validation-failed"],
+  ] as const)("check mode reports %s as update mode would decide it", (change, conclusion) => {
+    const fixture = createUpdateFixture(change);
+    try {
+      const before = runGit(fixture.root, ["status", "--porcelain"]);
+      const report = checkOnline(fixture.root, fixture.manifest);
+      const artifact = report.artifacts.find((entry) => entry.artifact === "trove-example");
+      expect(artifact?.conclusion).toBe(conclusion);
+      if (change === "conflict") expect(artifact?.patch.candidate).toBe("conflict");
+      if (change === "edit") expect(artifact?.patch.candidate).toBe("applied");
+      expect(runGit(fixture.root, ["status", "--porcelain"])).toBe(before);
     } finally {
       fixture.cleanup();
     }
