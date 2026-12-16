@@ -364,6 +364,26 @@ def find_asr_command(extra_venvs: list[Path] | None = None) -> tuple[str, str] |
     return None
 
 
+def cached_mlx_whisper_model() -> str | None:
+    """Return the repo id of a cached mlx-community Whisper model, if any."""
+    hf_hub = get_shared_paths()["hf_hub_dir"]
+    if not hf_hub.exists():
+        return None
+    for entry in sorted(hf_hub.glob("models--mlx-community--whisper-*")):
+        if any(entry.glob("snapshots/*")):
+            return entry.name[len("models--") :].replace("--", "/", 1)
+    return None
+
+
+def cached_openai_whisper_model() -> str | None:
+    """Return the name of a cached openai-whisper checkpoint (e.g. 'small'), if any."""
+    cache = get_shared_paths()["whisper_cache"]
+    if not cache.exists():
+        return None
+    checkpoints = sorted(cache.glob("*.pt"))
+    return checkpoints[0].stem if checkpoints else None
+
+
 def transcribe_with_local_asr(audio_path: Path, language: str, extra_venvs: list[Path] | None) -> str:
     """Transcribe a short reference clip using an existing local ASR CLI."""
     found = find_asr_command(extra_venvs=extra_venvs)
@@ -380,19 +400,32 @@ def transcribe_with_local_asr(audio_path: Path, language: str, extra_venvs: list
     with tempfile.TemporaryDirectory(prefix="asr_ref_") as tmp:
         tmp_dir = Path(tmp)
         if kind in ("mlx_whisper", "whisper"):
-            subprocess.run(
-                [
-                    bin_path,
-                    str(audio_path),
-                    "--language",
-                    language,
-                    "--output-format",
-                    "txt",
-                    "--output-dir",
-                    str(tmp_dir),
-                ],
-                check=True,
-            )
+            # mlx_whisper spells its flags with hyphens; openai-whisper uses underscores.
+            sep = "-" if kind == "mlx_whisper" else "_"
+            cmd = [
+                bin_path,
+                str(audio_path),
+                "--language",
+                language,
+                f"--output{sep}format",
+                "txt",
+                f"--output{sep}dir",
+                str(tmp_dir),
+            ]
+            # Both CLIs silently download their default model when none is cached;
+            # use an already-cached model or stop at the consent gate.
+            if kind == "mlx_whisper":
+                cached, cache_dir = cached_mlx_whisper_model(), get_shared_paths()["hf_hub_dir"]
+            else:
+                cached, cache_dir = cached_openai_whisper_model(), get_shared_paths()["whisper_cache"]
+            if not cached:
+                raise RuntimeError(
+                    f"{kind} is installed but no Whisper model is cached under {cache_dir}. "
+                    "Ask the user for consent before it downloads one, or pass --ref-text with the "
+                    "verified verbatim transcript."
+                )
+            cmd.extend(["--model", cached])
+            subprocess.run(cmd, check=True)
             txt_files = list(tmp_dir.glob("*.txt"))
             if not txt_files:
                 raise RuntimeError(f"{kind} produced no transcript file")
@@ -544,6 +577,13 @@ def run_synthesize(args: argparse.Namespace) -> int:
     if engine != CHATTERBOX_TTS_ENGINE and not ref_text:
         raise ValueError(f"Profile '{slug}' has empty ref_text in {prof_json}")
 
+    if not args.consent_confirmed:
+        raise PermissionError(
+            f"{engine} clones the voice in profile '{slug}'. Confirm the speaker has given permission "
+            "to clone their voice, then re-run with --consent-confirmed. Without consent, use a "
+            "user-recorded voiceover instead."
+        )
+
     extra_venvs = [Path(p) for p in (args.extra_venv or [])]
     tts_python = resolve_tts_python(engine, args.python, extra_venvs)
 
@@ -595,6 +635,8 @@ def run_synthesize(args: argparse.Namespace) -> int:
             str(args.steps),
             "--seed",
             str(args.seed),
+            "--max-fit-speed",
+            str(args.max_fit_speed),
         ]
 
     proc = subprocess.run(cmd, env=env, check=False)
@@ -653,7 +695,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_synth.add_argument("--extra-venv", action="append", help="Additional venv directory containing TTS packages")
     p_synth.add_argument("--model", help="Override TTS model ID")
     p_synth.add_argument("--speed", type=float, default=1.0, help="Generation speed for f5-tts-mlx (default 1.0)")
-    p_synth.add_argument("--max-fit-speed", type=float, default=1.28, help="Max cue atempo fit factor for chatterbox-turbo (default 1.28)")
+    p_synth.add_argument("--max-fit-speed", type=float, default=1.28, help="Max cue atempo fit factor (default 1.28)")
+    p_synth.add_argument(
+        "--consent-confirmed",
+        action="store_true",
+        help="Required: confirms the speaker gave permission to clone their voice",
+    )
     p_synth.add_argument("--steps", type=int, default=8, help="ODE steps for f5-tts-mlx (default 8)")
     p_synth.add_argument("--seed", type=int, default=42, help="Random seed for f5-tts-mlx (default 42)")
 

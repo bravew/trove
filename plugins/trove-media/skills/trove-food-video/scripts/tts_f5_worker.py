@@ -114,6 +114,12 @@ def main() -> int:
     parser.add_argument(
         "--seed", type=int, default=42, help="Base random seed (default 42)"
     )
+    parser.add_argument(
+        "--max-fit-speed",
+        type=float,
+        default=1.28,
+        help="Maximum atempo factor if a cue exceeds maxDurationSec (default 1.28)",
+    )
     args = parser.parse_args()
 
     cues = json.loads(Path(args.cues).read_text(encoding="utf-8"))
@@ -188,7 +194,7 @@ def main() -> int:
             max_dur = float(cue.get("maxDurationSec", 0) or 0)
             filters = ["aformat=sample_rates=48000:channel_layouts=stereo"]
             if max_dur > 0 and dur > max_dur:
-                fit_speed = min(1.22, dur / max_dur)
+                fit_speed = min(args.max_fit_speed, dur / max_dur)
                 filters.append(f"atempo={fit_speed:.4f}")
                 print(
                     f"  [fit] {cue['id']}: {dur:.2f}s -> {dur / fit_speed:.2f}s "

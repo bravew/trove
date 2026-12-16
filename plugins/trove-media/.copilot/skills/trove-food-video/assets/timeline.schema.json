@@ -73,7 +73,7 @@
           },
           "splitStack": {
             "type": "object",
-            "description": "Optional 2-panel vertical stack crop from wide footage for 9:16 finales",
+            "description": "Optional 2-panel vertical stack crop from wide footage for 9:16 finales. Each crop box is stretched to fill its panel, so keep (w * sourceWidth) / (h * sourceHeight) equal to the panel aspect (width / ((height - dividerHeight) / 2)): about 0.635 for 16:9 source in a 1080x1920 frame, e.g. w 0.5 with h 0.787. Ignored when heroPhoto is set.",
             "required": ["top", "bottom"],
             "properties": {
               "top": { "$ref": "#/$defs/cropBox" },
@@ -85,7 +85,7 @@
           },
           "heroPhoto": {
             "type": "object",
-            "description": "Animated still-photo hero reveal with spring zoom, shake, arrow, sparkles & tilted badge",
+            "description": "Animated still-photo hero reveal with spring zoom, shake, arrow, sparkles & tilted badge. Laid out for 1080x1920 (9:16) only; takes precedence over splitStack, cropX and punchIn.",
             "properties": {
               "badge": { "type": "string" },
               "accent": { "type": "string" },

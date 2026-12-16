@@ -89,8 +89,10 @@ Each speaker directory stores everything required for repeatable zero-shot dubbi
      --engine chatterbox-turbo \
      --cues dub/narration_cues.json \
      --duration 141.0 \
-     --out dub/yifei_dub_16x9.wav
+     --out dub/yifei_dub_16x9.wav \
+     --consent-confirmed
    ```
+   - Both engines clone a real speaker, so `synthesize` refuses to run without `--consent-confirmed`. Pass it only after the speaker has given permission to clone their voice; otherwise use a user-recorded voiceover.
    - *Apple Silicon runtime note*: MLX-based TTS (`chatterbox-turbo` / `f5-tts-mlx`) requires Metal GPU access when synthesizing audio, whereas `voice_dub.py check`, `list-profiles`, and `save-profile` (with `--ref-text`) run anywhere.
 
 ---

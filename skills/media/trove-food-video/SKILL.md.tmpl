@@ -87,7 +87,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/probe_media.py" \
   --detect-video-speech
 ```
 
-Inspect `work/sheets/` via `read_file` to select hero reveals, map dub beats against visual cuts, and plan per-clip `cropX` / `cropXEnd` / `splitStack` framing for 9:16.
+Open the PNGs in `work/sheets/` to select hero reveals, map dub beats against visual cuts, and plan per-clip `cropX` / `cropXEnd` / `splitStack` framing for 9:16.
 
 ## Stage 2: Editorial Timeline (`timeline.json`)
 
@@ -102,7 +102,7 @@ Read [references/broll-and-motion-guide.md](references/broll-and-motion-guide.md
 ## Stage 4: Voice Dubbing, BGM & `-14 LUFS` Mix
 
 Read [references/audio-dub-and-music-guide.md](references/audio-dub-and-music-guide.md).
-1. Run `voice_dub.py check` first; when cloning voiceover (with speaker permission), pass `--engine chatterbox-turbo` for natural native-English narration even from accented samples, or `--engine f5-tts-mlx`. Save newly extracted voices with `voice_dub.py save-profile`.
+1. Run `voice_dub.py check` first. Voice cloning needs the speaker's permission: `voice_dub.py synthesize` refuses to run without `--consent-confirmed`, so pass it only once the user confirms that permission. When cloning, pass `--engine chatterbox-turbo` for natural native-English narration even from accented samples, or `--engine f5-tts-mlx`. Save newly extracted voices with `voice_dub.py save-profile`.
 2. Generate custom instrumental BGM if needed with `scripts/generate_bgm.py --style teen-pop`.
 3. Mix dub + preserved `150 Hz`-highpassed kitchen foley + audible BGM (`--bgm-gain -7.5 --duck-threshold 0.05 --duck-ratio 2.6`), scheduling `--music-drops` and `--foley-boosts` on crunch/sizzle reveals at `-14 LUFS`:
    ```bash
@@ -115,12 +115,12 @@ Read [references/audio-dub-and-music-guide.md](references/audio-dub-and-music-gu
 
 Immediately before the first render, state once that Remotion is free for individuals and small teams while companies may need a paid license ([Remotion license](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)).
 
-1. Copy `${CLAUDE_SKILL_DIR}/assets/remotion-template/` into `<project>/remotion/`, install packages (`npm install`), sync timelines into `remotion/src/` (`timeline_16x9.json`, `timeline_9x16.json`), and place assets in `remotion/public/`.
+1. Copy `${CLAUDE_SKILL_DIR}/assets/remotion-template/` into `<project>/remotion/`, install packages (`npm install`), overwrite `remotion/src/timeline_16x9.json` and `remotion/src/timeline_9x16.json` with the project timelines (`FoodVideo16x9` and `FoodShort9x16` each read their own file), and place assets in `remotion/public/`.
 2. **Bundle once, inspect stills, then render**:
    ```bash
    cd remotion && npx remotion bundle --out-dir build
    npx remotion still build FoodVideo16x9 ../work/stills/16x9_title.png --frame=200
    npx remotion still build FoodShort9x16 ../work/stills/9x16_title.png --frame=55
    ```
-   Verify Frame 0, sway peaks, Title Card, mid-process overlays, and End Card via `read_file` for contrast, zero text wrapping/overlap, and accurate `brandColor` / logo visibility.
+   Verify Frame 0, sway peaks, Title Card, mid-process overlays, and End Card stills for contrast, zero text wrapping/overlap, and accurate `brandColor` / logo visibility.
 3. Render final masters with `npx remotion render build <FoodVideo16x9|FoodShort9x16> ... --concurrency=4`, verify streams with `ffprobe` (`h264`, `aac` `48000 Hz` stereo) and `loudnorm` (`-14.0 LUFS`, `<= -1.0 dBTP`), run `trove-video-review` when available, and remove `remotion/build`.

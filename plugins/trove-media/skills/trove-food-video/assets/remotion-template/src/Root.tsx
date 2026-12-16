@@ -1,42 +1,26 @@
 import React from "react";
 import { Composition } from "remotion";
 import { FoodVideo } from "./FoodVideo";
-// For dual-aspect deliverables, replace timelineData with separate timeline_16x9.json & timeline_9x16.json imports.
-import timelineData from "./timeline.example.json";
+import timeline16x9 from "./timeline_16x9.json";
+import timeline9x16 from "./timeline_9x16.json";
+import { calculateTimelineFrames } from "./timing";
 import { FoodTimeline } from "./types";
 
-const defaultTimeline = timelineData as FoodTimeline;
-
-const calculateTimelineFrames = (timeline: FoodTimeline): number => {
-  const fps = timeline.meta.fps || 30;
-  let total = 0;
-  timeline.clips.forEach((clip, idx) => {
-    total += Math.max(1, Math.round(clip.duration * fps));
-    const kind = idx === 0 ? "none" : clip.transitionIn ?? "none";
-    if (kind !== "none") {
-      const overlap = Math.max(
-        1,
-        Math.round((clip.transitionDuration ?? 0.3) * fps)
-      );
-      total -= overlap;
-    }
-  });
-  return Math.max(1, total);
-};
+// Each composition reads its own timeline; overwrite these two JSON files per project.
+const landscapeTimeline = timeline16x9 as FoodTimeline;
+const verticalTimeline = timeline9x16 as FoodTimeline;
 
 export const RemotionRoot: React.FC = () => {
-  const fps = defaultTimeline.meta.fps || 30;
-
   return (
     <>
       <Composition
         id="FoodVideo16x9"
         component={FoodVideo}
-        durationInFrames={calculateTimelineFrames(defaultTimeline)}
-        fps={fps}
+        durationInFrames={calculateTimelineFrames(landscapeTimeline)}
+        fps={landscapeTimeline.meta.fps || 30}
         width={1920}
         height={1080}
-        defaultProps={{ timeline: defaultTimeline }}
+        defaultProps={{ timeline: landscapeTimeline }}
         calculateMetadata={({ props }) => ({
           fps: props.timeline.meta.fps || 30,
           durationInFrames: calculateTimelineFrames(props.timeline),
@@ -45,11 +29,11 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="FoodShort9x16"
         component={FoodVideo}
-        durationInFrames={calculateTimelineFrames(defaultTimeline)}
-        fps={fps}
+        durationInFrames={calculateTimelineFrames(verticalTimeline)}
+        fps={verticalTimeline.meta.fps || 30}
         width={1080}
         height={1920}
-        defaultProps={{ timeline: defaultTimeline }}
+        defaultProps={{ timeline: verticalTimeline }}
         calculateMetadata={({ props }) => ({
           fps: props.timeline.meta.fps || 30,
           durationInFrames: calculateTimelineFrames(props.timeline),

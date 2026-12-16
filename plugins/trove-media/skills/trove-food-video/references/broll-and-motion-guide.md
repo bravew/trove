@@ -36,7 +36,7 @@ If the user has `gemini-api` (Veo) or `kling-ai` installed, generate `4–6s` 16
 
 ### Path B: Local `image-generator` + `render_ken_burns.py` (Zero Extra Plugins)
 1. Invoke the built-in `image-generator` subagent to create a high-resolution `16:9` (or `9:16`) photorealistic culinary still saved to `broll_generated/<name>.png`.
-   - Always inspect the generated image with `read_file` to verify the recipe toppings, posture, face rules, and framing before proceeding.
+   - Always open and inspect the generated image to verify the recipe toppings, posture, face rules, and framing before proceeding.
 2. Animate the still into smooth, warm video using [scripts/render_ken_burns.py](../scripts/render_ken_burns.py):
    ```bash
    python3 ${CLAUDE_SKILL_DIR}/scripts/render_ken_burns.py \

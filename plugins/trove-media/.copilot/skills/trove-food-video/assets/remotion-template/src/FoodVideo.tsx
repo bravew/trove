@@ -21,6 +21,7 @@ import { HeroPhotoReveal } from "./components/HeroPhotoReveal";
 import { IngredientCallout } from "./components/IngredientCallout";
 import { TitleCard } from "./components/TitleCard";
 import { PALETTE } from "./theme";
+import { transitionInFrames } from "./timing";
 import { CropBox, FoodTimeline, TimelineClip, TransitionKind } from "./types";
 
 const renderStackPanel = (
@@ -238,12 +239,11 @@ export const FoodVideo: React.FC<{ timeline: FoodTimeline }> = ({
       <TransitionSeries>
         {timeline.clips.map((clip, idx) => {
           const clipFrames = toFrames(clip.duration);
-          const transKind: TransitionKind =
-            idx === 0 ? "none" : clip.transitionIn ?? "none";
-          const transFrames =
-            transKind === "none"
-              ? 0
-              : Math.max(1, Math.round((clip.transitionDuration ?? 0.3) * fps));
+          const { kind: transKind, frames: transFrames } = transitionInFrames(
+            timeline,
+            idx,
+            fps
+          );
 
           return (
             <React.Fragment key={clip.id}>
