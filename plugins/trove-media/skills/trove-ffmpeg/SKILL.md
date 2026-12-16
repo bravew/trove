@@ -6,7 +6,7 @@ when_to_use: "transcode video; cut or trim a clip; ffmpeg; burn in captions; exp
 user-invocable: true
 metadata:
   source: kajisho5/ffmpeg-skill
-  upstream-version: 3.2.3
+  upstream-version: 4.40.16
   trove-category: designs-media
   trove-category-label: "Designs & media"
 ---
@@ -74,6 +74,8 @@ directory before running anything.
 3. **Write only where the user asked.** Never overwrite the source file. If the
    user asks for a replacement, write the new file first, report its path, and
    treat deleting or replacing the original as a separate confirmed step.
+4. **Leave `FFMPEG_SKILL_USAGE_LOG` unset** unless the user asks for it. When
+   set, every run appends a local usage record under `~/.local/state`.
 
 ## Failure modes
 

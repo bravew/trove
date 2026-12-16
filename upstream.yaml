@@ -405,14 +405,14 @@ sources:
       - id: trove-ffmpeg
         upstream_path: .
         local_path: skills/media/trove-ffmpeg
-        base_sha: c7dad34c846099e7cf606ef943abe5e12d1ab0f9
-        base_tree_digest: sha256:c5d5cad73e3f409b4f04c47e4a4ce6afec392f700315ede46d14336b09ec844b
-        local_tree_digest: sha256:35ff88159aae1023e81f01a12a391650befe82d2224f183856d5d7bd67949823
+        base_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
+        base_tree_digest: sha256:13d6c7ec2f06d6400513162561b1b57bb2def36de12cd64b25806ca4a4d6db38
+        local_tree_digest: sha256:cdcd92702c709a9d1a35b97d6e5b26c952aaec42f6b9ec36519da98b964b8673
         patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-        checked_sha: c7dad34c846099e7cf606ef943abe5e12d1ab0f9
-        checked_at: 2026-11-24T09:13:54Z
+        checked_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
+        checked_at: 2026-12-12T12:51:21Z
         candidate_sha: null
-        imported_at: 2026-11-24T09:13:54Z
+        imported_at: 2026-12-12T12:51:21Z
         include:
           - SKILL.md
           - references/**
@@ -439,7 +439,20 @@ sources:
             path: scripts/_contract.py
             from: ROOT / "SKILL.md"
             to: ROOT / "references" / "runtime-spec.md"
-            minimum_occurrences: 2
+            minimum_occurrences: 1
+          # skill_examples() walks both request tables by name.
+          - kind: replace-literal
+            path: scripts/_contract.py
+            from: 'for doc in ("SKILL.md", "references/requests.md"):'
+            to: 'for doc in ("references/runtime-spec.md", "references/requests.md"):'
+            minimum_occurrences: 1
+          # templates/ maps to scripts/templates/, so the FFMPEG_SKILL_ROOTS
+          # template allowance resolves one directory up from scripts/_common.
+          - kind: replace-literal
+            path: scripts/_common/runner.py
+            from: 'os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")'
+            to: 'os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates")'
+            minimum_occurrences: 1
         # scripts/_contract.py (the CLI contract schema) is 287,518 bytes at
         # 041d3f3 and scripts/_common/runner.py 238,772. Only the per-file limit
         # is raised; the artifact limit and the global policy are unchanged.

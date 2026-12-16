@@ -39,9 +39,9 @@ import sys
 from pathlib import Path
 
 from _platforms import PLATFORMS, PLATFORM_CHOICES, resolve as resolve_platform
-from _common.probe import SILENT_PEAK_DBFS, refuse_not_a_still, square_pixels, square_pixels_note
-from _common import still_input_args  # noqa: E402
-from _common import (add_common, apply_common, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
+from _common.probe import SILENT_PEAK_DBFS, refuse_not_a_still, sound_clock, square_pixels, square_pixels_note
+from _common import still_input_args, fps_value  # noqa: E402
+from _common import (add_common, apply_common, refuse_unread, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
                      info, load_brand, pad_filters, probe, rgb_chain_to_bt709, run, STATE, validate_color, video_args, X264_PRESETS,
                      fmt_secs, child_args, run_tool, measured_level_dbfs, sibling_temp)
 from _common import (default_font_file, drawtext_fontfile, input_length, refuse_existing_outputs,
@@ -103,13 +103,15 @@ def _waveform_stills(args, meta: dict, rate: int) -> int:
         out, start, length = row["output"], row["start"], row["window_seconds"]
         label = f"Cut {row['time']:.3f} s  |  Window {length:.3f} s"
         chain = (
-            f"[0:a:{args.audio_stream}]aresample=async=1:first_pts=0,apad,atrim=end_sample={round(length * rate)},"
+            f"[0:a:{args.audio_stream}]{sound_clock(meta, start)},apad,atrim=end_sample={round(length * rate)},"
             f"showwavespic=s={args.width}x{args.height - 32}:split_channels={int(args.split_channels)}:colors={args.color},"
             "format=rgb24,pad=iw:ih+32:0:32:color=black,"
             f"drawbox=x={row['marker_x']}:y=32:w=2:h=ih-32:c=0xFFAA44:t=fill,"
             f"drawtext={face}text='{label}':fontsize=14:fontcolor=white:x=8:y=8[still]"
         )
-        run(ffmpeg_base() + ["-ss", f"{start:.6f}", "-t", f"{length:.6f}", "-i", args.input,
+        # -copyts: an MPEG-TS/PS would otherwise have its sound shifted to start at the seek (#787);
+        # with it the seek is on the file's own clock, which is what sound_clock() shifts back to 0
+        run(ffmpeg_base() + ["-copyts", "-ss", f"{start:.6f}", "-t", f"{length:.6f}", "-i", args.input,
                              "-filter_complex", chain, "-map", "[still]", "-frames:v", "1", "-update", "1", out])
         if not STATE.dry_run:
             video = probe(out, role="output").get("video") or {}
@@ -136,7 +138,7 @@ def main() -> int:
     ap.add_argument("--style", choices=["waveform", "spectrum"], default="waveform", help="waveform (default) or spectrum visualization")
     ap.add_argument("--width", type=int, default=1920, help="output width in px, 2..16384, must be even (default 1920)")
     ap.add_argument("--height", type=int, default=1080, help="output height in px, 2..16384, must be even (default 1080)")
-    ap.add_argument("--fps", type=float, default=25.0, help="output frame rate (default 25)")
+    ap.add_argument("--fps", type=fps_value, default=25.0, help="output frame rate (default 25)")
     ap.add_argument("--color", default="lime", help="--style waveform only: channel colour(s), pipe-separated per channel, e.g. 'lime' or 'cyan|magenta' (default lime)")
     ap.add_argument("--background", default="black", help="background colour (default black)")
     ap.add_argument("--waveform-mode", choices=WAVEFORM_MODES, default="line", help="--style waveform only: how each sample is drawn (default line)")
@@ -217,6 +219,7 @@ def main() -> int:
         die(f"--opacity must be between 0 and 1, got {args.opacity:g}")
     if not 0.0 < args.vis_height <= 1.0:
         die(f"--vis-height must be between 0 and 1, got {args.vis_height:g}")
+    refuse_unread(ap, args, [(d, bool(args.image or args.at), "with --image") for d in ("image_fit", "position", "vis_height", "opacity")])  # --at refuses them by name
     if args.srt and args.text:
         die("--srt and --text exclude each other (both name the cues to burn)")
     # caption.py would refuse a missing cue file too, but only after the visualisation had been
@@ -230,8 +233,6 @@ def main() -> int:
     for token in args.color.split("|"):
         validate_color(token, "--color")
     validate_color(args.background, "--background")
-    if args.fps <= 0:
-        die(f"--fps must be > 0, got {args.fps:g}")
 
     meta = probe(args.input)
     if not meta.get("audio"):

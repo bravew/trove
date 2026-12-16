@@ -271,6 +271,8 @@ describe("trove-ffmpeg contract", () => {
         encoding: "utf8",
         env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
         timeout: 30_000,
+        // The contract JSON passed 1 MiB (spawnSync's default) at 4.40; past it the child is killed.
+        maxBuffer: 16 * 1024 * 1024,
       });
       expect(result.status, result.stderr).toBe(0);
       const report = JSON.parse(result.stdout) as {
@@ -310,14 +312,16 @@ describe("trove-ffmpeg provenance", () => {
     expect(entry?.conclusion).toBe("no-changes");
   });
 
-  test("the sync lock records both transforms and the local-only front", () => {
+  test("the sync lock records the path transforms and the local-only front", () => {
     const manifest = loadUpstreamManifest(ROOT);
     const artifact = manifest.sources.find((entry) => entry.id === "trove-ffmpeg")?.artifacts[0];
     expect(artifact?.transforms.map((transform) => transform.path)).toEqual([
       "scripts/render.py",
       "scripts/_contract.py",
+      "scripts/_contract.py",
+      "scripts/_common/runner.py",
     ]);
-    expect(artifact?.transforms.map((transform) => transform.minimumOccurrences)).toEqual([1, 2]);
+    expect(artifact?.transforms.map((transform) => transform.minimumOccurrences)).toEqual([1, 1, 1, 1]);
     expect(artifact?.localOnly).toContain("SKILL.md.tmpl");
     expect(artifact?.localOnly).toContain("references/LICENSE.md");
   });

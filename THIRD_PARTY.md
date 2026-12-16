@@ -19,23 +19,30 @@ artifact entry in `upstream.yaml` for the selected files and exact revision.
 
 `trove-ffmpeg` in `trove-media` is vendored from
 [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) at
-`c7dad34c846099e7cf606ef943abe5e12d1ab0f9` (3.2.3), under the MIT license.
+`041d3f3a8ef97c76a248ea68db72eff2271f3cf9` (4.40.16), under the MIT license.
 The 3.0 release requires FFmpeg 6.1 or newer and Python 3.10 or newer, and it
 changed the cut defaults; the Trove front states both requirements.
 
 **Trove redistributes upstream code, not only adapted prose.** The selection
 carries upstream's `scripts/` Python engine (42 tools plus shared modules),
-`references/`, and `templates/`, byte-for-byte apart from two recorded
+`references/`, and `templates/`, byte-for-byte apart from four recorded
 `replace-literal` transforms. `references/LICENSE.md` carries the upstream MIT
 notice, and `THIRD_PARTY.md` and `upstream.yaml` record the pinned revision, so
 the notice obligation travels with every host bundle.
 
 Upstream's own `SKILL.md` exceeds the Trove body budget, so it is byte-synced to
 `references/runtime-spec.md` and a Trove-authored `SKILL.md.tmpl` front (kept
-outside the sync lock) points at it. Both transforms exist because the vendored
+outside the sync lock) points at it. The transforms exist because the vendored
 tree relocates `templates/` into `scripts/` and moves the spec under
-`references/`; each transform fails closed if upstream renames the line it
-matches.
+`references/`; each fails closed if upstream renames the line it matches.
+`scripts/_contract.py` (the CLI contract, about 288 KB) is over the manifest's
+256 KiB per-file limit, so this artifact alone raises `maximum_file_bytes` to
+384 KiB.
+
+The engine has an opt-in local usage log (`FFMPEG_SKILL_USAGE_LOG`), off by
+default, that records tool names, option names, and exit status, never paths or
+values, under `~/.local/state/ffmpeg-skill/`. `references/architecture.md`
+mentions upstream's `mcp/server.py`, which is not vendored.
 
 The following upstream directories are deliberately not vendored: `mcp` (a
 contract-derived MCP server, deferred with a path rewrite in plan §5.5), `docs`,
