@@ -155,14 +155,26 @@ def verify(proj: Project, segs: list[Segment], video: Path | None = None, *,
 
 
 # ------------------------------------------------------------------ portrait QA
-def _pcm(path: Path, channels: int) -> np.ndarray:
+AAC_FRAME = 1024
+
+
+def _pcm(path: Path, channels: int, samples: int | None = None) -> np.ndarray:
+    """Decode the first audio stream as float PCM.
+
+    With `samples`, drop up to one AAC frame of trailing encoder padding. FFmpeg before 7 ignores
+    the MP4 end trim, so it decodes the padding of the final frame as extra samples. A short
+    stream, or one longer by a whole frame or more, is returned unchanged so the caller sees it.
+    """
     run = subprocess.run([need("ffmpeg"), "-nostdin", "-v", "error", "-i", str(path),
                           "-map", "0:a:0", "-f", "f32le", "-"], capture_output=True)
     if run.returncode:
         raise ConfigError(f"QA could not decode audio of {path}: {run.stderr.decode(errors='replace').strip()[-400:]}")
     if not run.stdout:
         return np.empty((0, channels), dtype=np.float32)
-    return np.frombuffer(run.stdout, dtype="<f4").reshape(-1, channels)
+    pcm = np.frombuffer(run.stdout, dtype="<f4").reshape(-1, channels)
+    if samples is not None and samples <= pcm.shape[0] < samples + AAC_FRAME:
+        pcm = pcm[:samples]
+    return pcm
 
 
 def _rms(samples: np.ndarray) -> float:
@@ -357,7 +369,7 @@ def verify_portrait(short: Short, video: Path | None = None, *, size: tuple[int,
     audio_report: dict | None = None
     if a is not None:
         channels = max(1, int(a.get("channels") or 2))
-        pcm = _pcm(path, channels)
+        pcm = _pcm(path, channels, expected_samples)
         finite = bool(pcm.size and np.isfinite(pcm).all())
         check("audio_finite", finite, finite, True)
         check("audio_samples", pcm.shape == (expected_samples, 2), list(pcm.shape), [expected_samples, 2])

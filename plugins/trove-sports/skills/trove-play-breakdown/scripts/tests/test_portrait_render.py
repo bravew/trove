@@ -135,7 +135,7 @@ class PortraitRender(unittest.TestCase):
                         f'atrim=end_sample={samples}', '-ac', '2', '-c:a', 'pcm_f32le', str(tone)], check=True)
         cfg = {'target_lufs': -14.0, 'true_peak': -1.0, 'aac_headroom': 1.0}
         mix.master('ffmpeg', ['-i', str(tone)], video, out, cfg, duration)
-        self.assertEqual(qa._pcm(out, 2).shape, (samples, 2))
+        self.assertEqual(qa._pcm(out, 2, samples).shape, (samples, 2))
 
     def test_smooth_curve_keeps_panes_in_sync(self) -> None:
         p = Project(self.project.root)
