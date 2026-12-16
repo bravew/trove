@@ -61,10 +61,18 @@ const patch = (diff.stdout ?? "")
   .replace(/ b\/b\//g, " b/")
   // A deleted file has no b side, so the pass above leaves "b/a/" behind.
   .replace(/ b\/a\//g, " b/");
-const patchPath = path.join(ROOT, artifact.patches[0]!);
-fs.mkdirSync(path.dirname(patchPath), { recursive: true });
-fs.writeFileSync(patchPath, patch);
 fs.rmSync(staging, { recursive: true, force: true });
+if (artifact.patches.length === 0) {
+  // A patch-less artifact must be a pure transform of upstream; a diff means a local edit with no patch to hold it.
+  if (patch) {
+    console.error(`${artifact.id} has no patches, but the local tree differs from the transformed base:\n${patch.slice(0, 2000)}`);
+    process.exit(1);
+  }
+} else {
+  const patchPath = path.join(ROOT, artifact.patches[0]!);
+  fs.mkdirSync(path.dirname(patchPath), { recursive: true });
+  fs.writeFileSync(patchPath, patch);
+}
 
 const local = lockEntries(walkLocal(path.join(ROOT, artifact.localPath)), artifact);
 console.log(`artifact: ${artifact.id}`);
