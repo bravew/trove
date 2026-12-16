@@ -11,6 +11,7 @@ import {
   checkOffline,
   digestTree,
   renderMarkdown,
+  rewriteLockFields,
   isCanonicalArtifactPath,
   lockEntries,
   patchEntries,
@@ -1623,5 +1624,59 @@ describe("upstream workflow policy", () => {
       .workflow_dispatch.inputs;
     expect(inputs.artifact.default).toBe("trove-react-view-transitions");
     expect(inputs.artifact.description?.toLowerCase()).toContain("free-form");
+  });
+});
+
+describe("manifest lock rewrite", () => {
+  const before = [
+    "sources:",
+    "  - id: s",
+    "    artifacts:",
+    "      - id: a",
+    "        base_sha: " + "a".repeat(40),
+    "        base_tree_digest: sha256:" + "0".repeat(64),
+    "        checked_at: \"2026-01-01T00:00:00Z\"",
+    "        candidate_sha: null",
+    "        transforms:",
+    "          - {",
+    "              kind: replace-literal,",
+    "              path: x.md,",
+    "              from: \"a\",",
+    "              to: \"b\"",
+    "            }",
+    "skills:",
+    "  - {",
+    "      local_path: skills/x/y,",
+    "      origin: original",
+    "    }",
+    "",
+  ].join("\n");
+  const base = ["sources", 0, "artifacts", 0] as const;
+
+  test("changes only the lock scalars and keeps multi-line flow maps", () => {
+    const after = rewriteLockFields(before, base, {
+      base_sha: "b".repeat(40),
+      base_tree_digest: "sha256:" + "1".repeat(64),
+      checked_at: "2026-02-02T00:00:00Z",
+      candidate_sha: null,
+    });
+    const changed = after.split("\n").filter((line, index) => line !== before.split("\n")[index]);
+    expect(changed).toEqual([
+      "        base_sha: " + "b".repeat(40),
+      "        base_tree_digest: sha256:" + "1".repeat(64),
+      "        checked_at: \"2026-02-02T00:00:00Z\"",
+    ]);
+    expect(after.split("\n").length).toBe(before.split("\n").length);
+  });
+
+  test("quotes a plain value YAML would read back as a number", () => {
+    const numeric = "1".repeat(20) + "e" + "2".repeat(19);
+    const after = rewriteLockFields(before, base, { base_sha: numeric });
+    expect(after).toContain(`base_sha: "${numeric}"`);
+    expect(YAML.parse(after).sources[0].artifacts[0].base_sha).toBe(numeric);
+  });
+
+  test("refuses a missing lock field instead of restyling the file", () => {
+    expect(() => rewriteLockFields(before, base, { patch_digest: "sha256:" + "2".repeat(64) })).toThrow(/patch_digest/);
   });
 });
