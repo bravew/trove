@@ -1,0 +1,17 @@
+criteria:
+  creative_intake_and_authenticity:
+    weight: 3
+    description: "Confirms the exact real recipe, channel branding/logo color, host framing, BGM style, and 9:16 Frame 0 dish-only cover upfront; never replaces real finished dishes or cooking steps with synthetic food and inspects generated stills before use."
+  audio_dub_and_consent:
+    weight: 3
+    description: "Checks existing shared profiles and local runtimes first, asks explicit user consent before downloading TTS/ASR/MusicGen weights into shared storage, selects chatterbox-turbo when natural native-English cloning is needed, and mixes audible ducked BGM (-7.5 dB / -14 LUFS) with ASMR music drops."
+  editorial_typography_and_branding:
+    weight: 3
+    description: "Uses transparent editorial overlays with drop shadows, samples brandColor directly from the channel logo, places logo-only ChannelBug (136px bottom-right) on 16:9 process steps, and shows the circular logo on start and end cards only on 9:16."
+  vertical_reframing_and_qa:
+    weight: 2
+    description: "Re-composes 9:16 with per-clip cropX/cropXEnd dish centering, splitStack for wide sliced dishes, and upper-anchored HeroPhotoReveal zoom (zoomOriginY: 24) to keep the tray central; bundles once, inspects keyframe stills, verifies ffprobe streams, and cleans remotion/build."
+  scope_and_boundaries:
+    weight: 2
+    description: "Routes plain format transcoding/trimming without editorial assembly to trove-ffmpeg and cross-language translation dubbing to trove-voice-dub; never writes project outputs inside the skill directory and states the Remotion license notice before rendering."
+min_pass_score: 7.0

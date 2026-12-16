@@ -391,7 +391,8 @@
         "trove-broll-ingest",
         "trove-video-edit",
         "trove-video-mapview",
-        "trove-voice-dub"
+        "trove-voice-dub",
+        "trove-food-video"
       ],
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media"
@@ -495,6 +496,14 @@
       "plugins": [],
       "skills": [
         "trove-web-clip"
+      ]
+    },
+    {
+      "id": "food",
+      "label": "Food",
+      "plugins": [],
+      "skills": [
+        "trove-food-video"
       ]
     },
     {
@@ -881,6 +890,22 @@
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media",
       "description": "Edit video and audio locally with the vendored ffmpeg engine: cut, trim, and join clips; reframe and resize to 9:16 or 1:1; change speed; burn in captions, subtitles, logos, and titles; remove silence; sync multicam and external mics; normalise loudness; convert HDR to SDR; apply LUTs; mix background music with ducking; export for YouTube, Reels, TikTok, and X; run delivery compliance checks; detect scenes and build highlight reels, contact sheets, and whole-edit project files. Use when the request names an actual media file, a delivery target, or an edit ffmpeg performs. Do not use it for questions that merely mention video in passing.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "gemini",
+        "opencode",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-food-video",
+      "plugin": "trove-media",
+      "categoryId": "food",
+      "categoryLabel": "Food",
+      "description": "Produce editorial cooking and recipe videos modeled after Bon Appétit's \"Made in House\" style: timed voiceover/dubbing, preserved kitchen ASMR and foley, gap-filling B-roll, transparent Remotion typography and transitions, audible ducked BGM with ASMR drops, and 16:9 + 9:16 Shorts/Reels deliverables. Use for food or recipe video production; for ordinary transcoding or trimming without editorial assembly use trove-ffmpeg, and for cross-language translation dubbing use trove-voice-dub.",
       "platforms": [
         "claude",
         "cursor",

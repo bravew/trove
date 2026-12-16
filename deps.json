@@ -44,6 +44,10 @@
     ],
     "trove-explain": [],
     "trove-ffmpeg": [],
+    "trove-food-video": [
+      "trove-ffmpeg",
+      "trove-video-review"
+    ],
     "trove-game-broadcast": [
       "trove-play-breakdown",
       "trove-video-review",
@@ -197,6 +201,7 @@
     "trove-ffmpeg": [
       "trove-beat-sync",
       "trove-broll-ingest",
+      "trove-food-video",
       "trove-play-breakdown",
       "trove-product-video",
       "trove-take-cut",
@@ -283,6 +288,7 @@
       "trove-tdd"
     ],
     "trove-video-review": [
+      "trove-food-video",
       "trove-game-broadcast",
       "trove-play-breakdown",
       "trove-product-video",
