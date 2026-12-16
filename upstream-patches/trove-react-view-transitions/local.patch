@@ -1,5 +1,5 @@
 diff --git a/SKILL.md.tmpl b/SKILL.md.tmpl
-index 5aba1ad..938dec5 100644
+index 648a51d..a6cb3d6 100644
 --- a/SKILL.md.tmpl
 +++ b/SKILL.md.tmpl
 @@ -1,334 +1,115 @@
@@ -381,7 +381,7 @@ index 5aba1ad..938dec5 100644
 -
 -## Full Compiled Document
 -
--For the complete guide with all reference files expanded: `AGENTS.md`
+-For the complete guide with all reference files expanded: `REFERENCE.md`
 +1. Load `references/implementation.md` and start with the audit. Map every
 +   `<Link>`, router navigation, `<Suspense>` boundary, page component,
 +   persistent element, and shared visual element.

@@ -1,5 +1,5 @@
 diff --git a/SKILL.md.tmpl b/SKILL.md.tmpl
-index 17a064c..15b57dd 100644
+index d3d0b36..df05c12 100644
 --- a/SKILL.md.tmpl
 +++ b/SKILL.md.tmpl
 @@ -1,26 +1,43 @@
@@ -57,7 +57,7 @@ index 17a064c..15b57dd 100644
  
  ## Rule Categories by Priority
  
-@@ -39,113 +57,87 @@ Reference these guidelines when:
+@@ -39,113 +56,87 @@ Reference these guidelines when:
  
  ### 1. Eliminating Waterfalls (CRITICAL)
  
@@ -229,7 +229,7 @@ index 17a064c..15b57dd 100644
 -## Full Compiled Document
 +## Source
  
--For the complete guide with all rules expanded: `AGENTS.md`
+-For the complete guide with all rules expanded: `REFERENCE.md`
 +Upstream: [vercel-labs/agent-skills · react-best-practices](https://github.com/vercel-labs/agent-skills) (MIT). Adapted for the Trove marketplace.
 diff --git a/references/async-api-routes.md b/references/async-api-routes.md
 index 6feda1e..82df0e8 100644

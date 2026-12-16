@@ -17,14 +17,14 @@ sources:
       - id: trove-react-best-practices
         upstream_path: skills/react-best-practices
         local_path: skills/coding/trove-react-best-practices
-        base_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        base_tree_digest: sha256:8fd82d48dc3e8974fbc13d4cd7ea4f49263e145e113cacc75f1ca6bed898f39d
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:f2c64e452e5179195cc060775f03f14fc65a853df0a8d63541ec18180450293a
         local_tree_digest: sha256:a7a0d104153802b02a606e1651127ba91686733864808af8b7992c09294c4493
-        patch_digest: sha256:30a09c1e30acbe96425f70684bbe3b0b515a41c6cbfd7bc7289a9aab070e0240
-        checked_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        checked_at: "2026-08-28T00:00:00Z"
+        patch_digest: sha256:2a15f052caa383113bb4e33b68f9c9c8118dd116bac408cb46ca60233db69f1e
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-08-28T00:00:00Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - rules/**
@@ -47,14 +47,14 @@ sources:
       - id: trove-react-native
         upstream_path: skills/react-native-skills
         local_path: skills/coding/trove-react-native
-        base_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        base_tree_digest: sha256:7e4fa4bde2933d908489410c3ab054c7ec99cd057bf0d812c22bdf0d90d80d17
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:a84d5d975cf7f9c7ed412a1f50ac990fc2e82672a6ddffd672115dfb1609ba2b
         local_tree_digest: sha256:38b99f36a98c524cd3c65a620a011c1f8641295adfe274a2d1e5fef36a2071f4
-        patch_digest: sha256:e5135afb07c4728eeb0ba1a0ff7b60da83a606a3c28e2c70469d6ef4ae5269b7
-        checked_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        checked_at: "2026-08-28T00:00:00Z"
+        patch_digest: sha256:73b59931c3c8f4f67f3c8a998d7c3722818bf642b4e3df11419472b357b80219
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-08-28T00:00:00Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - rules/**
@@ -77,14 +77,14 @@ sources:
       - id: trove-react-view-transitions
         upstream_path: skills/react-view-transitions
         local_path: skills/coding/trove-react-view-transitions
-        base_sha: 1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62
-        base_tree_digest: sha256:8fbfaa8d8ebd6d1f81838907489ac832633b98caab790f50ae245eb78681e337
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:93642c65f66c99e7f91ff1005a0b4114ab809cc03b6c218a105593aa8fc4fc6f
         local_tree_digest: sha256:b7c615829aefeb35abea86b10c39dbf97f7ec3424806a69e5e7f36318e61128a
-        patch_digest: sha256:5ad2cd2c158dc1581d883ebd1a09aba3d63a23befeb463ec0d94b10ae73eebec
-        checked_sha: 1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62
-        checked_at: "2026-10-27T21:40:02Z"
+        patch_digest: sha256:654a622b624b76215d4da39c02ad0aa81e30bbc960fa8b06c9c09c43d6babf7b
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-10-27T21:40:02Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - references/**
