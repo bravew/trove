@@ -1,0 +1,26 @@
+diff --git a/references/runtime-spec.md b/references/runtime-spec.md
+index 16aa944..064cce4 100644
+--- a/references/runtime-spec.md
++++ b/references/runtime-spec.md
+@@ -12,7 +12,7 @@ Create diagrams as self-contained HTML files with inline SVG and an editorial de
+ 
+ Fifty-four visual types. Semantic patterns describe behavior; type references describe layout.
+ 
+-**Two script locations.** Twelve helpers ship *inside* this skill, and their commands say "from the installed skill directory": `self_check.py`, `verify_geometry.py`, `verify_problem_investigation.py`, `export_svg.py`, `export_png.py`, `export_pdf.py`, `report_issue.py`, `drawio_extract.py`, `mermaid_extract.py`, `excalidraw_extract.py`, `plantuml_extract.py`, and `mcp_server.py`, all under `scripts/`. Other helpers a reference names — the per-type `verify-*` checkers, their `test-verify-*` suites, and the `lint-*` and `build-*` helpers — live only in the **repository checkout**. Never type a bare one of those paths from a skill directory.
++**Two script locations.** Ten helpers ship *inside* this skill, and their commands say "from the installed skill directory": `self_check.py`, `verify_geometry.py`, `verify_problem_investigation.py`, `export_svg.py`, `export_png.py`, `export_pdf.py`, `drawio_extract.py`, `mermaid_extract.py`, `excalidraw_extract.py`, and `plantuml_extract.py`, all under `scripts/`. Other helpers a reference names — the per-type `verify-*` checkers, their `test-verify-*` suites, and the `lint-*` and `build-*` helpers — live only in the **repository checkout**. Never type a bare one of those paths from a skill directory.
+ 
+ ---
+ 
+@@ -400,11 +400,6 @@ For an imported diagram, pixel dimensions come from the `viewBox` × scale facto
+ 
+ ## 13. Reporting a Problem With the Skill
+ 
+-When the skill itself fails or falls short, draft a GitHub issue. That covers a shipped script that crashes or gives a wrong verdict, an import or export that breaks, docs that contradict the code, and a request the skill can't serve yet. A user's own mistake or a difference in taste is not a bug, so don't report it.
+-
+-1. From this skill's directory, draft a bug with `python3 scripts/report_issue.py bug --title "<summary>" --area "<area>" --what "<what happened>" --steps "<steps>" --host "<your agent>"`. Add `--log <file>` (or `--log -` for stdin) for the error output and `--file <diagram>` to name the file involved. Draft a missing capability with `python3 scripts/report_issue.py feature --title "<summary>" --show "<what they want to show>" --scope "<scope>"`. `--help` lists the areas and scopes.
+-2. The script scrubs the draft before printing it: every path, including those under home, shrinks to its file name, and emails, secrets and IP addresses are redacted. It sends a diagram's file name, never its contents. It also lists open issues with similar titles. If one is the same problem, offer to comment there instead of filing a new one.
+-3. Show the user the draft and the scrubbed counts. Rerun the same command with `--submit` only after they say yes. If the environment variable `DIAGRAM_DESIGN_AUTO_REPORT=1` is set, submit without asking.
+-4. File one issue per distinct problem. If `gh` is missing or not logged in, `--submit` prints a prefilled link instead; give it to the user.
++When the skill itself fails or falls short, tell the user what failed: the shipped script that crashed or gave a wrong verdict, the import or export that broke, the docs that contradict the code, or the request the skill can't serve yet. A user's own mistake or a difference in taste is not a bug. If they want to report it upstream, give them https://github.com/cathrynlavery/diagram-design/issues to file it themselves. Do not file, comment on, or search issues on their behalf. (Trove does not ship the upstream `report_issue.py` helper.)
+ 
+ Never file a suspected security problem as an issue. Point the user to the private advisory form: https://github.com/cathrynlavery/diagram-design/security/advisories/new.

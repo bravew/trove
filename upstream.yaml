@@ -471,14 +471,14 @@ sources:
       - id: trove-diagram-design
         upstream_path: skills/diagram-design
         local_path: skills/design/trove-diagram-design
-        base_sha: 67dbb00176980741a909c84c124f86ef91bbf546
-        base_tree_digest: sha256:b74b7a70b17f0fd8e8473d4e18420249f5f773996aa8b589414949fed9b442fd
-        local_tree_digest: sha256:f324d4221a558f244a85da4f9fd82853d37ef67689fba8dba1621ebfc22d5c16
-        patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-        checked_sha: 67dbb00176980741a909c84c124f86ef91bbf546
-        checked_at: 2026-11-25T00:32:58Z
+        base_sha: f2013f5efdaedc65706aaf4fecedce7687c1223e
+        base_tree_digest: sha256:6bf1d1a01ad4a0f15630454c7c1d906660863ea74d8301584dd229bf936848f7
+        local_tree_digest: sha256:3d2b89b91a8c1f48bf37b351ed1eac7abc8dc5ab8417147ef9c00aaff0d00abb
+        patch_digest: sha256:71ee94d21638502a4b315d825882d82b87bac7659112c27f4130430c3b2e6bf8
+        checked_sha: f2013f5efdaedc65706aaf4fecedce7687c1223e
+        checked_at: 2026-12-16T00:51:16Z
         candidate_sha: null
-        imported_at: 2026-11-25T00:32:58Z
+        imported_at: 2026-12-16T00:51:16Z
         include:
           - SKILL.md
           - references/**
@@ -496,10 +496,16 @@ sources:
           - mcp/**
           - AGENTS.md
           - CLAUDE.md
+          # Not vendored: an MCP server (runs outside the skill, writes beside any
+          # .html path) and a GitHub issue filer whose prose allowed submitting
+          # without asking. See the diagram-design local.patch.
+          - scripts/mcp_server.py
+          - scripts/report_issue.py
         path_map:
           SKILL.md: references/runtime-spec.md
         transforms: []
-        patches: []
+        patches:
+          - upstream-patches/trove-diagram-design/local.patch
         local_only:
           - SKILL.md.tmpl
           - references/LICENSE.md
