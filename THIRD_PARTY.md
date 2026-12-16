@@ -47,13 +47,14 @@ them.
 
 `trove-diagram-design` in `trove-design` is vendored from
 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)
-at `67dbb00176980741a909c84c124f86ef91bbf546` (2.6), under the MIT license.
+at `f2013f5efdaedc65706aaf4fecedce7687c1223e` (2.6), under the MIT license.
 
 **Trove redistributes upstream code, not only adapted prose.** The selection
-carries upstream's `references/`, its eight Python `scripts/`
-(self-check, geometry verifier, SVG and PNG export, and the draw.io, Mermaid,
-Excalidraw, and PlantUML extractors), and from `assets/` the five HTML templates
-and `icons.html`, byte-for-byte with no transforms or patches.
+carries upstream's `references/`, ten of its Python `scripts/`
+(self-check, geometry and problem-investigation verifiers, SVG, PNG, and PDF
+export, and the draw.io, Mermaid, Excalidraw, and PlantUML extractors), and from
+`assets/` the five HTML templates and `icons.html`, byte-for-byte except for
+one local patch to `references/runtime-spec.md`.
 `references/LICENSE.md` carries the upstream MIT notice, so the notice
 obligation travels with every host bundle.
 
@@ -66,6 +67,13 @@ Deliberately not vendored: the example gallery (`assets/example-*.html` and
 limit. `upstream.yaml`'s `not_vendored` list records the omission. PNG export
 uses Playwright, an optional external tool that Trove neither ships nor
 installs.
+
+Also excluded: `scripts/mcp_server.py`, an MCP server that writes exports
+beside any HTML path it is given, and `scripts/report_issue.py`, which files
+GitHub issues under the user's `gh` login. The local patch drops both from the
+helper list and replaces the issue-filing procedure, including an environment
+switch that let the agent submit without asking, with an instruction to describe
+the failure and give the user the upstream issues link.
 
 ## pstack principles
 
@@ -85,7 +93,7 @@ in `upstream.yaml`.
 ### trove-pulse
 
 Adapted from [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
-at `7c2e1c2b099b13abd4397910168c4f53e638bb21` (v4.6.0).
+at `736e2ea715d52645f14542f448980166d49d5a05` (v4.10.0).
 Trove vendors `references/` and `scripts/` and authors a wrapper
 `SKILL.md.tmpl` that is local-only (outside the sync lock).
 
@@ -95,6 +103,12 @@ The browser-cookie and Chrome DevTools lanes are excluded:
 them, drops `BROWSER_CDP_URL` from the research keys, and strips the references
 upstream added in `permission_preflight.py`, `doctor.py`, and the runtime spec.
 The cookie modules Trove already shipped are kept.
+
+`scripts/lib/rust_accel.py` can download a prebuilt `last30days-core` binary
+from upstream's GitHub Releases, install it under `~/.local/share/last30days`,
+and run it as a worker. Its only integrity check is a checksum file from the same
+release. The local patch makes the pure-Python engine the default, so nothing is
+downloaded or run unless the user sets `LAST30DAYS_ENGINE=auto` or `rust`.
 
 The vendored tree includes `scripts/lib/vendor/bird-search`, an MIT-licensed
 Node client (`engines.node >= 22`, ~116 KB) used for X/Twitter search. A sync

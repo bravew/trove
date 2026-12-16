@@ -89,6 +89,11 @@ Do not copy those keys into Trove's YAML — a cloned repo or a shared
 - Cookie/browser-profile reading is opt-in. The skill's Decision Gate defaults
   to skip. Leave `LAST30DAYS_TRUST_PROJECT_CONFIG` unset so a cloned repo
   cannot carry config the user did not write.
+- `LAST30DAYS_ENGINE`: leave unset. Trove defaults to the pure-Python engine;
+  `auto` or `rust` lets the skill download and run upstream's native
+  `last30days-core` binary from `~/.local/share/last30days/bin`.
+- `TREG_API_KEY` is a paid gateway (treg.to) that receives queries, Amazon
+  ASINs, and LinkedIn names. Set it only to opt in to those sources.
 - Health check: `python3 ${CLAUDE_SKILL_DIR}/scripts/last30days.py doctor`
   (topic-word `doctor`, no cookies) and `--diagnose`.
 

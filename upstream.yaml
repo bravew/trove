@@ -113,14 +113,14 @@ sources:
       - id: trove-pulse
         upstream_path: skills/last30days
         local_path: skills/research/trove-pulse
-        base_sha: 7c2e1c2b099b13abd4397910168c4f53e638bb21
-        base_tree_digest: sha256:374addd58c78bd8104c4f67a2d348c5db30394aa0c4ccc6569dcc28d3079b0b5
-        local_tree_digest: sha256:6896140df793d2b201109fdb5b8e6c1edb47bbfd298b65e36ae60f734a85564e
-        patch_digest: sha256:da1e746904ec6c8d4682d4cd84acfde4ae45c5550ec44141158a0d63a9a80fd5
-        checked_sha: 7c2e1c2b099b13abd4397910168c4f53e638bb21
-        checked_at: "2026-11-24T19:37:45Z"
+        base_sha: 736e2ea715d52645f14542f448980166d49d5a05
+        base_tree_digest: sha256:06679b205ce75f6aa7b8a47a03eb1e30df4e41a1f5645914550c933511e67c01
+        local_tree_digest: sha256:1d8cb1afc1df661211a30f3e9e53cde38541de5cf7029443d35add41a6cff435
+        patch_digest: sha256:e71a635ba518f7fae049bf17834fa14737903a24f4f37b4764da828e6bcbde20
+        checked_sha: 736e2ea715d52645f14542f448980166d49d5a05
+        checked_at: "2026-12-15T10:56:09Z"
         candidate_sha: null
-        imported_at: "2026-11-24T19:37:45Z"
+        imported_at: "2026-12-15T10:56:09Z"
         include:
           - SKILL.md
           - references/**
@@ -765,6 +765,10 @@ not_vendored:
   # front tells the agent to start from the templates and type references.
   diagram-design:
     - example-gallery
+    # scripts/mcp_server.py and scripts/report_issue.py: see the artifact's
+    # exclude list and THIRD_PARTY.md.
+    - mcp-server
+    - issue-reporter
   awesome-copilot:
     # Reviewed and declined for the pilot. github-actions-hardening declares no
     # `license:` in its SKILL.md frontmatter at the pinned revision, and this

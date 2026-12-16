@@ -52,6 +52,7 @@ PROVIDER_CREDENTIALS = {
     "brightdata": "Bright Data API key",
     "groq": "Groq API key",
     "deepline": "Deepline API key",
+    "treg": "treg API key",
     "hosted_api": "last30days hosted/proxy API key",
     "publish_password": "HTML publish password",
 }
@@ -293,6 +294,10 @@ def build(
             "present": _has_secret(config.get("DEEPLINE_API_KEY")),
             "label": PROVIDER_CREDENTIALS["deepline"],
         },
+        "treg": {
+            "present": _has_secret(config.get("TREG_API_KEY")),
+            "label": PROVIDER_CREDENTIALS["treg"],
+        },
         "hosted_api": {"present": hosted_api_key_present, "label": PROVIDER_CREDENTIALS["hosted_api"]},
         "publish_password": {
             "present": _has_secret(config.get("LAST30DAYS_PUBLISH_PASSWORD")),
@@ -453,6 +458,11 @@ def render_text(preflight: dict[str, Any]) -> str:
         kind = write.get("kind", "file")
         if kind == "engine_cache_on_first_use":
             lines.append(f"- MCP engine cache (first use may initialize it): {write.get('path')}")
+        elif kind == "native_core_on_first_run":
+            lines.append(
+                "- Native Rust core binary (first live run may download from GitHub Releases "
+                f"with SHA-256 verification and execute): {write.get('path')}"
+            )
         elif kind.endswith("_on_save"):
             label = kind.removesuffix("_on_save").replace("_", " ").capitalize()
             lines.append(f"- {label} (if saved): {write.get('path')}")

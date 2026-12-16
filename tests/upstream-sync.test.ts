@@ -124,9 +124,9 @@ describe("upstream manifest boundary", () => {
     const pulse = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse/SKILL.md.tmpl"));
     const spec = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse/references/runtime-spec.md"));
     // The wrapper records the release it was written against. This sync
-    // changed the wrapper, so both now name upstream 4.6.0.
-    expect((pulse.metadata as Record<string, string>)["upstream-version"]).toBe("4.6.0");
-    expect(spec.version).toBe("4.6.0");
+    // changed the wrapper, so both now name upstream 4.10.0.
+    expect((pulse.metadata as Record<string, string>)["upstream-version"]).toBe("4.10.0");
+    expect(spec.version).toBe("4.10.0");
 
     const cn = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse-cn/SKILL.md.tmpl"));
     expect((cn.metadata as Record<string, string>)["upstream-version"]).toBe(cn.version);
@@ -454,6 +454,47 @@ for status in (grok_audit.FAIL, grok_audit.INCONCLUSIVE, grok_audit.PASS):
       expect(run.stdout).toContain("GROK_PASS_BYPASS=True");
     } finally {
       fs.rmSync(output, { recursive: true, force: true });
+    }
+  });
+
+  test("pulse keeps the native core off unless LAST30DAYS_ENGINE opts in", () => {
+    const script = String.raw`
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from lib import rust_accel
+
+def mode(value):
+    if value is None:
+        os.environ.pop("LAST30DAYS_ENGINE", None)
+    else:
+        os.environ["LAST30DAYS_ENGINE"] = value
+    return rust_accel.engine_mode()
+
+modes = {str(v): mode(v) for v in [None, "", "typo", "python", "auto", "rust"]}
+mode(None)
+print(json.dumps({
+    "modes": modes,
+    "would_install": rust_accel.would_auto_install_on_run(),
+    "install_action": rust_accel.install_release_binary()["action"],
+    "available": rust_accel.is_available(),
+}))
+`;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "trove-pulse-home-"));
+    try {
+      const run = spawnSync("python3", ["-I", "-c", script, path.join(ROOT, "skills/research/trove-pulse/scripts")], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH ?? "", HOME: home },
+      });
+      expect(run.status).toBe(0);
+      const seen = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "{}");
+      expect(seen.modes).toEqual({ None: "python", "": "python", typo: "python", python: "python", auto: "auto", rust: "rust" });
+      // No download, install, or worker without an explicit opt-in.
+      expect(seen.would_install).toBe(false);
+      expect(seen.install_action).toBe("disabled");
+      expect(seen.available).toBe(false);
+      expect(fs.existsSync(path.join(home, ".local"))).toBe(false);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
     }
   });
 

@@ -17,7 +17,7 @@ allowed-tools: [Bash, Read, Write, WebSearch, AskUserQuestion]
 license: MIT
 metadata:
   source: mvanhorn/last30days-skill
-  upstream-version: "4.6.0"
+  upstream-version: "4.10.0"
 ---
 
 {{PREAMBLE}}
@@ -36,7 +36,8 @@ Zhihu, Douyin, WeChat, Baidu, and Toutiao, use `/trove-research:trove-pulse-cn`.
   3.12 fallback applies when `uv` is on PATH.
 - Optional: `node` ≥ 22 (X/Twitter via the vendored `bird-search` client).
   Absent: X is skipped.
-- Optional: `yt-dlp` (YouTube transcripts/comments), `digg-pp-cli` (Digg).
+- Optional: `yt-dlp` (YouTube transcripts/comments, podcasts), `digg-pp-cli`
+  (Digg), `news-rss-pp-cli` (News RSS).
   Preflight reports PATH visibility via `shutil.which`, not file existence.
   `$HOME/.local/bin` is a common miss on agent gateways.
 
@@ -83,6 +84,12 @@ These sections of the vendored spec do **not** apply here. Everything else stand
    `LAST30DAYS_AUTO_CAPTURE` unset. The engine can otherwise install a per-turn
    hook into your agent configuration and archive finished briefs from local
    transcripts.
+5. Native Rust core — Trove's local patch makes the pure-Python engine the
+   default, whatever the spec says about local compute. Leave
+   `LAST30DAYS_ENGINE` unset. `auto` or `rust` lets the engine download a
+   `last30days-core` binary from upstream's GitHub Releases into
+   `~/.local/share/last30days/bin` and run it, checked only against a checksum
+   from the same release.
 
 ## Configuration
 
@@ -91,7 +98,9 @@ Precedence: per-run flag > process env > `~/.config/last30days/.env` (mode 0600)
 put these keys in `~/.trove/config.yaml`.
 
 Keyless baseline works. Optional keys worth adding first:
-`SCRAPECREATORS_API_KEY`, then `AUTH_TOKEN`/`CT0` for X.
+`SCRAPECREATORS_API_KEY`, then `AUTH_TOKEN`/`CT0` for X. `TREG_API_KEY` turns on
+a paid gateway (treg.to) that receives queries, Amazon ASINs, and LinkedIn names;
+leave it unset unless the user wants those sources.
 
 Shared with `trove-pulse-cn`: `SCRAPECREATORS_API_KEY` and
 `XIAOHONGSHU_API_BASE`. Each skill reads its own config directory

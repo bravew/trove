@@ -5,7 +5,7 @@ The `grok` CLI (https://x.ai/cli) exposes X search tools natively
 Reaching X through it needs no X account, no browser cookies, and no
 `XAI_API_KEY` — only an installed and signed-in `grok`.
 
-Install: npm i -g @xai-official/grok   (or the installer script at https://x.ai/cli/install.sh)
+Install: npm i -g @xai-official/grok   (see https://docs.grok.com/ for other install options)
 Auth:    grok login
 
 Invocation constraints, all measured, all load-bearing:
@@ -531,7 +531,9 @@ def _fields_from_json_obj(obj: Any) -> Optional[Dict[str, Any]]:
         )
     match = _STATUS_URL_RE.search(url)
     if match:
-        handle = handle or match.group(1)
+        # An /i/status/ URL supplies only the post ID.
+        if not handle and match.group(1).lower() != "i":
+            handle = match.group(1)
         post_id = post_id or match.group(2)
     post_id_s = str(post_id or "").strip()
     if not post_id_s.isdigit():
@@ -1249,12 +1251,13 @@ def search_x(
     ahead of bird in the chain -- silently downgrading a `--deep` run from 60
     posts to 10.
 
-    ``deadline`` is the X chain's shared ``time.monotonic()`` budget (see
-    pipeline's ``X_CHAIN_DEADLINE_SECONDS``): each fan-out call clamps its
-    per-call timeout to the time left, and calls past the deadline are never
-    started, so grok cannot consume the whole chain budget alone. ``cancel``
-    is an optional ``threading.Event`` (the enrichment batch's cooperative
-    cancel): set means not-yet-started fan-out queries are skipped.
+    ``deadline`` is the X chain's shared ``time.monotonic()`` budget (pipeline's
+    ``X_CHAIN_DEADLINE_SECONDS``, or ``LAST30DAYS_X_BUDGET_SECONDS`` when set):
+    each fan-out call clamps its per-call timeout to the time left, and calls
+    past the deadline are never started, so grok cannot consume the whole chain
+    budget alone. ``cancel`` is an optional ``threading.Event`` (the enrichment
+    batch's cooperative cancel): set means not-yet-started fan-out queries are
+    skipped.
 
     Returns {'items': [...]}; 'error' is set only for an actual invocation
     failure. A completed run that found nothing returns an empty list with no
