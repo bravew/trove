@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.16] - 2026-12-16
+
+### What's Changed
+* feat(sports): add synchronized portrait coaching shorts to trove-play-breakdown by @bravew in https://github.com/bravew/trove/pull/93
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.13.1...v2026.12.16
+
 ## [2026.12.13.1] - 2026-12-13
 
 ### What's Changed

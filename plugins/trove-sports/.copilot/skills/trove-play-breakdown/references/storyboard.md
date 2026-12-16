@@ -104,6 +104,17 @@ The default theme uses a 0.5-second stinger. Each segment may override it with
 `transition: {type: stinger, duration: 0.5}`, `flash` or `cut`. Camera pans and zooms ease
 between `view` keys. Inspect motion across both sides of each cut, especially into a freeze.
 
+## Portrait coaching storyboards (`portrait-coach`)
+
+For vertical coaching shorts (`output.profile: portrait-coach`, default
+`1080x1920`, any aspect from 1:1 to 9:21), see [portrait](portrait.md) and adapt
+[the portrait volleyball example](examples/portrait-coaching.yaml) or
+[the no-XYZ basketball variant](examples/portrait-coaching-no-xyz.yaml). Portrait
+segments use `pane` (`board`, `flight`, `detail`, `drill`, `checklist`), `crop`, `event`,
+`earlier`, `optional`/`priority`, `hold`, and closing beats (`outcome`, `team`, `player`,
+`drill`, `cue`) instead of the landscape-only keys (`overlays`, `diagram`, `transition`,
+`view`, `zoom`, `enhance`), which `playbreak check` rejects under `portrait-coach`.
+
 ## Commands
 
 ```bash
@@ -112,13 +123,17 @@ playbreak probe JOB sheet --start 0 --end 24 --step 2
 playbreak probe JOB grid --at 22.4
 playbreak probe JOB zoom --start 21 --end 23 --step 0.1 --center 380 520 --zoom 2
 playbreak check JOB
-playbreak voice JOB                 # --provider say on Mac if Edge is unavailable
+playbreak voice JOB                 # --provider offline | say | sapi | mlx | kokoro | file
 playbreak preview JOB --require-voice
-playbreak render JOB --size 4k --fps 30
+playbreak preview JOB --motion --quality draft   # portrait-coach voiced motion preview (output aspect)
+playbreak render JOB --size 4k --fps 30          # or --size 1080x1920 --fps 30 for portrait-coach
 playbreak mix JOB
-playbreak qa JOB
+playbreak qa JOB                                 # portrait-coach also accepts --preview build/preview.mp4
 ```
 
-`build JOB` runs voice, render, mix and QA. Inspect previews before using it for a long job.
-Default artifacts: `build/video-silent.mp4`, `build/final.mp4`, `qa/report.json` and
-`qa/contact-sheet.jpg`. Custom flags and supported track options are in subcommand help.
+`build JOB` runs voice, render, mix and QA (portrait-coach also accepts `--keep-rejected`).
+Inspect previews before running a full export. Landscape artifacts: `build/video-silent.mp4`,
+`build/final.mp4`, `qa/report.json` and `qa/contact-sheet.jpg`. Portrait-coach adds
+`build/manifest.json`, `build/final.srt`, `build/preview.mp4`, `build/diagnostic-silent.mp4`
+(explicit silent diagnostic only), `qa/preflight.json`, and Reels/LinkedIn masked sheets.
+Custom flags and supported track options are in subcommand `--help`.

@@ -12,6 +12,8 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import yaml
@@ -141,6 +143,197 @@ def resolve_font(candidates: list[str]) -> tuple[str, int] | None:
     return None
 
 
+# Default output sizes; any even size within these aspect limits is laid out to fit.
+DEFAULT_SIZES = {'portrait': '1080x1920', 'horizontal': '1920x1080'}
+# Long side over short side: 1:1 to 9:21 tall for stacked portrait, 5:4 to 21:9 wide for horizontal.
+ASPECT_LIMITS = {'portrait': (1.0, 2.4), 'horizontal': (1.25, 2.4)}
+SIDE_LIMITS = (360, 4096)
+
+
+def coach_size(value: object, layout: str = 'portrait') -> tuple[int, int]:
+    """Width and height of a portrait-coach output size, e.g. '1080x1350' or '2560x1440'."""
+    lo, hi = ASPECT_LIMITS[layout]
+    shape = 'taller than or as tall as it is wide' if layout == 'portrait' else 'wider than it is tall'
+    rule = (f'output.size must be an even WxH from {SIDE_LIMITS[0]} to {SIDE_LIMITS[1]} px, {shape}, '
+            f'with an aspect ratio from {lo:g}:1 to {hi:g}:1 for {layout} layout '
+            f'(default {DEFAULT_SIZES[layout]})')
+    try:
+        w, h = (int(v) for v in str(value).lower().split('x'))
+    except ValueError as exc:
+        raise ConfigError(rule) from exc
+    long, short = (h, w) if layout == 'portrait' else (w, h)
+    if (w % 2 or h % 2 or not all(SIDE_LIMITS[0] <= v <= SIDE_LIMITS[1] for v in (w, h))
+            or not lo <= long / short <= hi):
+        raise ConfigError(rule)
+    return w, h
+
+
+def _tall(value: object) -> bool:
+    try:
+        w, h = (int(v) for v in str(value).lower().split('x'))
+    except ValueError:
+        return False
+    return h > w
+CLOSING = ('team', 'player', 'drill', 'cue')
+
+
+@dataclass(frozen=True)
+class Portrait:
+    size: str
+    fps: Fraction
+    frames: int
+    platforms: tuple[str, ...]
+    evidence: str | None
+    masks: str | None
+    fallback: str
+    focus: str | None
+    names: dict[str, tuple[str, ...]]
+    mentions: int
+    approved: bool
+    srt: bool
+    narration: bool
+    jerseys: dict[str, str] = ()
+    teams: dict[str, str] = ()
+    badge: str | None = None
+    layout: str = 'portrait'
+    footage_trail: str = 'fade'
+    presentation: str = 'split'
+
+    @classmethod
+    def parse(cls, spec: dict) -> Portrait | None:
+        output = spec.get('output') or {}
+        if not isinstance(output, dict):
+            raise ConfigError('output must be a mapping')
+        profile = output.get('profile')
+        if profile is None and 'portrait' not in spec and not _tall(output.get('size')):
+            return None
+        if profile != 'portrait-coach':
+            raise ConfigError('output.profile must be portrait-coach for vertical analysis')
+        layout = output.get('layout', 'portrait')
+        if layout not in ('portrait', 'horizontal'):
+            raise ConfigError('output.layout must be portrait or horizontal')
+        size, fps = cls._format(output, layout)
+        p = spec.get('portrait')
+        if not isinstance(p, dict) or type(p.get('version')) is not int or p['version'] != 1:
+            raise ConfigError('portrait.version must be 1')
+        presentation = output.get('presentation', 'split')
+        if presentation not in ('split', 'broadcast') or (presentation == 'broadcast' and layout != 'horizontal'):
+            raise ConfigError('output.presentation must be split, or broadcast with horizontal layout')
+        frames = cls._budget(p, output, fps)
+        platforms = p.get('platforms', ['reels', 'linkedin'])
+        if (not isinstance(platforms, list) or not platforms or any(v not in ('reels', 'linkedin') for v in platforms)
+                or len(set(platforms)) != len(platforms)):
+            raise ConfigError('portrait.platforms must list reels and/or linkedin once each')
+        evidence, masks = p.get('evidence'), p.get('masks')
+        for value, suffix, message in (
+                (evidence, '.json', 'portrait.evidence must name a local JSON manifest inside the job'),
+                (masks, '.yaml', 'portrait.masks must name a local YAML file inside the job')):
+            if value is not None and (not isinstance(value, str) or Path(value).suffix != suffix
+                                      or Path(value).is_absolute() or '..' in Path(value).parts):
+                raise ConfigError(message)
+        fallback = p.get('fallback', 'board')
+        if fallback not in ('board', 'detail', 'error'):
+            raise ConfigError('portrait.fallback must be board, detail or error')
+        focus, names, mentions = cls._identities(p)
+        jerseys = cls._string_map(p.get('jerseys', {}), 'portrait.jerseys')
+        teams = cls._string_map(p.get('teams', {}), 'portrait.teams', allowed=('home', 'away'))
+        badge = p.get('badge')
+        if badge is not None and (not isinstance(badge, str) or not badge.strip()):
+            raise ConfigError('portrait.badge must be nonempty text')
+        footage_trail = p.get('footage_trail', 'fade')
+        if isinstance(footage_trail, bool):  # YAML 1.1 reads a bare `off` as false.
+            footage_trail = 'fade' if footage_trail else 'off'
+        if footage_trail not in ('fade', 'off'):
+            raise ConfigError('portrait.footage_trail must be fade or off')
+        for field in ('approved', 'srt'):
+            if field in p and not isinstance(p[field], bool):
+                raise ConfigError(f'portrait.{field} must be true or false')
+        delivery = spec.get('delivery', {})
+        if not isinstance(delivery, dict) or not isinstance(delivery.get('narration', True), bool):
+            raise ConfigError('delivery.narration must be true or false')
+        if not isinstance(spec.get('segments', []), list):
+            raise ConfigError('segments must be a list')
+        for i, seg in enumerate(spec.get('segments', [])):
+            path = f'segments[{i}]'
+            if not isinstance(seg, dict):
+                raise ConfigError(f'{path} must be a mapping')
+            if 'event' in seg and (not isinstance(seg['event'], str) or not seg['event'].strip() or not evidence):
+                raise ConfigError(f'{path}.event requires an ID and portrait.evidence')
+            if 'beat' in seg and seg['beat'] not in ('outcome', *CLOSING):
+                raise ConfigError(f'{path}.beat must be outcome, team, player, drill or cue')
+        return cls(size, fps, frames, tuple(platforms), evidence, masks, fallback, focus, names, mentions,
+                   p.get('approved', False), p.get('srt', True), delivery.get('narration', True),
+                   jerseys, teams, badge.strip() if badge else None, layout, footage_trail, presentation)
+
+    @staticmethod
+    def _format(output: dict, layout: str = 'portrait') -> tuple[str, Fraction]:
+        size = str(output.get('size', DEFAULT_SIZES[layout]))
+        coach_size(size, layout)
+        try:
+            fps = Fraction(str(output.get('fps', 30)))
+            if not 1 <= fps <= 120:
+                raise ValueError
+        except (ZeroDivisionError, ValueError) as exc:
+            raise ConfigError('output.fps must be a rate from 1 to 120') from exc
+        if output.get('codec', 'h264') != 'h264':
+            raise ConfigError('output.codec must be h264')
+        if output.get('encoder', 'auto') not in ('auto', 'libx264', 'h264_videotoolbox', 'h264_nvenc',
+                                                 'h264_qsv', 'h264_vaapi'):
+            raise ConfigError('output.encoder must support H.264')
+        return size, fps
+
+    @staticmethod
+    def _budget(p: dict, output: dict, fps: Fraction) -> int:
+        frames = p.get('frames')
+        if frames is None and output.get('presentation') == 'broadcast':
+            if 'duration' in output:
+                raise ConfigError('broadcast duration follows segments; use portrait.frames for an exact budget')
+            return 0  # Resolved from the authored segments and measured takes by coaching.plan.
+        if type(frames) is not int or frames < 1:
+            raise ConfigError('portrait.frames must be a positive integer')
+        if 'duration' in output:
+            try:
+                requested = Fraction(str(output['duration'])) * fps
+            except (ZeroDivisionError, ValueError) as exc:
+                raise ConfigError('output.duration must be seconds') from exc
+            if requested != frames:
+                lower = requested.numerator // requested.denominator
+                raise ConfigError(f'output.duration conflicts with portrait.frames: nearest valid budgets '
+                                  f'{lower} or {lower + int(requested != lower)} frames')
+        return frames
+
+    @staticmethod
+    def _identities(p: dict) -> tuple[str | None, dict[str, tuple[str, ...]], int]:
+        focus = p.get('focus')
+        if focus is not None and (not isinstance(focus, str) or not focus.strip()):
+            raise ConfigError('portrait.focus must be a subject ID')
+        names = p.get('names', {})
+        if not isinstance(names, dict):
+            raise ConfigError('portrait.names must map IDs to lists of aliases')
+        for key, aliases in names.items():
+            if (not isinstance(key, str) or not key or not isinstance(aliases, list) or not aliases
+                    or not all(isinstance(a, str) and a.strip() for a in aliases)):
+                raise ConfigError(f'portrait.names.{key} must list nonempty aliases for a subject ID')
+        mentions = p.get('mentions', 1)
+        if type(mentions) is not int or mentions < 0:
+            raise ConfigError('portrait.mentions must be a nonnegative integer')
+        return focus, {k: tuple(v) for k, v in names.items()}, mentions
+
+    @staticmethod
+    def _string_map(value: object, where: str, *, allowed: tuple[str, ...] = ()) -> dict[str, str]:
+        if not isinstance(value, dict):
+            raise ConfigError(f'{where} must be a mapping of subject IDs to strings')
+        out: dict[str, str] = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k.strip() or not isinstance(v, (str, int)) or not str(v).strip():
+                raise ConfigError(f'{where}.{k} must be a nonempty label')
+            text = str(v).strip()
+            if allowed and text not in allowed:
+                raise ConfigError(f'{where}.{k} must be one of {", ".join(allowed)}')
+            out[k.strip()] = text
+        return out
+
+
 # ------------------------------------------------------------------ project
 class Project:
     """A play-breakdown job directory: project.yaml plus tracks/, vo/, build/, qa/."""
@@ -151,6 +344,7 @@ class Project:
         if not self.file.exists():
             raise ConfigError(f"{self.file} not found. Create it with `playbreak init`.")
         self.spec = read_yaml(self.file)
+        self.portrait = Portrait.parse(self.spec)
         self.base = self.root
         src = self.spec.get("source")
         if not src:

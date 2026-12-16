@@ -1,6 +1,6 @@
 name: badminton
 label: Badminton
-court: {length: 13.4, width: 6.1, divider: net, divider_at: 6.7}
+court: {length: 13.4, width: 6.1, divider: net, divider_at: 6.7, divider_height: 1.524}   # net height at the centre
 lines:
   - [4.72, 0, 4.72, 6.1]                        # short service lines (1.98 m from the net)
   - [8.68, 0, 8.68, 6.1]

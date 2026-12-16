@@ -13,7 +13,7 @@
       "roles": [
         "dev"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-workflow",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -70,7 +70,7 @@
       "roles": [
         "dev"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-dev",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -116,7 +116,7 @@
       "roles": [
         "design"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-design",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -151,7 +151,7 @@
       "roles": [
         "pm"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-product",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -184,7 +184,7 @@
         "dev",
         "devops"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-security",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -217,7 +217,7 @@
       "roles": [
         "devops"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-infra",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -253,7 +253,7 @@
         "pm",
         "dev"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-research",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -290,7 +290,7 @@
         "design",
         "pm"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-doc",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -332,7 +332,7 @@
         "design",
         "pm"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-sports",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -369,7 +369,7 @@
         "design",
         "pm"
       ],
-      "version": "2026.12.13.1",
+      "version": "2026.12.16",
       "source": "./plugins/trove-media",
       "logo": "assets/logo.svg",
       "platforms": [
@@ -1047,7 +1047,7 @@
       "plugin": "trove-sports",
       "categoryId": "sports",
       "categoryLabel": "Sports",
-      "description": "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams. Includes professional templates with configurable colors, fonts, language, voices, and audio. For rallies, possessions, scoring sequences, and technique analysis across ball sports.",
+      "description": "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams — or opt into synchronized vertical coaching shorts (portrait-coach) with stacked footage, tactical/flight/close-up views, captions, and a four-part coaching close. Configurable colors, fonts, language, voices, and audio across ball sports.",
       "platforms": [
         "claude",
         "cursor",
