@@ -262,6 +262,16 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.16.1] - 2026-12-16
+
+### What's Changed
+* feat(trove-media): add trove-food-video editorial cooking video skill by @puccajun-ship-it in https://github.com/bravew/trove/pull/94
+
+### New Contributors
+* @puccajun-ship-it made their first contribution in https://github.com/bravew/trove/pull/94
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.16...v2026.12.16.1
+
 ## [2026.12.16] - 2026-12-16
 
 ### What's Changed
