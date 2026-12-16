@@ -44,3 +44,58 @@ segment. Duck venue sound under voice and use transitions sparingly.
 Final output should have a stable integrated loudness (default -16 LUFS) with headroom.
 Inspect QA's measured loudness/peaks and listen at transitions; silence detection may
 flag an intentional freeze or an unvoiced diagram. Report that distinction explicitly.
+
+## Portrait coaching shorts
+
+These rules apply only with `output.profile: portrait-coach`.
+
+**Script review.** Show the exact narration and get it approved before synthesis. Keep the
+observed `beat: outcome`, then close with `team`, `player`, `drill` (with `reps` and
+`target`) and `cue`. The closing items are recommendations, so word them as advice and
+keep them apart from what the footage shows. Each `instruction` is at most 80 characters
+(40 in unspaced scripts), and the final list stays up for at least three seconds.
+
+**Voice.** Portrait defaults to a brisk reporter read: Edge `rate: +18%`, `say_rate: 205`,
+`windows_rate: 2`, `kokoro_speed: 1.12`, and MLX Qwen3-TTS `instruct` (fast-paced sports
+reporter with short pauses and edge silence trimming). Role settings in the project or theme
+win, `voice.style: neutral` turns the reporter defaults off, `voice.pronounce` maps phonetic
+spellings for TTS only (captions and SRT keep the authored spelling), and an optional
+role `tempo` (`0.85..1.25`) sets synthesis playback speed before budgeting. Supplied files
+keep their own pace. With local MLX, set the role's `takes: 3` (or more) to keep the
+clearest, tightest of several seeded reads (see [offline voice](offline-voice.md)).
+
+**Script style.** Write the whole short as one connected commentary before dividing it
+into segments. Explain how one touch leads to the next, then connect the coaching advice
+to what happened. Use natural sentences with a mix of lengths and brief transitions such
+as "but", "that leaves" and "on the next touch". Avoid a string of isolated calls or spoken
+section labels such as "Team fix" and "Player fix". Read it aloud across each segment
+boundary. Remove filler such as "as you can see" and unsupported judgments. Keep clauses
+short enough for captions, and include the spoken words that drive visual cues.
+
+**Timing.** Every take is reported as `provider` (Edge word boundaries), `supplied` (your
+words file, which must spell the script), `aligned` (offline local `faster-whisper` alignment
+when installed with a local cached Whisper snapshot, giving real word-by-word caption
+highlights on local MLX/Kokoro/system voices), or `estimated`. Estimated takes get phrase
+captions with no word highlight, and their whole audio length is reserved. Editing the
+text, voice settings or audio makes a take stale; run `playbreak voice` again. Supplied
+takes are fingerprinted by content, so the job folder can move.
+
+**Fitting the duration.** `portrait.frames` is exact. Speech is never cut or sped up to
+fit. If it is too long, the error gives the deficit: shorten the script. Mark a whole
+extra segment `optional: true` with an integer `priority` (higher is kept first); it is
+dropped with its audio and captions when it does not fit, and the report lists it. Mark a
+`freeze` segment `hold: true` to absorb unused frames. After a drop, a frozen `cue`
+segment absorbs them by default.
+
+**Names.** `portrait.names` maps subject IDs to aliases. Only the `portrait.focus`
+aliases may appear in narration, on-screen text, captions or SRT, and narration may say
+them `portrait.mentions` times (default 1). A segment that cites an event may name the
+focus player only if that event is confirmed as theirs, except in the closing beats. The
+check reads configured aliases in text. It cannot see names on jerseys, scoreboards or
+burned-in graphics, so review the footage and set `embedded_names: true` on segments that
+need a second look.
+
+**Captions and mix.** Captions and SRT are cut from the retained script. Portrait masters
+to -14 LUFS with a -1 dBTP ceiling and leaves 1 dB of headroom for AAC
+(`audio.target_lufs`, `audio.true_peak`, `audio.aac_headroom`). Listen to the whole mix
+before delivery. A silent diagnostic has no speech, captions, venue sound or effects.

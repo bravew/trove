@@ -1,0 +1,143 @@
+# Fictional portrait-coach volleyball short for schema and pacing demonstration only.
+# Replace every time, track, event and script line with reviewed evidence from the user's clip.
+#
+# To run a complete offline CPU synthetic job with reviewed tracks (no API key or network):
+#   SKILL=/path/to/trove-play-breakdown
+#   uv run --project "$SKILL/scripts" python -m playbreak.fixture /tmp/portrait-demo
+#   uv run --project "$SKILL/scripts" playbreak check /tmp/portrait-demo
+#   uv run --project "$SKILL/scripts" playbreak voice /tmp/portrait-demo
+#   uv run --project "$SKILL/scripts" playbreak preview /tmp/portrait-demo
+#   uv run --project "$SKILL/scripts" playbreak preview /tmp/portrait-demo --motion --quality draft
+#   uv run --project "$SKILL/scripts" playbreak build /tmp/portrait-demo
+#
+# Set portrait.approved: true only after the user reviews and accepts the exact narration script.
+source: source.mp4
+sport: volleyball
+language: en
+theme: broadcast-pro
+output:
+  profile: portrait-coach
+  size: 1080x1920
+  fps: 30
+  encoder: libx264
+  hwaccel: none
+portrait:
+  version: 1
+  frames: 1800
+  platforms: [reels, linkedin]
+  evidence: evidence.json
+  focus: a
+  names:
+    a: [Sam]
+    b: [Jo]
+  mentions: 1
+  fallback: board
+  approved: false
+  srt: true
+audio:
+  whoosh: 0
+  room_tone: 0
+voice:
+  provider: file
+  files:
+    success: {audio: speech/success.wav, words: speech/success.json}
+    outcome: {audio: speech/outcome.wav, words: speech/outcome.json}
+    slow: {audio: speech/slow.wav, words: speech/slow.json}
+    detail: {audio: speech/detail.wav, words: speech/detail.json}
+    freeze: {audio: speech/freeze.wav, words: speech/freeze.json}
+    cut: {audio: speech/cut.wav, words: speech/cut.json}
+    team: {audio: speech/team.wav, words: speech/team.json}
+    player: {audio: speech/player.wav, words: speech/player.json}
+    drill: {audio: speech/drill.wav, words: speech/drill.json}
+    cue: {audio: speech/cue.wav, words: speech/cue.json}
+segments:
+  - id: success
+    type: breakdown
+    duration: 3
+    earlier: true
+    src_start: {frame: 0}
+    speed: 1
+    event: good-touch
+    pane: {view: flight, angle: angled}
+    vo: {at: 0.35, text: 'The touch finds space.'}
+  - id: outcome
+    type: breakdown
+    duration: 3
+    beat: outcome
+    src_start: {frame: 180}
+    speed: 1
+    event: result
+    pane: {view: board}
+    vo: {at: 0.35, text: 'The ball lands inside.'}
+  - id: slow
+    type: breakdown
+    duration: 9
+    optional: true
+    priority: 1
+    src_start: {frame: 180}
+    speed: 0.18
+    event: second-contact
+    pane: {view: board, spacing: [a, b]}
+    vo: {at: 0.35, text: 'Slow it down. The first touch changes where the second player has to move.'}
+  - id: detail
+    type: breakdown
+    duration: 8
+    src_start: {frame: 187}
+    speed: 0.2
+    event: first-contact
+    pane: {view: detail, subject: a, zoom: 2.2}
+    vo: {at: 0.35, text: 'Sam moves early. Watch the hand at the first contact.'}
+  - id: freeze
+    type: breakdown
+    duration: 7
+    freeze: {frame: 216}
+    event: first-contact
+    pane: {view: detail, subject: a, zoom: 2.2}
+    vo: {at: 0.35, text: 'Hold this frame. The ball is at the hand.'}
+  - id: cut
+    type: breakdown
+    duration: 6
+    src_start: {frame: 330}
+    speed: 0.6
+    event: hidden-touch
+    pane: {view: board}
+    vo: {at: 0.35, text: 'The camera cuts. The screen hides who touched the ball.'}
+  - id: team
+    type: breakdown
+    duration: 6
+    beat: team
+    freeze: {frame: 335}
+    event: result
+    instruction: Call early and cover the open lane.
+    pane: {view: board, route: [[8, 4], [11, 5]]}
+    vo: {at: 0.35, text: 'Call early. The second player covers the open lane.'}
+  - id: player
+    type: breakdown
+    duration: 6
+    beat: player
+    freeze: {frame: 216}
+    event: first-contact
+    instruction: Move early and get set.
+    pane: {view: detail, subject: a}
+    vo: {at: 0.35, text: 'Move on the first read. Get set before the ball arrives.'}
+  - id: drill
+    type: breakdown
+    duration: 6
+    beat: drill
+    freeze: {frame: 335}
+    event: result
+    instruction: Mix short and deep feeds.
+    reps: 10
+    target: 8
+    pane: {view: drill, route: [[8, 4], [10, 6]]}
+    vo: {at: 0.35, text: 'Mix short and deep feeds. Aim for eight clean stops in ten.'}
+  - id: cue
+    type: breakdown
+    duration: 6
+    beat: cue
+    hold: true
+    freeze: {frame: 335}
+    event: result
+    instruction: Call early, then get set.
+    pane: {view: checklist}
+    vo: {at: 0.35, text: 'Next game, keep it simple. Call early, then get set.'}

@@ -1022,7 +1022,7 @@
       "plugin": "trove-sports",
       "categoryId": "sports",
       "categoryLabel": "Sports",
-      "description": "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams. Includes professional templates with configurable colors, fonts, language, voices, and audio. For rallies, possessions, scoring sequences, and technique analysis across ball sports.",
+      "description": "Analyse recorded ball-game footage for a player or team and produce a broadcast-style breakdown video with evidence-based commentary, zoomed slow motion, fitted ball trails, animated telestration, and tactical diagrams — or opt into synchronized vertical coaching shorts (portrait-coach) with stacked footage, tactical/flight/close-up views, captions, and a four-part coaching close. Configurable colors, fonts, language, voices, and audio across ball sports.",
       "platforms": [
         "claude",
         "cursor",

@@ -46,3 +46,25 @@ A tactical diagram uses approximate positions unless calibrated. Mark it illustr
 Color-code actual and alternative paths, and state when an arc is an illustration rather
 than a measured flight. Smooth a ball trail separately for each uninterrupted flight;
 never force a pretty curve through a deflection or camera cut.
+
+## Portrait coaching evidence and abstention
+
+When building an opt-in `portrait-coach` short (see [portrait](portrait.md)), start from
+clean original footage and separate observed play from coaching advice:
+
+- **Ledger before attribution.** Record possession, touch order, source window, native
+  contact frame, evidence, `actor` or `null`, `review` (`confirmed`, `uncertain`,
+  `candidate`, `rejected`), consequence and uncertainty. Proximity on a 2D board or
+  projected image never establishes who played the ball; when frames overlap or occlude
+  the contact, keep `actor: null` and neutral wording.
+- **Model proposals require permission and local verification.** The workflow needs no
+  model, network or API key. If an optional video or audio tool proposes candidate
+  windows, ask the user for permission before transmitting any frames or audio, store
+  proposals as `state: "candidate"` with `actor: null` (see
+  [candidate packet example](examples/candidate-packet.json)), and inspect native frames
+  locally before confirming any event.
+- **Explicit fallbacks and four-part close.** Missing depth (`flight` XYZ) must degrade
+  visibly (`board` or `detail`, marked `NO DEPTH DATA`) rather than implying exact
+  clearance. Reserve the observed `outcome` and four clearly separated recommendations:
+  `team`, `player`, a measurable `drill` (`reps` and `target`), and one `cue` for the
+  next game. Flag footage with burned-in names (`embedded_names: true`) for human review.

@@ -14,6 +14,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 from .config import ConfigError, Project
 
@@ -45,6 +46,44 @@ def interp_keys(keys: list[tuple[float, float]], t: float) -> float:
     return keys[-1][1]
 
 
+def _slopes(keys: list[tuple[float, float]]) -> list[float]:
+    """Fritsch-Carlson tangents: a monotone cubic that never overshoots a key (PCHIP)."""
+    h = [b[0] - a[0] for a, b in zip(keys, keys[1:])]
+    d = [(b[1] - a[1]) / w if w > 0 else 0.0 for (a, b), w in zip(zip(keys, keys[1:]), h)]
+    if len(keys) == 2:
+        return [d[0], d[0]]
+    m = [0.0] * len(keys)
+    for i in range(1, len(keys) - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    for end, (i, j) in ((0, (0, 1)), (len(keys) - 1, (-1, -2))):
+        slope = ((2 * h[i] + h[j]) * d[i] - h[i] * d[j]) / (h[i] + h[j]) if h[i] + h[j] > 0 else 0.0
+        if slope * d[i] <= 0:
+            slope = 0.0
+        elif d[i] * d[j] < 0 and abs(slope) > abs(3 * d[i]):
+            slope = 3 * d[i]
+        m[end] = slope
+    return m
+
+
+def smooth_keys(keys: list[tuple[float, float]], t: float) -> float:
+    """Piecewise-cubic time map through every key: fast approach, eased hold, no overshoot."""
+    if len(keys) < 3 or t <= keys[0][0] or t >= keys[-1][0]:
+        return interp_keys(keys, t)
+    m = _slopes(keys)
+    for i, ((t0, s0), (t1, s1)) in enumerate(zip(keys, keys[1:])):
+        if t < t1:
+            w = t1 - t0
+            if w <= 0:
+                return s1
+            u = (t - t0) / w
+            h00, h10 = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u
+            h01, h11 = -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
+            return h00 * s0 + h10 * w * m[i] + h01 * s1 + h11 * w * m[i + 1]
+    return keys[-1][1]
+
+
 @dataclass
 class Clip:
     id: str
@@ -72,6 +111,7 @@ class Segment:
     view_keys: list = field(default_factory=list)   # [(t, (cx, cy, z))]
     chapter_no: int | None = None
     source_duration: float | None = None
+    curve: str = "linear"  # 'smooth' eases between three or more `time:` keys.
 
     # ---------------------------------------------------------------- cues
     def word_time(self, key: str, n: int = 1) -> float:
@@ -118,6 +158,8 @@ class Segment:
     def src_at(self, t: float) -> float:
         if not self.time_keys:
             return 0.0
+        if self.curve == "smooth":
+            return smooth_keys(self.time_keys, t)
         return interp_keys(self.time_keys, t)
 
     def _check_source(self, values) -> None:
@@ -132,6 +174,10 @@ class Segment:
         self._check_source([s])
         if not k:
             raise ConfigError(f"segment '{self.id}': src= cue needs a `time:` map")
+        if self.curve == "smooth" and len(k) > 2:
+            found = self._smooth_inverse(s)
+            if found is not None:
+                return found
         for (t0, s0), (t1, s1) in zip(k, k[1:]):
             if s == s0:
                 return t0
@@ -141,6 +187,25 @@ class Segment:
         if k[-1][1] == s:
             return k[-1][0]
         raise ConfigError(f"segment '{self.id}': its time map never reaches source {s}s")
+
+    def _smooth_inverse(self, s: float) -> float | None:
+        """First output time a smooth map reaches source `s`; keys stay exact."""
+        k = self.time_keys
+        for t0, s0 in k:
+            if s == s0:
+                return t0
+        for (t0, s0), (t1, s1) in zip(k, k[1:]):
+            if min(s0, s1) <= s <= max(s0, s1) and t1 > t0:
+                lo, hi = t0, t1
+                rising = s1 >= s0
+                for _ in range(60):
+                    mid = (lo + hi) / 2
+                    if (self.src_at(mid) < s) == rising:
+                        lo = mid
+                    else:
+                        hi = mid
+                return (lo + hi) / 2
+        return None
 
     def view_at(self, t: float) -> tuple[float, float, float]:
         if not self.view_keys:
@@ -208,6 +273,8 @@ def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tu
         proj.source_duration = None  # Render/probe will report an unreadable source with full context.
     segs, t0, chap = [], 0.0, 0
     frames = 0
+    elapsed = Fraction()
+    portrait = getattr(proj, 'portrait', None)
     seen = set()
     clip_ids = set()
     for i, spec in enumerate(specs):
@@ -218,7 +285,8 @@ def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tu
         typ = spec.get("type", "breakdown")
         if typ not in TYPES + tuple(extra_types):
             raise ConfigError(f"segment '{sid}': unknown type '{typ}' ({', '.join(TYPES + tuple(extra_types))})")
-        seg = Segment(sid, typ, spec, i, start=t0, source_duration=proj.source_duration)
+        seg = Segment(sid, typ, spec, i, start=t0, source_duration=proj.source_duration,
+                      curve=str(spec.get("time_curve", "smooth" if portrait else "linear")))
         if spec.get("chapter"):
             chap += 1
             seg.chapter_no = int(spec["chapter"].get("n", chap)) if isinstance(spec["chapter"], dict) else chap
@@ -286,13 +354,22 @@ def build(proj: Project, fps: float, need_voice: bool = True, *, extra_types: tu
                           float(spec.get("min_duration", 2.0)))
         if not math_ok(seg.dur) or seg.dur <= 0:
             raise ConfigError(f"segment '{sid}': duration must be finite and positive")
-        seg.dur = round(seg.dur, 3)
-        if frame_grid:
-            count = max(1, math.ceil(seg.dur * frame_grid - 0.05))
-            seg.dur, seg.start = count / frame_grid, frames / frame_grid
-            frames += count
+        if portrait and frame_grid:
+            elapsed += Fraction(str(seg.dur))
+            end = round(elapsed * portrait.fps)
+            if end <= frames:
+                raise ConfigError(f'segments[{i}].duration leaves no output frame')
+            seg.dur, seg.start = float((end - frames) / portrait.fps), float(frames / portrait.fps)
+            frames = end
+        else:
+            seg.dur = round(seg.dur, 3)
+            if frame_grid:
+                count = max(1, math.ceil(seg.dur * frame_grid - 0.05))
+                seg.dur, seg.start = count / frame_grid, frames / frame_grid
+                frames += count
         for c in seg.clips:
-            if c.id in measured and c.end > seg.dur + 0.002:
+            # The portrait planner reserves full measured takes before dropping optional phrases.
+            if not portrait and c.id in measured and c.end > seg.dur + 0.002:
                 raise ConfigError(f"voice clip '{c.id}' ends at {c.end:.2f}s, past segment end {seg.dur:.2f}s; extend or shorten it")
         if raw_time:
             keys = [(seg.cue(tk), _src_value(sv, fps)) for tk, sv in raw_time]

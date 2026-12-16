@@ -37,6 +37,10 @@ voice:
     analyst: {voice: fr-CA-JeanNeural, rate: '+7%', pitch: '+0Hz'}
 ```
 
+Long-form broadcast programmes also accept `short`, `logo` and `roster` on each team and a top-level `event` (name, venue, date); see [broadcast programmes](broadcast.md#teams-logos-roster-and-event).
+
+Font roles are `display`, `headline`, `text`, `unicode` and, for portrait-coach spoken captions, `caption` (falls back to `headline`). `style.caption_case` (`as-is` or `upper`) sets caption case separately from `style.label_case`.
+
 `broadcast-pro` supplies navy panels, red accents and gold highlights. `clean-light`
 extends it with a light palette. A custom theme can use `extends: broadcast-pro`, then
 replace colors, fonts, styles, audio and UI strings. Project overrides win over the theme.
@@ -57,3 +61,5 @@ Keep text inside the 1920×1080 design canvas with safe margins; the renderer sc
 coordinates and fonts to output resolution. Shorten labels or reduce size rather than
 hiding the decisive action. Court geometry and ball HSV defaults belong in the sport
 profile, not the visual theme.
+
+In coaching views, the replay bug is a compact return-arrow icon on a 64% opaque dark plate. Identity bugs use the same plate opacity. The graphic conveys replay status without naming the voice provider. Broadcast full-screen chapters use smaller translucent lower thirds; analysis chapters keep titles and explanatory text beside the graphic.

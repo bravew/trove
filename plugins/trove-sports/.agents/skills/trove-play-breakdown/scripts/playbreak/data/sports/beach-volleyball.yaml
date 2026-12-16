@@ -1,6 +1,6 @@
 name: beach-volleyball
 label: Beach volleyball
-court: {length: 16, width: 8, divider: net, divider_at: 8}
+court: {length: 16, width: 8, divider: net, divider_at: 8, divider_height: 2.43}   # net height men; set 2.24 for women in a copied profile
 lines: []
 rects: []
 arcs: []

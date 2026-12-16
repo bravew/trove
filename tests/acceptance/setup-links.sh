@@ -101,6 +101,8 @@ check "Claude has no 'trove' grouping directory" \
   '[ ! -e "$FAKE_HOME/.claude/skills/trove" ]'
 check "Codex links are flat under ~/.agents/skills" \
   '[ -f "$FAKE_HOME/.agents/skills/trove-commit/SKILL.md" ]'
+check "Codex play-breakdown link carries portrait reference and example" \
+  '[ -f "$FAKE_HOME/.agents/skills/trove-play-breakdown/references/portrait.md" ] && [ -f "$FAKE_HOME/.agents/skills/trove-play-breakdown/references/examples/portrait-coaching.yaml" ]'
 check "Codex has no 'trove' grouping directory" \
   '[ ! -e "$FAKE_HOME/.agents/skills/trove" ]'
 check "Cursor keeps its documented recursive grouping" \
@@ -152,7 +154,7 @@ env HOME="$FAKE_HOME" TROVE_HOME="$FAKE_HOME/.trove" COPILOT_HOME="$COPILOT_TEST
   "$REPO/setup" --uninstall >"$TMP/uninstall.log" 2>&1
 
 check "uninstall removes the links it created" \
-  '[ ! -e "$FAKE_HOME/.agents/skills/trove-commit" ]'
+  '[ ! -e "$FAKE_HOME/.agents/skills/trove-commit" ] && [ ! -e "$FAKE_HOME/.agents/skills/trove-play-breakdown" ]'
 check "uninstall leaves the user's own skill alone" \
   '[ -f "$FAKE_HOME/.claude/skills/trove-python/SKILL.md" ]'
 check "uninstall clears the manifest" \
