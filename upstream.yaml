@@ -440,6 +440,11 @@ sources:
             from: ROOT / "SKILL.md"
             to: ROOT / "references" / "runtime-spec.md"
             minimum_occurrences: 2
+        # scripts/_contract.py (the CLI contract schema) is 287,518 bytes at
+        # 041d3f3 and scripts/_common/runner.py 238,772. Only the per-file limit
+        # is raised; the artifact limit and the global policy are unchanged.
+        policy:
+          maximum_file_bytes: 393216
         patches: []
         local_only:
           - references/LICENSE.md
