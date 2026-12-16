@@ -46,15 +46,18 @@ const staging = fs.mkdtempSync(path.join(os.tmpdir(), "trove-adopt-"));
 const baseDir = path.join(staging, "a");
 const localDir = path.join(staging, "b");
 fs.mkdirSync(baseDir, { recursive: true });
+fs.mkdirSync(localDir, { recursive: true });
 writeEntries(baseDir, transformed);
-fs.cpSync(path.join(ROOT, artifact.localPath), localDir, { recursive: true });
+// The same view `sync:upstream --check` compares against: local_only files are
+// Trove-owned and never part of the patch.
+writeEntries(localDir, lockEntries(walkLocal(path.join(ROOT, artifact.localPath)), artifact));
 fs.rmSync(path.join(localDir, "SKILL.md"), { force: true });
 
 const diff = spawnSync("git", ["diff", "--no-index", "--no-color", "--", "a", "b"], { cwd: staging, encoding: "utf-8", maxBuffer: 32 * 1024 * 1024 });
 const patch = (diff.stdout ?? "")
   .replace(/^--- a\/a\//gm, "--- a/")
   .replace(/^\+\+\+ b\/b\//gm, "+++ b/")
-  .replace(/^diff --git a\/a\//gm, "diff --git a/")
+  .replace(/^diff --git a\/[ab]\//gm, "diff --git a/")
   .replace(/ b\/b\//g, " b/")
   // A deleted file has no b side, so the pass above leaves "b/a/" behind.
   .replace(/ b\/a\//g, " b/");
