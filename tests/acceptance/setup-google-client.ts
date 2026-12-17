@@ -1,7 +1,8 @@
 // Native command doubles. Only run in setup-google.ts's disposable profile.
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import { basename, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { basename, join, resolve } from "node:path";
 
 const { HOME, FAIL, FIXTURE } = process.env;
 assert(HOME && HOME === FIXTURE);
@@ -16,7 +17,13 @@ const root = join(HOME, ".gemini", gemini ? "extensions" : "config/plugins");
 const name = basename(arg ?? "");
 const dir = join(root, name);
 const disabled = join(HOME, `${client}-${name}.disabled`);
+const failList = join(HOME, "fail-next-inventory");
 if (cmd === "list") {
+  if (fs.existsSync(failList)) {
+    fs.unlinkSync(failList);
+    console.error("inventory unavailable after mutation");
+    process.exit(1);
+  }
   if (FAIL === "inventory") console.log("unavailable");
   else {
     const entries = fs.existsSync(root) ? fs.readdirSync(root) : [];
@@ -58,6 +65,13 @@ if (cmd === "list") {
       break;
     case "install":
       assert(!gemini && arg.startsWith("/"));
+      if (FAIL === "concurrent" && name === "trove-one") {
+        // A second setup starts between the first one's absence check and native write.
+        const second = spawnSync(resolve(arg, "../../../../setup"), ["--host", "antigravity", "--role", "dev"], {
+          env: { ...process.env, TROVE_HOME: join(HOME, "other-state"), FAIL: "" }, encoding: "utf8",
+        });
+        assert.match(second.stdout + second.stderr, /Google setup is locked/);
+      }
       fs.rmSync(dir, { recursive: true, force: true }); // agy replaces existing installs
       fs.cpSync(arg, dir, { recursive: true });
       fs.rmSync(disabled, { force: true }); // exercise state restoration
@@ -66,4 +80,5 @@ if (cmd === "list") {
     case "uninstall": fs.rmSync(dir, { recursive: true }); break;
     default: throw new Error(`Unexpected command: ${cmd}`);
   }
+  if (FAIL === `after-${cmd}-${name}`) fs.writeFileSync(failList, "");
 }

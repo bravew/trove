@@ -243,6 +243,13 @@ lock_google_setup() {
     exit 1
   fi
   trap 'rmdir "$GOOGLE_LOCK"' EXIT
+  # Different TROVE_HOME values can still target the same native profile.
+  GOOGLE_PROFILE_LOCK="$HOME/.trove-google-setup.lock"
+  if ! mkdir "$GOOGLE_PROFILE_LOCK" 2>/dev/null; then
+    err "Google setup is locked: $GOOGLE_PROFILE_LOCK. Check for another setup process before clearing a stale lock."
+    exit 1
+  fi
+  trap 'rmdir "$GOOGLE_PROFILE_LOCK" "$GOOGLE_LOCK"' EXIT
 }
 
 if [[ "$UNINSTALL" -eq 1 ]]; then

@@ -77,6 +77,10 @@ type Ownership = {
   restoreDisabled?: true; // Retry a failed disable, not a snapshot of user preferences.
 };
 const owned = new Map<string, Ownership>();
+// Native commands are serialized. Keep the previous ownership row until the
+// new copy has been identified or removal has been confirmed by both sources.
+type Pending = { kind: "install" | "uninstall"; name: string };
+let pending: Pending | undefined;
 
 function readState() {
   if (!stat(ledger)) return;
@@ -92,11 +96,19 @@ function readState() {
     const { name, source: src, path, identity, digest } = row;
     owned.set(name, { name, source: src, path, identity, digest, restoreDisabled: row.restoreDisabled === true || undefined });
   }
+  if (data.pending !== undefined) {
+    const op = data.pending;
+    if (gemini || !record(op) || !validName(op.name) ||
+        (op.kind !== "install" && op.kind !== "uninstall") || (op.kind === "uninstall" && !owned.has(op.name))) {
+      throw new Error(`Invalid pending operation in ${ledger}`);
+    }
+    pending = { kind: op.kind, name: op.name };
+  }
 }
 
 function save() {
-  if (!owned.size) fs.rmSync(ledger, { force: true });
-  else atomicWrite(ledger, JSON.stringify({ host, checkout: root, method, entries: [...owned.values()] }, null, 2) + "\n");
+  if (!owned.size && !pending) fs.rmSync(ledger, { force: true });
+  else atomicWrite(ledger, JSON.stringify({ host, checkout: root, method, pending, entries: [...owned.values()] }, null, 2) + "\n");
 }
 
 function inspect(name: string): Ownership {
@@ -239,6 +251,23 @@ function verifyPlugin(name: string, plugins: Map<string, Plugin>) {
   return plugin;
 }
 
+function reconcilePending(plugins: Map<string, Plugin>) {
+  if (!pending) return;
+  const { kind, name } = pending;
+  const entry = owned.get(name);
+  if (!stat(destination(name)) && !plugins.has(name)) {
+    if (kind === "uninstall") owned.delete(name);
+    else if (entry) throw new Error(`Missing owned installation: ${name}`);
+  } else {
+    // An intent alone cannot establish ownership, even for identical bytes.
+    if (!entry) throw new Error(`Unverified installation of ${name}; inspect ${destination(name)}`);
+    verify(entry);
+    if (!verifyPlugin(name, plugins).enabled) delete entry.restoreDisabled;
+  }
+  pending = undefined;
+  save();
+}
+
 function install(name: string) {
   let entry = owned.get(name);
   const digest = fingerprint(source(name));
@@ -253,13 +282,16 @@ function install(name: string) {
       throw new Error(`Unowned ${name} appeared during setup`);
     }
     const disabled = entry?.restoreDisabled || current.get(name)?.enabled === false;
+    pending = { kind: "install", name };
+    save();
     run("agy", ["plugin", "install", source(name)]);
     entry = inspect(name);
-    const result = verifyPlugin(name, agyInventory());
     if (entry.digest !== digest) throw new Error(`Installed ${name} differs from the built package`);
-    if (disabled && result.enabled) entry.restoreDisabled = true;
+    // Record the exact post-command identity before the fallible inventory read.
+    if (disabled) entry.restoreDisabled = true;
     owned.set(name, entry);
     save();
+    reconcilePending(agyInventory());
   }
   if (entry.restoreDisabled) {
     run("agy", ["plugin", "disable", name]);
@@ -276,6 +308,7 @@ async function main() {
   readState();
   readLegacy();
   const plugins = gemini ? new Map<string, Plugin>() : agyInventory();
+  reconcilePending(plugins);
   const selected = role === "--uninstall" ? new Set<string>() : await selection();
   for (const entry of owned.values()) {
     verify(entry);
@@ -300,10 +333,13 @@ async function main() {
     if (gemini) run("gemini", ["extensions", "uninstall", name]);
     else {
       verifyPlugin(name, agyInventory());
+      pending = { kind: "uninstall", name };
+      save();
       run("agy", ["plugin", "uninstall", name]);
     }
     if (stat(destination(name)) || (!gemini && agyInventory().has(name))) throw new Error(`Failed to remove ${name}`);
     owned.delete(name);
+    pending = undefined;
     save();
   }
   for (const name of legacy.keys()) {

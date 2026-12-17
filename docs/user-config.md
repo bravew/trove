@@ -60,7 +60,7 @@ trove config set <key> <value>     # Persist a value
 
 `hosts: [antigravity]` selects `agy`; use `hosts: [antigravity, gemini]` for both. Explicit `--host` flags override config. Detection checks CLI commands, not the shared home directory. To add a new Google client to an existing installation, select it explicitly, configure it, or request `--host all`.
 
-`$TROVE_HOME` defaults to `~/.trove`. Setup records native ownership in `installed-antigravity.json` and `installed-gemini.json`, separate from `installed-links.tsv`. Keep these files with the installation. The records bind a checkout to a verified local copy or live link. Setup stops on edited copies, different sources and unknown ownership. Check for an active setup process before clearing a stale, empty `google-setup.lock` directory. Do not edit a ledger to claim a manual install.
+`$TROVE_HOME` defaults to `~/.trove`. Setup records native ownership in `installed-antigravity.json` and `installed-gemini.json`, separate from `installed-links.tsv`. Keep these files with the installation. The records bind a checkout to a verified local copy or live link. Setup stops on edited copies, different sources and unknown ownership. Setup locks both `$TROVE_HOME/google-setup.lock` and `~/.trove-google-setup.lock` because different state directories can share one native profile. Check for an active setup process before clearing either stale, empty lock directory. Do not edit a ledger to claim a manual install.
 
 ## Why YAML
 
