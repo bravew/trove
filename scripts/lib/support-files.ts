@@ -1,3 +1,11 @@
+// Never package local settings or credentials. Sync must stop before replacing
+// a directory containing these files, even if Git ignores them.
+export function isPrivateSupportName(name: string): boolean {
+  return name === ".git"
+    || /^\.env(?:\.|$)/.test(name)
+    || [".npmrc", ".netrc", "settings.local.json", "credentials.json"].includes(name);
+}
+
 /**
  * Names that must never enter a skill support-file copy or the upstream lock.
  * Running a vendored Python engine locally creates the bytecode, and installing
@@ -7,9 +15,7 @@
  * not skill content.
  */
 export function isUnownedSupportName(name: string): boolean {
-  return name === ".git"
-    || /^\.env(?:\.|$)/.test(name)
-    || [".npmrc", ".netrc", "settings.local.json", "credentials.json"].includes(name)
+  return isPrivateSupportName(name)
     || name === "__pycache__"
     || name === ".DS_Store"
     || name === "node_modules"

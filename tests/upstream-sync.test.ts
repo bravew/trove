@@ -1277,6 +1277,27 @@ function createUpdateFixture(change: FixtureChange): UpdateFixture {
 }
 
 describe("one-artifact updater", () => {
+  test("refuses to replace a skill containing ignored private files", () => {
+    const fixture = createUpdateFixture("add");
+    try {
+      const scripts = path.join(fixture.root, "skills/coding/trove-example/scripts");
+      fs.mkdirSync(scripts, { recursive: true });
+      fs.appendFileSync(path.join(fixture.root, ".git/info/exclude"), "\n.env*\ncredentials.json\n");
+      for (const name of [".env", ".env.local", "credentials.json"]) {
+        const file = path.join(scripts, name);
+        fs.writeFileSync(file, "private fixture");
+        expect(runGit(fixture.root, ["status", "--porcelain"])).toBe("");
+        expect(() => updateArtifacts(fixture.root, fixture.manifest, { artifactId: "trove-example" }, {
+          verify: () => ["fixture verification"],
+        })).toThrow(`scripts/${name}`);
+        expect(fs.readFileSync(file, "utf8")).toBe("private fixture");
+        fs.unlinkSync(file);
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   test("applies an upstream-only addition and is idempotent after acceptance", () => {
     const fixture = createUpdateFixture("add");
     try {
