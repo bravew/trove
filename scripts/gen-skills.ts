@@ -22,6 +22,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { isGoogleHost } from "./lib/platforms";
 import { ALL_HOSTS, getHost } from "../hosts/index";
 import { SKILL_SUPPORT_DIRS } from "./lib/skill-support-dirs";
 import type { HostConfig, ProjectionKind } from "../hosts/types";
@@ -92,8 +93,10 @@ function projectSkill(template: TemplateFile, parsed: ParsedTemplate, host: Host
     delete fields.compatibility;
     delete fields.metadata;
   }
-  let content = `${emitFrontmatter(fields)}${parsed.body}`;
-  content = applyContentRewrites(content, host);
+  let body = applyContentRewrites(parsed.body, host);
+  const note = host.skillDirNote;
+  if (note && body.includes(note.token)) body = `\n${note.note}\n${body}`;
+  let content = `${emitFrontmatter(fields)}${body}`;
   content = injectGeneratedHeader(content, path.basename(template.path));
 
   let outputPath: string;
@@ -186,6 +189,7 @@ function writeArtifact(outputPath: string, content: string, kind: ProjectionKind
 
 function listFilesRecursive(dir: string, baseDir = dir): string[] {
   if (!fs.existsSync(dir)) return [];
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Not a support directory: ${dir}`);
   const files: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (isUnownedSupportName(entry.name)) continue;
@@ -193,6 +197,7 @@ function listFilesRecursive(dir: string, baseDir = dir): string[] {
     if (entry.isDirectory()) {
       files.push(...listFilesRecursive(full, baseDir));
     } else {
+      if (!entry.isFile()) throw new Error(`Refusing non-file support entry: ${full}`);
       files.push(path.relative(baseDir, full));
     }
   }
@@ -238,9 +243,8 @@ function syncSupportFiles(template: TemplateFile, outputSkillDir: string, host: 
 
     for (const file of expected) {
       const destPath = path.join(outputSkillDir, file.relPath);
-      const source = fs.readFileSync(file.sourcePath, "utf-8");
-      const dest = fs.existsSync(destPath) ? fs.readFileSync(destPath, "utf-8") : "";
-      if (source !== dest) {
+      if (!fs.existsSync(destPath) || !fs.readFileSync(file.sourcePath).equals(fs.readFileSync(destPath)) ||
+          ((fs.statSync(file.sourcePath).mode ^ fs.statSync(destPath).mode) & 0o111)) {
         console.log(`  STALE: ${path.relative(ROOT, destPath)} [support]`);
         stale = true;
       }
@@ -311,6 +315,10 @@ for (const host of hostsToRun) {
   for (const template of templates) {
     try {
       const parsed = loadAndParseTemplate(template);
+      if (isGoogleHost(host.name) && parsed.authoring.manualOnly) {
+        console.warn(`  OMITTED: ${host.name}/${template.skillName} (manual-only)`);
+        continue;
+      }
 
       for (const kind of skillKinds) {
         if (kind === "rule" && !shouldProjectCursorRule(parsed)) continue;
@@ -356,8 +364,8 @@ for (const host of hostsToRun) {
   }
 }
 
-if (DRY_RUN && hasErrors) {
-  console.error("\nGenerated artifacts are stale. Run: bun run build:skills");
+if (hasErrors) {
+  if (DRY_RUN) console.error("\nGenerated artifacts are stale. Run: bun run build:skills");
   process.exit(1);
 }
 

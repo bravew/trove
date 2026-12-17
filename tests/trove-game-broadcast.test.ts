@@ -16,7 +16,9 @@ const BUNDLES = [
   "output/cursor/.agents/skills",
   "output/codex/.agents/skills",
   "output/opencode/.agents/skills",
+  "output/antigravity/.agents/skills",
   "output/gemini/.agents/skills",
+  "output/antigravity/plugins/trove-sports/skills",
   "output/gemini/plugins/trove-sports/skills",
   "output/copilot/.agents/skills",
 ].map((directory) => path.join(ROOT, directory));
@@ -27,7 +29,7 @@ describe("game broadcast registration", () => {
   test("is discoverable on every host without auto-attach", () => {
     const plugin = YAML.parse(fs.readFileSync(path.join(ROOT, "plugins/trove-sports/plugin.yaml"), "utf8"));
     const row = plugin.skills.find((item: { path: string }) => item.path === `./skills/${SKILL}`);
-    expect([...row.platforms].sort()).toEqual(["agents", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
+    expect([...row.platforms].sort()).toEqual(["agents", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
     const template = fs.readFileSync(path.join(SOURCE, "SKILL.md.tmpl"), "utf8");
     expect(template).not.toMatch(/activation:|auto_attach:|paths:/);
     const upstream = YAML.parse(fs.readFileSync(path.join(ROOT, "upstream.yaml"), "utf8"));

@@ -16,7 +16,9 @@ const BUNDLE_ROOTS = [
   "output/cursor/.agents/skills",
   "output/codex/.agents/skills",
   "output/opencode/.agents/skills",
+  "output/antigravity/.agents/skills",
   "output/gemini/.agents/skills",
+  "output/antigravity/plugins/trove-media/skills",
   "output/gemini/plugins/trove-media/skills",
   "output/copilot/.agents/skills",
 ];

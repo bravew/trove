@@ -258,7 +258,13 @@ function cmdList(options: { category?: string; role?: string; platform?: string 
     plugins = plugins.filter((p) => p.roles?.includes(options.role!));
   }
   if (options.platform) {
-    plugins = plugins.filter((p) => p.platforms.includes(options.platform!));
+    const platform = options.platform;
+    plugins = plugins.filter((p) => p.platforms.includes(platform));
+    if (catalog.skills) {
+      const eligible = new Set(catalog.skills.filter((skill) => skill.platforms.includes(platform))
+        .map((skill) => `${skill.plugin}:${skill.name}`));
+      plugins = plugins.map((p) => ({ ...p, skills: p.skills.filter((s) => eligible.has(`${p.name}:${s}`)) }));
+    }
   }
 
   if (plugins.length === 0) {
@@ -324,8 +330,15 @@ function cmdInfo(name: string): void {
   }
 
   console.log("\nInstall:");
-  console.log(`  Claude Code: /plugin install ${name}@trove`);
-  console.log(`  Cursor:      cursor plugin install ${name}@trove`);
+  const supports = (host: string) => plugin.platforms.includes(host);
+  if (supports("claude")) console.log(`  Claude Code: /plugin install ${name}@trove`);
+  if (supports("cursor")) console.log(`  Cursor:      cursor plugin install ${name}@trove`);
+  if (supports("antigravity") || supports("gemini")) {
+    console.log("  Google clients: after bun run build, choose a manual install OR managed setup, not both.");
+    if (supports("antigravity")) console.log(`  Antigravity: agy plugin install ./output/antigravity/plugins/${name}`);
+    if (supports("gemini")) console.log(`  Gemini CLI:  gemini extensions link ./output/gemini/plugins/${name}`);
+    if (plugin.skills.includes("using-trove")) console.log("  using-trove loads as context, not an on-demand skill.");
+  }
 }
 
 function cmdSkillInfo(catalog: Catalog, pluginName: string, skillName: string): void {

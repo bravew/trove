@@ -14,6 +14,7 @@ import type { HostConfig, PluginYaml } from "../../hosts/types";
 import { resolvers, makeBaseContext } from "../resolvers/index";
 import type { ResolverContext, SkillFrontmatterV2, SkillManifest } from "../resolvers/types";
 import { flattenDescription, toAuthoringSkill, type AuthoringSkill } from "./projection";
+import { DEFAULT_SKILL_PLATFORMS } from "./platforms";
 
 // Re-exported so callers have one import site for template parsing helpers.
 export { flattenDescription };
@@ -98,7 +99,7 @@ export function buildSkillToPlugins(plugins: PluginInfo[]): Map<string, PluginAt
   for (const plugin of plugins) {
     for (const skill of plugin.yaml.skills ?? []) {
       const skillName = path.basename(skill.path);
-      const platforms = skill.platforms ?? ["claude", "cursor", "codex", "agents", "copilot"];
+      const platforms = skill.platforms ?? [...DEFAULT_SKILL_PLATFORMS];
       const attachment: PluginAttachment = {
         pluginName: plugin.name,
         pluginDescription: plugin.description,

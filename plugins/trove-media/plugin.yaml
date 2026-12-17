@@ -12,37 +12,37 @@ roles: [dev, design, pm]
 
 skills:
   - path: ./skills/trove-ffmpeg
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-beat-sync
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-shot-recipes
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-video-review
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-product-video
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-take-cut
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-broll-ingest
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-video-edit
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-video-mapview
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-voice-dub
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-food-video
-    platforms: [claude, cursor, codex, agents, gemini, opencode, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: food
 
 platforms:

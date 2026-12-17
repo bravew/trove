@@ -7,7 +7,10 @@
  * not skill content.
  */
 export function isUnownedSupportName(name: string): boolean {
-  return name === "__pycache__"
+  return name === ".git"
+    || /^\.env(?:\.|$)/.test(name)
+    || [".npmrc", ".netrc", "settings.local.json", "credentials.json"].includes(name)
+    || name === "__pycache__"
     || name === ".DS_Store"
     || name === "node_modules"
     || name === ".venv"
