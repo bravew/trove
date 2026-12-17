@@ -30,6 +30,8 @@ import {
   ROOT,
   GENERATED_HEADER,
   findTemplates,
+  loadPlugins,
+  pluginLocalTemplates,
   loadAndParseTemplate,
   applyContentRewrites,
   injectGeneratedHeader,
@@ -294,7 +296,8 @@ function cleanHostOutput(host: HostConfig): void {
 // ─── Main ───────────────────────────────────────────────────
 
 const hostsToRun = parseHostArg();
-const templates = findTemplates();
+const canonical = findTemplates();
+const local = hostsToRun.some(h => isGoogleHost(h.name)) ? pluginLocalTemplates(ROOT, loadPlugins()) : [];
 let hasErrors = false;
 
 if (!DRY_RUN) {
@@ -312,6 +315,8 @@ for (const host of hostsToRun) {
   console.log(`\n── ${host.displayName} ──`);
   const budget: Array<{ artifact: string; lines: number; tokens: number; kind: ProjectionKind }> = [];
 
+  const overrides = isGoogleHost(host.name) ? local.filter(t => t.owner.platforms.includes(host.name)) : [];
+  const templates = [...canonical.filter(t => !overrides.some(o => o.skillName === t.skillName)), ...overrides];
   for (const template of templates) {
     try {
       const parsed = loadAndParseTemplate(template);

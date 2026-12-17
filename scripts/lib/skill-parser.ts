@@ -113,6 +113,26 @@ export function buildSkillToPlugins(plugins: PluginInfo[]): Map<string, PluginAt
   return map;
 }
 
+/** A generated SKILL.md in the bundle is never an authoring source. */
+export function pluginLocalTemplates(root: string, plugins: PluginInfo[]) {
+  const local: (TemplateFile & { owner: PluginAttachment })[] = [];
+  for (const [skillName, owners] of buildSkillToPlugins(plugins)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(skillName)) continue;
+    for (const owner of owners) {
+      const skills = path.join(root, "plugins", owner.pluginName, "skills");
+      const dir = path.join(skills, skillName);
+      const file = path.join(dir, "SKILL.md.tmpl");
+      for (const part of [skills, dir, file]) {
+        if (fs.lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          throw new Error(`Unsafe plugin-local skill path: ${part}`);
+        }
+      }
+      if (fs.existsSync(file)) local.push({ path: file, skillName, owner });
+    }
+  }
+  return local;
+}
+
 // ─── Placeholder resolution ─────────────────────────────────
 
 /**

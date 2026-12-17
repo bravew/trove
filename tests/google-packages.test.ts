@@ -12,12 +12,13 @@ function write(file: string, value: string, mode = 0o644) {
   const target = join(root, file);
   fs.mkdirSync(dirname(target), { recursive: true });
   fs.writeFileSync(target, value, { mode });
+  if (mode & 0o111) fs.chmodSync(target, mode);
 }
 const targets = ["gemini", "antigravity"];
 const entry = { path: "./skills/trove-demo", platforms: targets };
 const anchor = { path: "./skills/using-demo", platforms: targets };
 const excluded = [{ path: "./skills/other", platforms: ["claude"] }, { path: "./skills/implicit" }];
-function register(skills: { path: string; platforms?: string[] }[], name = "trove-demo") {
+function register(skills: { path: string; platforms?: string[]; category?: string }[], name = "trove-demo") {
   write(`plugins/${name}/plugin.yaml`, JSON.stringify({ name, description: "Fixture", skills }));
 }
 function build() {
@@ -69,6 +70,85 @@ test("one build renders current host-only routing, preserves executable helpers 
   expect(fs.existsSync(join(dir, "rules"))).toBe(false);
   expect(fs.readFileSync(join(dir, "routing.md"), "utf8")).toContain("new trigger");
   expect(JSON.parse(fs.readFileSync(join(dir, "plugin.json"), "utf8")).version).toBe("2026.5.2");
+});
+
+test("only the supported orchestration guide is bundled and verified", () => {
+  const doc = "docs/orchestration.md";
+  write(doc, "# Guide\n");
+  for (const host of GOOGLE_HOSTS) {
+    const md = `output/${host}/.agents/skills/trove-demo/SKILL.md`;
+    const content = fs.readFileSync(join(root, md), "utf8");
+    write(md, content + `[guide](../../${doc}#example)\n`);
+    buildGooglePackages(root, host);
+    const guide = join(root, `output/${host}/plugins/trove-demo`, doc);
+    expect(fs.readFileSync(guide, "utf8")).toBe("# Guide\n");
+    fs.unlinkSync(guide);
+    expect(() => validateGooglePackages(root, host)).toThrow(doc);
+    write(md, content + "[other](../../docs/../VERSION)\n");
+    expect(() => buildGooglePackages(root, host)).toThrow("VERSION");
+  }
+});
+
+test("bootstrap resources resolve from each context without exposing a second skill", () => {
+  const checklist = "references/checklist.md";
+  for (const dir of ["skills/tools", ...targets.map(h => `output/${h}/.agents/skills`)]) {
+    write(`${dir}/using-demo/${checklist}`, "# Checklist");
+    write(`${dir}/using-demo/SKILL.md`, workflow + `[tasks](./${checklist}#items)\n[skill-dir]/${checklist}\n`);
+  }
+  for (const host of GOOGLE_HOSTS) {
+    buildGooglePackages(root, host);
+    const dir = join(root, `output/${host}/plugins/trove-demo`);
+    const context = join(dir, host === "gemini" ? "GEMINI.md" : "rules/AGENTS.md");
+    const body = fs.readFileSync(context, "utf8");
+    const link = body.match(/\[tasks\]\(([^)]+)#items\)/)![1];
+    const resource = resolve(dirname(context), link);
+    expect(fs.readFileSync(resource, "utf8")).toBe("# Checklist");
+    expect(body).toContain(`[skill-dir]/${link}`);
+    expect(fs.readdirSync(join(dir, "skills"))).toEqual(["trove-demo"]);
+    fs.unlinkSync(resource);
+    expect(() => validateGooglePackages(root, host)).toThrow(checklist);
+  }
+});
+
+test("executable helpers retain all execute bits under umask 077", () => {
+  const previous = process.umask(0o077);
+  try {
+    for (const host of GOOGLE_HOSTS) {
+      buildGooglePackages(root, host);
+      expect(fs.statSync(join(root, `output/${host}/plugins/trove-demo/skills/trove-demo`, helper)).mode & 0o111).toBe(0o111);
+    }
+  } finally {
+    process.umask(previous);
+  }
+});
+
+test("plugin-local templates produce strict staged skills, resources and routing", () => {
+  const local = "plugins/trove-demo/skills/trove-local";
+  register([entry, { path: "./skills/trove-local", platforms: targets, category: "code" }]);
+  write("marketplace.yaml", JSON.stringify({
+    name: "fixture", owner: { name: "Fixture" }, metadata: { version: "2026.5.1.1" },
+    plugins: [{ name: "trove-demo", source: "trove-demo", description: "Demo", tags: [], roles: [] }],
+  }));
+  write(`${local}/SKILL.md.tmpl`, demo.replace("trove-demo", "trove-local").replace("find example", "local trigger") + `[helper](${helper})\n`);
+  write(`${local}/${helper}`, "local helper\n", 0o755);
+  for (const file of ["scripts", "hosts", "templates", "categories.yaml"]) {
+    fs.cpSync(join(repo, file), join(root, file), { recursive: true });
+  }
+  fs.symlinkSync(join(repo, "node_modules"), join(root, "node_modules"));
+  for (const host of GOOGLE_HOSTS) {
+    execFileSync(process.execPath, [join(root, "scripts/gen-skills.ts"), "--host", host], { cwd: root, stdio: "pipe" });
+    expect(fs.existsSync(join(root, `output/${host}/.agents/skills/trove-local/SKILL.md`))).toBe(true);
+  }
+  build();
+  execFileSync(process.execPath, [join(root, "scripts/gen-marketplace.ts")], { cwd: root, stdio: "pipe" });
+  const catalog = JSON.parse(fs.readFileSync(join(root, "catalog.json"), "utf8"));
+  expect(catalog.skills[0]).toMatchObject({ name: "trove-local", description: "Example", platforms: targets });
+  for (const host of GOOGLE_HOSTS) {
+    expect(validateGooglePackages(root, host)[0].skills).toEqual(["trove-demo", "trove-local"]);
+    const dir = join(root, `output/${host}/plugins/trove-demo`);
+    expect(fs.readFileSync(join(dir, "routing.md"), "utf8")).toContain("local trigger");
+    expect(fs.readFileSync(join(dir, "skills/trove-local", helper), "utf8")).toBe("local helper\n");
+  }
 });
 
 test("invalid declarations, unsafe trees and missing references never replace a valid package", () => {

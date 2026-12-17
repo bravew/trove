@@ -491,9 +491,9 @@ function copySkillsToPlugin(pluginName: string, plugin: PluginYaml): void {
     }
 
     const destDir = path.join(PLUGINS_DIR, pluginName, "skills", skillName);
-    if (path.resolve(skillSourceDir) !== path.resolve(destDir)) {
-      fs.rmSync(destDir, { recursive: true, force: true });
-    }
+    // A plugin-local template and its resources are already in place.
+    if (path.resolve(skillSourceDir) === path.resolve(destDir)) continue;
+    fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
 
     // Copy the generated SKILL.md (from .tmpl if exists, otherwise direct)
@@ -769,7 +769,7 @@ if (DRY_RUN) {
   const stale = checkGeneratedFreshness({
     root: ROOT,
     scriptPath: import.meta.path,
-    seedPaths: ["VERSION", "categories.yaml", "plugins", "skills", "commands", "output"],
+    seedPaths: ["VERSION", "categories.yaml", "docs/orchestration.md", "plugins", "skills", "commands", "output"],
     managedPaths: [...perPlugin, "output/opencode/plugins", ...googlePackageRoots],
     cleanPaths: [...clean, "output/opencode/plugins", ...googlePackageRoots],
   });

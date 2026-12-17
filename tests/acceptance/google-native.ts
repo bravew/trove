@@ -50,7 +50,7 @@ function fixture(root: string, agy: string, gemini: string) {
   const output = (host: Host) => join(checkout, "output", host, "plugins");
   for (const dir of [home, bin, cwd, "config", "cache", "tmp", "data"]) fs.mkdirSync(resolve(root, dir));
   for (const file of ["setup", "scripts", "hosts", "skills", "plugins", "templates", "VERSION", "catalog.json",
-      "marketplace.yaml", "categories.yaml", "output/antigravity", "output/gemini"]) {
+      "marketplace.yaml", "categories.yaml", "docs/orchestration.md", "output/antigravity", "output/gemini"]) {
     fs.cpSync(join(repo, file), join(checkout, file), { recursive: true });
   }
   fs.symlinkSync(join(repo, "node_modules"), join(checkout, "node_modules"));
@@ -163,6 +163,10 @@ exec "$AGY" "$@"`);
     for (const name of names) {
       const file = join(base, name, "routing.md");
       assert.equal(digest(file), digest(join(output(host), name, "routing.md")));
+      const guide = "docs/orchestration.md";
+      if (fs.existsSync(join(output(host), name, guide))) {
+        assert.equal(digest(join(base, name, guide)), digest(join(checkout, guide)));
+      }
       if (name === workflow) {
         const context = host === "antigravity" ? "rules/AGENTS.md" : "GEMINI.md";
         assert(fs.readFileSync(join(base, name, context), "utf8").includes("routing.md"));

@@ -3,6 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { getHost } from "../../hosts";
+import { SKILL_DIR_NOTE } from "../../hosts/skill-dir-note";
 import { validateAgentSkillFrontmatter } from "./agent-skills-spec";
 import { projectPluginLogo } from "./plugin-logo";
 import { skillTargetsHost, type GoogleHost } from "./platforms";
@@ -63,6 +64,28 @@ function supportFiles(dir: string): Tree {
     if (fs.lstatSync(path.join(dir, support), { throwIfNoEntry: false })) collectFiles(dir, support, tree);
   }
   return tree;
+}
+
+const guide = "docs/orchestration.md";
+
+// Resolve only known package resources. A Markdown link must never choose a
+// filesystem path to read from the checkout.
+function includeDocuments(root: string, plugin: string, body: string, files: Tree) {
+  for (const [, ref] of body.matchAll(/\]\((\.\.\/[^)#]+)(?:#[^)]*)?\)/g)) {
+    if (ref === "../../routing.md") continue;
+    if (ref !== `../../${guide}`) throw new Error(`${plugin}: unsupported package link ${ref}`);
+    checkDirectory(path.join(root, "docs"));
+    files.set(`${plugin}/${guide}`, regularFile(path.join(root, guide)));
+  }
+}
+
+function contextBody(body: string, context: string): string {
+  const prefix = path.posix.dirname(context) === "." ? "" : "../";
+  return body
+    .replace(SKILL_DIR_NOTE.note, SKILL_DIR_NOTE.note.replace("this SKILL.md", `this ${path.posix.basename(context)}`))
+    .replace(/(\]\(|\[skill-dir\]\/)(?:\.\/)?(?=(?:references|scripts|assets)\/)/g, `$1${prefix}bootstrap/`)
+    .replaceAll(`](../../${guide}`, `](${prefix}${guide}`)
+    .replaceAll("../../routing.md", `${prefix}routing.md`);
 }
 
 /** Check concrete resource paths, not illustrative filenames like <tool>.py. */
@@ -136,11 +159,15 @@ function expectedPackages(root: string, host: GoogleHost) {
         throw new Error(`${skill} is manual-only. Remove ${host} from its platforms; strict skills cannot enforce this.`);
       }
       const source = stagedSkill(path.join(staged, skill), rows[0]);
+      includeDocuments(root, name, source.body, files);
       if (skill.startsWith("using-")) {
         if (plan.anchor || !source.body.includes(`# ${skill}\n`)) throw new Error(`${name}: invalid or duplicate bootstrap`);
         plan.anchor = skill;
         const context = host === "gemini" ? "GEMINI.md" : "rules/AGENTS.md";
-        files.set(`${name}/${context}`, text(source.body));
+        files.set(`${name}/${context}`, text(contextBody(source.body, context)));
+        for (const [file, contents] of source.files) {
+          if (file !== "SKILL.md") files.set(`${name}/bootstrap/${file}`, contents);
+        }
       } else {
         plan.skills.push(skill);
         for (const [file, contents] of source.files) files.set(`${name}/skills/${skill}/${file}`, contents);
@@ -213,6 +240,7 @@ export function buildGooglePackages(root: string, host: GoogleHost): PackagePlan
       const dest = path.join(next, file);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, bytes, { mode });
+      if (mode & 0o111) fs.chmodSync(dest, mode);
     }
     checkTree(next, files);
     if (fs.existsSync(packages)) {

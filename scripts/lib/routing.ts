@@ -5,7 +5,10 @@
  */
 
 import * as path from "path";
-import { findTemplates, loadAndParseTemplate, loadPlugins, buildSkillToPlugins, type PluginInfo } from "./skill-parser";
+import {
+  findTemplates, loadAndParseTemplate, loadPlugins, buildSkillToPlugins, pluginLocalTemplates,
+  type PluginInfo, type TemplateFile, type PluginAttachment,
+} from "./skill-parser";
 
 export interface RoutingRow {
   name: string;
@@ -32,7 +35,7 @@ export function collectRouting(root: string): RoutingModel {
   const byPlugin = new Map<string, RoutingRow[]>();
   const orphans: RoutingRow[] = [];
 
-  for (const t of templates) {
+  function add(t: TemplateFile, owners: PluginAttachment[]) {
     const parsed = loadAndParseTemplate(t);
     const base = {
       name: parsed.authoring.name || t.skillName,
@@ -42,16 +45,20 @@ export function collectRouting(root: string): RoutingModel {
       template: t.path,
       paths: parsed.authoring.globs,
     };
-    const owners = skillToPlugins.get(t.skillName);
-    if (!owners || owners.length === 0) {
-      orphans.push({ ...base, platforms: [] });
-      continue;
-    }
+    if (!owners.length) orphans.push({ ...base, platforms: [] });
     for (const owner of owners) {
       const list = byPlugin.get(owner.pluginName) ?? [];
       list.push({ ...base, platforms: owner.platforms });
       byPlugin.set(owner.pluginName, list);
     }
+  }
+  const local = pluginLocalTemplates(root, plugins);
+  for (const t of local) add(t, [t.owner]);
+  for (const t of templates) {
+    const owners = skillToPlugins.get(t.skillName) ?? [];
+    const inherited = owners.filter(owner => !local.some(l =>
+      l.skillName === t.skillName && l.owner.pluginName === owner.pluginName));
+    if (!owners.length || inherited.length) add(t, inherited);
   }
   for (const list of byPlugin.values()) list.sort((a, b) => a.name.localeCompare(b.name));
   return { plugins, byPlugin, orphans };

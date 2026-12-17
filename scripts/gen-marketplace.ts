@@ -20,6 +20,7 @@ import { legacyCategorySelector, loadTaxonomy, pluginCategoryLabel } from "./lib
 import { projectPluginLogo } from "./lib/plugin-logo";
 import {
   findTemplates,
+  pluginLocalTemplates,
   loadAndParseTemplate,
   loadPlugins,
   buildSkillToPlugins,
@@ -332,6 +333,10 @@ function catalogDiscovery(marketplace: MarketplaceYaml): { categories: CatalogCa
     descriptions.set(template.skillName, parsed.authoring.description.replace(/\s+/g, " ").trim());
   }
 
+  for (const template of pluginLocalTemplates(ROOT, loadPlugins(path.join(ROOT, "plugins")))) {
+    const parsed = loadAndParseTemplate(template);
+    descriptions.set(`${template.owner.pluginName}/${template.skillName}`, parsed.authoring.description.replace(/\s+/g, " ").trim());
+  }
   const skills: CatalogSkill[] = [];
   const byCategory = new Map<string, CatalogCategory>();
   for (const entry of marketplace.plugins) {
@@ -354,7 +359,7 @@ function catalogDiscovery(marketplace: MarketplaceYaml): { categories: CatalogCa
         plugin: entry.name,
         categoryId: skill.category,
         categoryLabel: label,
-        description: descriptions.get(name) ?? "",
+        description: descriptions.get(`${entry.source}/${name}`) ?? descriptions.get(name) ?? "",
         platforms: skill.platforms ?? [...DEFAULT_SKILL_PLATFORMS],
       });
       const bucket = byCategory.get(skill.category) ?? { id: skill.category, label, plugins: [], skills: [] };

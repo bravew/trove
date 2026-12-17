@@ -11,7 +11,7 @@ export const SKILL_DIR_NOTE = {
     "(quoted, since it may contain spaces) before you run a command or open a file.",
 } as const;
 
-// A native package has its own filtered routing index and no repository docs.
+// A native package has its own filtered routing index and no repository fallback.
 export function googleRewrites(contextRoute: string) {
   return [
     { from: "${CLAUDE_SKILL_DIR}", to: SKILL_DIR_NOTE.token },
