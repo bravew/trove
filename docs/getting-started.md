@@ -1,10 +1,76 @@
 # Getting Started
 
-Trove delivers coding skills, workflow bootstrap, hooks, agents, and MCP server hookups to your AI coding assistant. One marketplace projects to Claude Code, Cursor, OpenAI Codex, GitHub Copilot CLI, OpenCode, Gemini CLI, and generic `AGENTS.md` hosts.
+Trove delivers coding skills, workflow bootstrap, hooks, agents, and MCP server hookups to your AI coding assistant. One marketplace projects to Claude Code, Cursor, OpenAI Codex, GitHub Copilot CLI, OpenCode, Google Antigravity, Gemini CLI, and generic `AGENTS.md` hosts.
 
 ## Install
 
-### Claude Code (recommended)
+### Google clients
+
+For a new consumer install, choose **Antigravity**. Its CLI is `agy`. Google [moved consumer access on June 18, 2026](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). If you use `gemini`, check [Gemini CLI organizational and legacy paid access](https://github.com/google-gemini/gemini-cli/blob/v0.74.0/README.md) and the [separate enterprise timeline](https://docs.cloud.google.com/gemini/docs/codeassist/sunset). Installing packages grants no model access. `gemini-api` is a different command.
+
+Install [Bun](https://bun.sh/) and the CLI you chose. Use a fresh clone or your existing checkout:
+
+```sh
+git clone https://github.com/bravew/trove.git
+cd trove
+bun install --frozen-lockfile
+./bin/trove list --platform=antigravity
+./bin/trove list --skills --platform=gemini
+./bin/trove info trove-workflow
+```
+
+Choose **one** of the following methods per package and client. The catalog counts `using-trove` as a logical entry. The workflow package supplies it once as a rule or context file, so it no longer appears as a separate Gemini skill.
+
+#### Managed role
+
+Run the block for your client. Setup builds the packages. Review each path and trust prompt. If you decline a Gemini link, setup stops without creating a fallback link. Rerun interactively when ready.
+
+```sh
+./setup --host antigravity --role dev
+agy plugin list --json
+```
+
+```sh
+./setup --host gemini --role dev
+gemini extensions list
+gemini skills list
+```
+
+Compare names with `./bin/trove list --role=dev --platform=antigravity` or substitute `gemini`. Use both `--host` flags if you want both clients. After pulling changes, repeat the **same host and role**. Omitting the role selects all packages. Changing roles installs the new selection before removing previously managed packages for that client. A failed run keeps successes for retry. Antigravity refreshes changed copies and restores disabled status. Gemini live links follow rebuilds. Restart the client or open a fresh session to reload.
+
+`./setup --uninstall` acts on **all managed hosts**, including tracked symlinks and Copilot registrations. It does not uninstall manual packages. Enable disabled Gemini extensions first if you want setup to remove them. If a CLI is missing or ownership cannot be verified, inspect the reported path, restore the original client or checkout and retry. See [installer state](user-config.md#google-installer-state).
+
+#### Manual single package
+
+Run `bun run build` first. Choose one block. Run its last command only when you want to remove the package.
+
+```sh
+agy plugin validate --strict --json ./output/antigravity/plugins/trove-workflow
+agy plugin install ./output/antigravity/plugins/trove-workflow
+agy plugin list --json
+# Remove this manual copy:
+agy plugin uninstall trove-workflow
+```
+
+```sh
+gemini extensions validate ./output/gemini/plugins/trove-workflow
+gemini extensions link ./output/gemini/plugins/trove-workflow
+gemini extensions list
+gemini skills list
+# Remove this manual link:
+gemini extensions uninstall trove-workflow
+```
+
+Rebuild and reinstall to refresh a manual Antigravity copy. Check the existing path first because installation can replace it. A manual Gemini link needs only a rebuild. Unlink with native uninstall **before** moving the checkout, then link from the new path. For managed installs, uninstall from the old checkout and rerun setup from the new one. Keep the checkout available for future refresh and removal.
+
+#### Conflicts and other surfaces
+
+- Both clients use `~/.gemini`. Antigravity plugins live in `~/.gemini/config/plugins/`; Gemini CLI links have metadata under `~/.gemini/extensions/`. Never clear the shared directory. Check inventories for prior [imports](https://antigravity.google/docs/cli/gcli-migration/), manual installs or untracked links. Setup will not adopt them. Remove an entry through its original client only after verifying ownership. Setup migrates matching old Trove symlinks recorded in `installed-links.tsv`.
+- Without `agy`, the [App and IDE plugin docs](https://antigravity.google/docs/plugins/) describe placing a complete generated package under `.agents/plugins/` in one workspace or `~/.gemini/config/plugins/` globally. [Loose skills](https://antigravity.google/docs/skills/) under `.agents/skills/` have no plugin bootstrap. Test these separately in a clean workspace. Don't copy the staging tree alongside a package. Shared discovery roots can shadow or duplicate skills. Desktop behavior remains [unverified](host-matrix.md#google-verification).
+- For a missing helper, check the loaded skill location, rebuild, refresh the package and check the skill's runtime prerequisites. Resolve relative paths beside the installed `SKILL.md`, not in the working directory. Quote paths with spaces.
+- Trove generates local directories under ignored `output/`. A repository URL, the Claude marketplace and Codex's `.agents/plugins/marketplace.json` cannot deliver them. [Antigravity partner review](https://antigravity.google/docs/build-plugins/) and [Gemini gallery distribution](https://github.com/google-gemini/gemini-cli/blob/v0.74.0/docs/extensions/releasing.md) are separate work. Gemini gallery discovery requires a public repository with the `gemini-cli-extension` topic and a manifest at the repository or release archive root.
+
+### Claude Code
 
 ```bash
 # Add the marketplace
@@ -77,7 +143,7 @@ marketplace remains registered.
 | `trove-infra` | DevOps | Terraform · AWS CDK · Docker |
 | `trove-research` | PMs and engineers | Last-30-days pulse · global + Chinese platforms |
 
-**53 first-party skills** total. Optional MCP connector metadata lives on the role plugins; curated third-party entries are added only after they project as real installable plugins.
+The [catalog](../catalog.json) also includes `trove-doc`, `trove-media` and `trove-sports`. Optional MCP connector metadata lives on the role plugins; curated third-party entries are added only after they project as real installable plugins.
 
 For the full skill inventory with file-glob auto-attach and natural-language triggers, see [routing.md](./routing.md) — it's auto-generated from skill frontmatter.
 
@@ -85,11 +151,11 @@ For the full skill inventory with file-glob auto-attach and natural-language tri
 
 1. **Skills** are Markdown files with YAML frontmatter (`SKILL.md.tmpl`) — coding conventions, review checklists, workflow playbooks.
 2. **Plugins** bundle related skills, hooks, agents, and MCP servers (e.g., `trove-dev` ships coding conventions while `trove-workflow` ships methodology and bootstrap).
-3. The **marketplace** is a catalog (`marketplace.yaml`) your AI tool reads to discover and install plugins.
+3. The **marketplace** is a catalog (`marketplace.yaml`) used to build host-specific outputs. Google clients install from the generated directories.
 4. Skills **activate** in three ways depending on frontmatter:
    - **Auto-attach** by file glob — `trove-python` activates whenever `**/*.py` is open
    - **Trigger phrases** — `trove-review` fires on "review this diff" or "code review"
-   - **Manual** — `user-invocable: true` skills only run when explicitly asked
+   - **Manual** — `activation.manual: true` requires explicit invocation on hosts that support it
 
 ## Updating
 
@@ -111,7 +177,7 @@ copilot plugin marketplace update trove
 copilot plugin update trove-dev@trove
 copilot plugin update trove-workflow@trove
 
-# Universal install
+# Universal install with all roles. For a scoped install repeat your --host and --role.
 cd ~/.trove && git pull && ./setup
 ```
 

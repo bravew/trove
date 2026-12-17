@@ -11,7 +11,10 @@ Trove workflow bootstrap starts with the `trove-workflow` plugin.
 - Cursor: the hook remains in the plugin manifest, `output/cursor/.agents/skills/using-trove/SKILL.md` is emitted as a native skill, and `output/cursor/rules/using-trove.mdc` is always-apply while Cursor hook context is unreliable.
 - Codex and generic AGENTS.md hosts: scoped `AGENTS.md` files contain a bootstrap pointer to `.agents/skills/using-trove/SKILL.md`.
 - OpenCode: `output/opencode/plugins/trove-workflow/index.ts` prepends the anchor through the host plugin surface.
+- Antigravity: `output/antigravity/plugins/trove-workflow/rules/AGENTS.md` points to `../routing.md`.
 - Gemini CLI: `output/gemini/plugins/trove-workflow/gemini-extension.json` points at `GEMINI.md`, generated from the anchor body.
+
+Both Google packages ship `using-trove` only as context. `routing.md` next to each native manifest lists only on-demand skills in that package. Disable or remove the package to opt out. See [verification limits](host-matrix.md#google-verification).
 
 ## Opt-out
 

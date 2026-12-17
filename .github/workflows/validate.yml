@@ -78,10 +78,10 @@ jobs:
         name: Projection + workflow + delegation tests
 
       - run: bun run test:acceptance:artifacts
-        name: Bootstrap acceptance artifact checks
+        name: Bootstrap and native package artifact checks
 
-      - run: tests/acceptance/setup-links.sh
-        name: Installer link layout in a disposable HOME
+      - run: bun run test:acceptance:setup
+        name: Isolated installer lifecycle checks (stub clients)
 
       - run: npm install -g @anthropic-ai/claude-code
         name: Install Claude Code for strict manifest validation

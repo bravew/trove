@@ -1,8 +1,8 @@
 # Trove
 
-Open-source plugin marketplace for AI coding assistants. Author skills once in Markdown — ship them to **Claude Code**, **Cursor**, **OpenAI Codex**, **GitHub Copilot CLI**, **OpenCode**, **Gemini CLI**, and any tool that reads `AGENTS.md`.
+Open-source plugin marketplace for AI coding assistants. Author skills once in Markdown — ship them to **Claude Code**, **Cursor**, **OpenAI Codex**, **GitHub Copilot CLI**, **OpenCode**, **Google Antigravity**, **Gemini CLI**, and any tool that reads `AGENTS.md`.
 
-**10 first-party plugins, 72 first-party skills, 7 projection surfaces.** Optional MCP connector metadata lives on the role plugins until a curated third-party entry projects as a real installable plugin.
+**10 first-party plugins, 74 catalog skills, 8 projection surfaces.** Optional MCP connector metadata lives on the role plugins until a curated third-party entry projects as a real installable plugin.
 
 ## Install
 
@@ -27,7 +27,22 @@ git clone https://github.com/bravew/trove.git ~/.trove
 cd ~/.trove && ./setup
 ```
 
-The universal `setup` script installs to Claude Code, Cursor, Codex, GitHub Copilot CLI, OpenCode, and Gemini CLI. Pass repeated `--host claude` / `--host cursor` / `--host codex` / `--host copilot` / `--host opencode` / `--host gemini` flags to scope, or `--role dev` / `--role design` / `--role pm` to select Copilot plugins by role. Use `--host agents` for the generic `AGENTS.md` output. Setup records the links, Copilot plugins, and marketplace registration it creates; existing user entries are never claimed, and `./setup --uninstall` reverses only owned state.
+### Google clients
+
+Start with **Antigravity** and the `agy` CLI. If your account still supports Gemini CLI, use `gemini` instead. Install [Bun](https://bun.sh/) and run these commands in a clone of Trove, **instead of** the universal setup above:
+
+```sh
+bun install --frozen-lockfile
+./bin/trove list --platform=antigravity
+./bin/trove info trove-workflow
+./setup --host antigravity --role dev
+agy plugin list --json
+# Alternative: ./setup --host gemini --role dev
+```
+
+Trove is the catalog. Setup installs local plugin copies with `agy` or links local extensions with `gemini`. Neither client installs from this repository URL. See [single-package installs, access and migration](docs/getting-started.md#google-clients).
+
+Repeat `--host` to select multiple clients. `--role dev|design|pm|devops|all` filters Google and Copilot packages. Use `--host agents` for generic `AGENTS.md` output. `./setup --uninstall` removes managed entries **across hosts** and leaves manual installations alone.
 
 ## Upgrade
 
@@ -49,7 +64,8 @@ copilot plugin marketplace update trove
 copilot plugin update trove-dev@trove
 copilot plugin update trove-workflow@trove
 
-# Universal ./setup clone (recommended for most users)
+# Managed Google packages: repeat your original --host and --role after pulling.
+# Universal ./setup clone with all roles
 cd ~/.trove && git pull && ./setup
 # or, equivalently, the install-aware upgrader:
 ./bin/trove upgrade                         # interactive; --check for dry-run
@@ -83,7 +99,8 @@ Optional MCP connector metadata lives on role plugins such as `trove-design`, `t
 | Cursor | ✅ native skills + scoped rules | partial | subagents | ✅ | native |
 | OpenAI Codex | ✅ | — | — | ✅ | native |
 | OpenCode | ✅ | bootstrap plugin | — | — | `~/.config/opencode/skills` |
-| Gemini CLI | ✅ via extension | bootstrap context | — | ✅ via extension | `~/.gemini/extensions` |
+| Google Antigravity | ✅ via plugin | workflow rule only | — | — | local copy via `agy` |
+| Gemini CLI | ✅ via extension | workflow context only | — | — | local link via `gemini` |
 | GitHub Copilot CLI | ✅ native plugin skills | local command hooks; interactive prompt hooks | ✅ | ✅ | native |
 | Windsurf / Aider / Junie | `AGENTS.md` fallback | — | — | — | manual |
 
@@ -186,6 +203,7 @@ marketplace.yaml                          ─┘
                                                                   ├─ Codex:        output/codex/.agents/skills/<skill>/SKILL.md
                                                                   ├─ Copilot CLI:  plugins/<plugin>/{.plugin,.copilot}/ + .github/plugin/marketplace.json
                                                                   ├─ OpenCode:     output/opencode/.agents/skills + plugins/<plugin>/index.ts
+                                                                  ├─ Antigravity:  output/antigravity/plugins/<plugin>/{plugin.json,skills,rules}
                                                                   ├─ Gemini CLI:   output/gemini/.agents/skills + plugins/<plugin>/{skills,GEMINI.md}
                                                                   └─ AGENTS.md:    output/agents/AGENTS.md + per-plugin scoped files
 ```
