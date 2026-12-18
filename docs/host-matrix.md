@@ -14,7 +14,7 @@ Related: `scripts/lib/projection.ts` (per-host field allowlists),
 
 | Profile | Emitted frontmatter | Used by |
 |---|---|---|
-| `strict` | `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools` | Codex, OpenCode, Gemini, AGENTS.md, uploads; Copilot starts here and narrows to its four documented fields |
+| `strict` | `name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools` | Codex, OpenCode, Antigravity, Gemini, AGENTS.md, uploads; Copilot starts here and narrows to its four documented fields |
 | `claude` | spec fields plus Claude Code's documented fields (`paths`, `when_to_use`, invocation controls, `context`, `model`, `hooks`, …) | Claude Code |
 | `cursor` | `name`, `description`, `paths`, `disable-model-invocation`, `icon`, `color`, `metadata` | Cursor |
 
@@ -31,9 +31,23 @@ and folds into `description` for strict hosts, which have no equivalent field.
 | Cursor | `output/cursor/.agents/skills/<skill>/SKILL.md` + `output/cursor/rules/<skill>.mdc` | `~/.cursor/skills/trove/<skill>/` | Cursor skills root, **recursive grouping supported** | `name`, `description`, `paths`, `disable-model-invocation`, `icon`, `color`, `metadata` | `tests/projection.test.ts`; `tests/acceptance/setup-links.sh` | cursor.com/docs/skills, /docs/context/rules | 2026-08-28 |
 | OpenAI Codex | `output/codex/.agents/skills/<skill>/SKILL.md`, `plugins/*/.codex-plugin/plugin.json` | `~/.agents/skills/<skill>/` | `~/.agents/skills/<skill>/SKILL.md` (USER scope) | Agent Skills spec fields | in-repo spec gate in `bun run validate`; `tests/acceptance/setup-links.sh` | developers.openai.com/codex/skills, /plugins/build/plugins | 2026-08-28 |
 | OpenCode | `output/opencode/.agents/skills/<skill>/SKILL.md`, `output/opencode/plugins/<plugin>/index.ts` | `~/.config/opencode/skills/<skill>/` | project: `.opencode/skills`, `.claude/skills`, `.agents/skills`; global: `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | `name`, `description`, `license`, `compatibility`, `metadata` — "unknown frontmatter fields are ignored" | in-repo spec gate; `tests/acceptance/setup-links.sh` | opencode.ai/docs/skills | 2026-08-28 |
-| Gemini CLI | `output/gemini/.agents/skills/<skill>/SKILL.md`, `output/gemini/plugins/<plugin>/` (extension) | `gemini extensions link`, else `~/.gemini/extensions/<plugin>/` | extensions from `<home>/.gemini/extensions`, skills inside one from `skills/<name>/SKILL.md`; workspace `.agents/skills` takes precedence over `.gemini/skills` | Agent Skills spec fields | in-repo spec gate; manifest checks in `bun run validate` | geminicli.com/docs/cli/skills, /docs/extensions/reference | 2026-08-28 |
+| Antigravity | `output/antigravity/plugins/<plugin>/plugin.json` | `agy plugin install` local copy | `~/.gemini/config/plugins/`, project `.agents/plugins/`; loose skills in `.agents/skills/` | strict projection | `agy plugin validate --strict --json`, installed inventory | [plugins](https://antigravity.google/docs/plugins/), [skills](https://antigravity.google/docs/skills/) | 2026-12-16 CLI |
+| Gemini CLI | `output/gemini/plugins/<plugin>/gemini-extension.json` | `gemini extensions link` | `~/.gemini/extensions/`; extension `skills/<skill>/SKILL.md`; workspace `.agents/skills` precedes `.gemini/skills` | strict projection | `gemini extensions validate`, installed extension and skill listings | [extensions](https://geminicli.com/docs/extensions/reference/), [skills](https://geminicli.com/docs/cli/skills/) | 2026-12-16 CLI |
 | GitHub Copilot CLI | `output/copilot/.agents/skills/<skill>/SKILL.md`, `plugins/*/.plugin/plugin.json`, `plugins/*/.copilot/skills/`, `.github/plugin/marketplace.json` | `copilot plugin`; `./setup --host copilot`; explicit `--host agents` fallback | project: `.github/skills`, `.claude/skills`, `.agents/skills`; personal: `~/.copilot/skills`, `~/.agents/skills`; plugin manifest: `.plugin/plugin.json` first, `.claude-plugin/plugin.json` last | `name`, `description`, `license`, `allowed-tools`; Trove initially omits tool pre-approval | `tests/copilot-contract.test.ts`; native artifact validation; `tests/acceptance/setup-links.sh` | docs.github.com/copilot/reference/copilot-cli-reference/cli-plugin-reference, /how-tos/copilot-cli/customize-copilot/agents/agent-skills | 2026-11-09 |
 | Generic (AGENTS.md) | `output/agents/AGENTS.md` + `output/agents/plugins/<plugin>/AGENTS.md` | copied into project roots | nearest-scope `AGENTS.md` | n/a — prose only | `tests/projection.test.ts` | AGENTS.md convention (Copilot, Windsurf, Aider, Junie) | 2026-08-28 |
+
+## Google verification
+
+2026-12-16, macOS arm64, Darwin 27.3.0, Trove `2026.12.16.1`. These are tested versions, not minimum versions. See the [pinned smoke test and checksums](../tests/acceptance/google-native.md) and [release checks](https://github.com/bravew/trove/issues/101).
+
+| Surface | Version | Evidence and limits |
+|---|---|---|
+| Antigravity CLI | 1.5.32 | Strict validation, 10 copies, 73 skills plus one workflow rule, disabled refresh and removal. `trove-workflow` listed 23 skills and `AGENTS.md`. |
+| Gemini CLI | 0.74.0 | 10 validated live links, 73 skills plus workflow context, refusal without consent, role change and removal. Each validation warned about the exact four-part CalVer. |
+| Antigravity App | 2.41.1 | [Release notes](https://antigravity.google/changelog) and local version only. Clean-profile discovery and rule activation unverified. |
+| Antigravity IDE | 2.10.0 | Release notes only. No isolated IDE available. |
+
+Both CLI install orders restored empty inventories. Checks covered installed routing, a nested licensed audio file and Pulse's `--help` outside the checkout. No sign-in, model call, actual skill invocation or bootstrap timing test ran. No claim covers remote agents. Before claiming activation, use an authorized clean profile for **each** surface, inspect the workflow rule or context, ask for a harmless brainstorm in a fresh session, check that routing precedes tool use, locate a bundled resource, then disable or remove and verify disappearance. Repeat with a workspace-only plugin separately. Recheck stable feeds before announcing support.
 
 ## Agents
 
@@ -57,7 +71,7 @@ from `.github/hooks/*.json`. Prompt hooks run only for interactive
 ## Naming
 
 A skill `name` must equal its parent directory name (Agent Skills spec), and
-`./setup` links that directory into the install target above. Four of those
+the Google packages preserve that directory inside `skills/`. Four other
 targets are flat roots shared with every other publisher — Codex
 `~/.agents/skills/`, OpenCode `~/.config/opencode/skills/`, Copilot personal
 `~/.copilot/skills`, and the `~/.claude/skills/` fallback — with no namespace
@@ -74,6 +88,7 @@ file (`assets/logo.svg`, `viewBox="0 0 512 512"`) is projected by the build:
 
 | Host | Emitted | Field |
 |---|---|---|
+| Antigravity | `plugin.json` | `logo` points to a verified relative asset copied into the package. |
 | Cursor | `.cursor-plugin/plugin.json` and `.cursor-plugin/marketplace.json` | `logo` (`assets/logo.svg`). Relative paths are fetched from GitHub raw, so the file has to be committed. |
 | Codex | `.codex-plugin/plugin.json` `interface` | `logo` and `composerIcon` (`./assets/logo.svg`); `brandColor` when `plugin.yaml` sets it |
 | Claude Code, Copilot, OpenCode, Gemini | not emitted | No documented plugin-logo field. An unknown key would fail strict validation or be ignored. |
@@ -89,10 +104,10 @@ this repo validates against. Verified 2026-09-28 against
 
 | Field | Where | Why |
 |---|---|---|
-| `allowed-tools` | Codex, OpenCode, Gemini, AGENTS.md | The spec encodes it as a space-separated list, which cannot represent an authored pattern containing whitespace such as `Bash(git *)`. Hosts that ignore the field get nothing rather than a corrupt token. Tracked by `HostCapabilities.supportsToolAllowlistMetadata`. |
+| `allowed-tools` | Codex, OpenCode, Antigravity, Gemini, AGENTS.md | The spec encodes it as a space-separated list, which cannot represent an authored pattern containing whitespace such as `Bash(git *)`. Hosts that ignore the field get nothing rather than a corrupt token. Tracked by `HostCapabilities.supportsToolAllowlistMetadata`. |
 | `disable-model-invocation` | everywhere, unless explicitly authored | It means manual-only. `user-invocable: false` means the opposite — model-only. Translating one into the other inverted 22 skills in Cursor. Author manual-only intent as `activation.manual: true`, or per host via `host-overrides`. |
 | `version` | everywhere | Removed from the authoring vocabulary: it reached no host and duplicated the repository `VERSION`, which is what every generated manifest is stamped from. |
-| `logo` | Claude Code, Copilot, OpenCode, Gemini plugin manifests | Those hosts have no documented plugin-logo field. Cursor and Codex receive the projection in Plugin logos above. |
+| `logo` | Claude Code, Copilot, OpenCode, Gemini plugin manifests | Those hosts have no documented plugin-logo field. Antigravity, Cursor and Codex receive the projection in Plugin logos above. |
 
 ## Installer layout
 
@@ -103,3 +118,5 @@ a disposable `HOME`. Copilot plugin ownership is recorded separately in
 `installed-copilot-plugins.txt`; a marketplace sentinel is written only when
 setup registered it. Existing plugins are left user-owned, role changes remove
 only setup-owned plugins, and marketplace removal never uses `--force`.
+
+Google setup uses native commands and [per-client ownership ledgers](user-config.md#google-installer-state). The offline lifecycle tests run with `bun run test:acceptance:setup`. Native CLI tests run separately.

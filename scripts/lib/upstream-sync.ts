@@ -17,7 +17,7 @@ import {
   type UpstreamSource,
 } from "./upstream-manifest";
 import { noninteractiveGitEnv } from "./git-env";
-import { isUnownedSupportName } from "./support-files";
+import { isPrivateSupportName, isUnownedSupportName } from "./support-files";
 
 export { isCanonicalArtifactPath };
 
@@ -278,10 +278,17 @@ export function transformSelection(
   return transformed.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+function skipLocalEntry(name: string, prefix: string): boolean {
+  if (isPrivateSupportName(name)) {
+    throw new SyncError(`Move private file '${path.posix.join(prefix, name)}' outside the skill before syncing`);
+  }
+  return isUnownedSupportName(name);
+}
+
 export function walkLocal(directory: string, prefix = ""): TreeEntry[] {
   const entries: TreeEntry[] = [];
   for (const item of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (isUnownedSupportName(item.name)) continue;
+    if (skipLocalEntry(item.name, prefix)) continue;
     const absolute = path.join(directory, item.name);
     const relative = prefix ? `${prefix}/${item.name}` : item.name;
     const stat = fs.lstatSync(absolute);
@@ -948,7 +955,7 @@ function carryUnownedFiles(
   const ownedPaths = new Set(owned.map((entry) => entry.path));
   const visit = (directory: string, prefix = ""): void => {
     for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (isUnownedSupportName(item.name)) continue;
+      if (skipLocalEntry(item.name, prefix)) continue;
       const relative = prefix ? `${prefix}/${item.name}` : item.name;
       const absolute = path.join(directory, item.name);
       if (item.isDirectory()) {

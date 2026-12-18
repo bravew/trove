@@ -10,13 +10,14 @@
 #   ./setup --host codex       # Codex only
 #   ./setup --host copilot     # Copilot CLI native plugins
 #   ./setup --host opencode    # OpenCode only
-#   ./setup --host gemini      # Gemini CLI only
+#   ./setup --host antigravity # Local plugins via agy
+#   ./setup --host gemini      # Live extensions via Gemini CLI
 #   ./setup --host cursor --host codex
 #   ./setup --host all         # All detected hosts
 #   ./setup --role dev         # Developer plugins only
 #   ./setup --role design      # Designer plugins only
 #   ./setup --role all         # All roles (default)
-#   ./setup --uninstall        # Remove every link this installer created
+#   ./setup --uninstall        # Remove managed entries across hosts
 #
 set -euo pipefail
 
@@ -48,8 +49,11 @@ while [[ $# -gt 0 ]]; do
     --role) ROLE_ARG="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --help|-h)
-      echo "Usage: ./setup [--host claude|cursor|codex|opencode|gemini|copilot|agents|all]... [--role dev|design|pm|devops|all]"
-      echo "       ./setup --uninstall"
+      echo "Usage: ./setup [--host claude|cursor|codex|opencode|antigravity|gemini|copilot|agents|all]... [--role dev|design|pm|devops|all]"
+      echo "       ./setup --uninstall  (all managed hosts, not manual installations)"
+      echo "Google: use antigravity (agy plugin copies) or, for supported accounts, gemini"
+      echo "(Gemini CLI live links with native consent). Neither uses gemini-api."
+      echo "Repeat the same host and role to refresh; see docs/getting-started.md for manual installs."
       exit 0
       ;;
     *) err "Unknown argument: $1"; exit 1 ;;
@@ -68,6 +72,10 @@ esac
 # links is never touched: a user skill that happens to share a name with a
 # Trove skill wins, and we say so.
 TROVE_STATE_DIR="${TROVE_HOME:-$HOME/.trove}"
+if [[ "$TROVE_STATE_DIR" != /* ]]; then
+  TROVE_STATE_DIR="$PWD/$TROVE_STATE_DIR"
+  export TROVE_HOME="$TROVE_STATE_DIR"
+fi
 LINK_MANIFEST="$TROVE_STATE_DIR/installed-links.tsv"
 COPILOT_PLUGIN_MANIFEST="$TROVE_STATE_DIR/installed-copilot-plugins.txt"
 COPILOT_MARKETPLACE_SENTINEL="$TROVE_STATE_DIR/copilot-marketplace-owned"
@@ -146,7 +154,10 @@ uninstall_links() {
   local removed=0 kept=0
   while IFS=$'\t' read -r host target; do
     [[ -n "${target:-}" ]] || continue
-    if [[ -L "$target" ]] && owned_by_trove "$target"; then
+    if [[ "$host" == gemini && ( "$target" != "$HOME/.gemini/extensions/${target##*/}" ||
+        "$(readlink "$target" 2>/dev/null || true)" != "$SCRIPT_DIR/output/gemini/plugins/${target##*/}" ) ]]; then
+      kept=$((kept + 1))
+    elif [[ -L "$target" ]] && owned_by_trove "$target"; then
       rm "$target"
       removed=$((removed + 1))
     else
@@ -222,11 +233,51 @@ uninstall_copilot() {
   ok "Removed $removed Copilot plugin(s); left $kept Copilot entry/entries"
 }
 
+# Keep build, native read/modify/write and legacy link migration in the same
+# critical section. A crash leaves a visible lock, never an implicit takeover.
+lock_google_setup() {
+  mkdir -p "$TROVE_STATE_DIR"
+  GOOGLE_LOCK="$TROVE_STATE_DIR/google-setup.lock"
+  if ! mkdir "$GOOGLE_LOCK" 2>/dev/null; then
+    err "Google setup is locked: $GOOGLE_LOCK. Check for another setup process before clearing a stale lock."
+    exit 1
+  fi
+  trap 'rmdir "$GOOGLE_LOCK"' EXIT
+  # Different TROVE_HOME values can still target the same native profile.
+  GOOGLE_PROFILE_LOCK="$HOME/.trove-google-setup.lock"
+  if ! mkdir "$GOOGLE_PROFILE_LOCK" 2>/dev/null; then
+    err "Google setup is locked: $GOOGLE_PROFILE_LOCK. Check for another setup process before clearing a stale lock."
+    exit 1
+  fi
+  trap 'rmdir "$GOOGLE_PROFILE_LOCK" "$GOOGLE_LOCK"' EXIT
+}
+
 if [[ "$UNINSTALL" -eq 1 ]]; then
+  failed=0
+  if [[ -d "$TROVE_STATE_DIR" ]]; then
+    lock_google_setup
+    for host in gemini antigravity; do
+      if [[ -f "$TROVE_STATE_DIR/installed-$host.json" ]]; then
+        bun "$SCRIPT_DIR/scripts/setup-google.ts" "$host" --uninstall || failed=1
+      fi
+    done
+  fi
   uninstall_links
   uninstall_copilot
-  exit 0
+  exit "$failed"
 fi
+
+has_gemini() {
+  command -v gemini &>/dev/null && gemini extensions link --help &>/dev/null
+}
+
+has_antigravity() {
+  local usage cmd
+  command -v agy &>/dev/null && usage=$(agy plugin --help 2>&1) || return 1
+  for cmd in list install uninstall validate disable; do
+    grep -Eq "^[[:space:]]*$cmd[[:space:]]" <<< "$usage" || return 1
+  done
+}
 
 # ── Host detection ───────────────────────────────────────────
 detect_hosts() {
@@ -252,9 +303,20 @@ detect_hosts() {
     hosts+=("opencode")
   fi
 
-  if command -v gemini &>/dev/null || [[ -d "$HOME/.gemini" ]]; then
-    hosts+=("gemini")
-  fi
+  # An existing installation needs an explicit opt-in to a new Google host.
+  # Both clients share ~/.gemini, so that directory tells us nothing.
+  local host
+  for host in antigravity gemini; do
+    if "has_$host"; then
+      if [[ "${1:-}" != all && ! -f "$TROVE_STATE_DIR/installed-$host.json" ]] &&
+          compgen -G "$TROVE_STATE_DIR/installed-*" >/dev/null &&
+          ! grep -q "^$host[[:space:]]" "$LINK_MANIFEST" 2>/dev/null; then
+        warn "Not adding $host to an existing setup. Use --host $host to opt in." >&2
+      else
+        hosts+=("$host")
+      fi
+    fi
+  done
 
   # Always include "agents" (generic AGENTS.md)
   hosts+=("agents")
@@ -283,12 +345,15 @@ hosts_from_config() {
     echo ""
     return
   fi
-  "$SCRIPT_DIR/bin/trove" config get hosts 2>/dev/null | tr ',' ' ' | xargs || echo ""
+  if ! "$SCRIPT_DIR/bin/trove" config get hosts | tr ',' ' ' | xargs; then
+    err "Cannot read configured hosts. Check $cfg_dir/config.yaml and run bun install --frozen-lockfile."
+    return 1
+  fi
 }
 
 if [[ "${#HOST_ARGS[@]}" -gt 0 ]]; then
   if [[ " ${HOST_ARGS[*]} " == *" all "* ]]; then
-    HOSTS=$(detect_hosts)
+    HOSTS=$(detect_hosts all)
   else
     HOSTS="${HOST_ARGS[*]}"
   fi
@@ -311,6 +376,18 @@ info "Role: ${ROLE_ARG}"
 if ! command -v bun &>/dev/null; then
   err "bun is required. Install: https://bun.sh"
   exit 1
+fi
+
+if [[ " $HOSTS " == *" antigravity "* || " $HOSTS " == *" gemini "* ]]; then
+  if [[ " $HOSTS " == *" antigravity "* ]] && ! has_antigravity; then
+    err "Antigravity requires agy with plugin commands. For App/IDE manual setup see docs/getting-started.md."
+    exit 1
+  fi
+  if [[ " $HOSTS " == *" gemini "* ]] && ! has_gemini; then
+    err "Gemini CLI is required (gemini extensions link). Install it for a supported account."
+    exit 1
+  fi
+  lock_google_setup
 fi
 
 # ── Install dependencies ────────────────────────────────────
@@ -425,53 +502,6 @@ setup_opencode() {
   fi
 }
 
-# ── Gemini CLI setup ─────────────────────────────────────────
-setup_gemini() {
-  header "Gemini CLI"
-
-  # Gemini loads extensions from <home>/.gemini/extensions, and each generated
-  # extension carries its plugin's bundled skills plus GEMINI.md context.
-  # `gemini extensions link` is the documented way to point at a working
-  # directory, so use it when the CLI is present and fall back to symlinks.
-  # Source: geminicli.com/docs/extensions/reference.
-  local ext_source="$SCRIPT_DIR/output/gemini/plugins"
-  if [[ ! -d "$ext_source" ]]; then
-    warn "No generated Gemini extensions at $ext_source. Did the build run?"
-    return 0
-  fi
-
-  LINK_HOST="gemini"
-  forget_host_links "gemini"
-  mkdir -p "$HOME/.gemini/extensions"
-
-  local linked=0
-  for ext_dir in "$ext_source"/*/; do
-    [[ -f "$ext_dir/gemini-extension.json" ]] || continue
-    local name
-    name=$(basename "$ext_dir")
-    if command -v gemini &>/dev/null && gemini extensions link "${ext_dir%/}" &>/dev/null; then
-      linked=$((linked + 1))
-      continue
-    fi
-    local target="$HOME/.gemini/extensions/$name"
-    if [[ -L "$target" ]]; then
-      if owned_by_trove "$target"; then rm "$target"; else
-        warn "Skipping $name: $target is a symlink we did not create"
-        continue
-      fi
-    elif [[ -e "$target" ]]; then
-      warn "Skipping $name: $target already exists and is not a Trove link"
-      continue
-    fi
-    ln -sfn "${ext_dir%/}" "$target"
-    mkdir -p "$TROVE_STATE_DIR"
-    printf '%s\t%s\n' "gemini" "$target" >> "$LINK_MANIFEST"
-    linked=$((linked + 1))
-  done
-
-  ok "$linked Gemini extension(s) installed"
-}
-
 # ── Copilot CLI setup ────────────────────────────────────────
 setup_copilot() {
   header "Copilot CLI"
@@ -554,7 +584,10 @@ for host in $HOSTS; do
     cursor)   setup_cursor   ;;
     codex)    setup_codex    ;;
     opencode) setup_opencode ;;
-    gemini)   setup_gemini   ;;
+    antigravity|gemini)
+      header "$host"
+      bun "$SCRIPT_DIR/scripts/setup-google.ts" "$host" "$ROLE_ARG"
+      ;;
     copilot)  setup_copilot  ;;
     agents)   setup_agents   ;;
     *)        warn "Unknown host: $host" ;;
@@ -565,6 +598,6 @@ done
 header "Setup Complete"
 echo ""
 info "Marketplace version: ${VERSION}"
-info "Update: cd $(basename "$SCRIPT_DIR") && git pull && ./setup"
+info "To update, pull changes and rerun setup with the same host flags and --role $ROLE_ARG."
 echo ""
 ok "Trove is ready!"

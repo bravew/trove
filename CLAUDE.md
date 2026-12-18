@@ -48,12 +48,13 @@ bun run bump-version          # Auto-bump VERSION file
 bun run promote-stable        # Promote canary to stable
 
 # Setup (installs to detected hosts)
-./setup                       # Auto-detect Claude/Cursor/Codex/OpenCode/Gemini
+./setup                       # Auto-detect Claude/Cursor/Codex/Copilot/OpenCode/Antigravity/Gemini
 ./setup --host claude         # Claude Code only
 ./setup --host opencode       # OpenCode only
+./setup --host antigravity    # Local copies via agy
 ./setup --host gemini         # Gemini CLI only
 ./setup --role dev            # Developer plugins only
-./setup --uninstall           # Remove every link the installer created
+./setup --uninstall           # Remove managed entries across hosts
 ```
 
 ## Architecture
@@ -70,8 +71,8 @@ Each stage must run in order. `bun run build` runs all three sequentially.
 
 ### Host Adapter System (`hosts/`)
 
-Seven host configs (`claude.ts`, `cursor.ts`, `codex.ts`, `copilot.ts`,
-`agents.ts`, `opencode.ts`, `gemini.ts`) each define:
+Eight host configs (`claude.ts`, `cursor.ts`, `codex.ts`, `copilot.ts`,
+`agents.ts`, `opencode.ts`, `antigravity.ts`, `gemini.ts`) each define:
 - Where outputs land (`pluginSubdir`, `marketplaceSubdir`)
 - Supported features (hooks, agents, MCP, rules, marketplace — varies per platform)
 - Which projection profile a `skill` artifact uses (`skillProjection`)
@@ -80,7 +81,7 @@ Seven host configs (`claude.ts`, `cursor.ts`, `codex.ts`, `copilot.ts`,
 Frontmatter is **rebuilt** per host from an explicit allowlist in
 `scripts/lib/projection.ts`, never edited in place — a host receives only fields
 its profile permits. `strict` emits the six Agent Skills fields (Codex,
-OpenCode, Gemini, AGENTS.md); `claude` and `cursor` add each host's documented
+OpenCode, Antigravity, Gemini, AGENTS.md); `claude` and `cursor` add each host's documented
 extras. `docs/host-matrix.md` records every discovery root, honored field,
 source URL, and verification date.
 
@@ -102,8 +103,10 @@ from `user-invocable: false`, which means the opposite.
 
 Generated output: Claude gets `SKILL.md` in-place next to the template. Other
 hosts get `output/<host>/<skillOutputDir>/<skill>/SKILL.md` — `.agents/skills`
-for Cursor, Codex, OpenCode, and Gemini, which all document it as a discovery
+for Cursor, Codex, OpenCode, Antigravity, and Gemini, which all document it as a discovery
 root.
+
+For Google packages, explicitly list `antigravity` and/or `gemini` on each skill. `scripts/lib/google-packages.ts` assembles `output/<host>/plugins/<plugin>/` with filtered routing and a context-only workflow anchor. Run `bun run test:acceptance:artifacts` and `bun run test:acceptance:setup`; native checks require [pinned clients](tests/acceptance/google-native.md).
 
 ### Plugin Structure (`plugins/<name>/`)
 

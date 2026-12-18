@@ -13,25 +13,25 @@ roles: [design]
 
 skills:
   - path: ./skills/trove-design-review
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: design
 
   - path: ./skills/trove-a11y
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     auto_attach:
       globs: ["**/*.tsx", "**/*.jsx", "**/*.vue", "**/*.html"]
     category: design
 
   - path: ./skills/trove-component-spec
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: design
 
   - path: ./skills/trove-visual-parity
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: design
 
   - path: ./skills/trove-diagram-design
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: designs-media
 
 mcp_servers:

@@ -12,8 +12,9 @@
  *   rule           - Cursor `.mdc` Project Rule for scoped/always-on context
  *   agents-section - section contributed to a scoped `AGENTS.md`
  *   gemini-extension - Gemini extension context file for persistent bootstrap
+ *   antigravity-plugin - native Antigravity plugin directory (plugin.json, skills, rules)
  */
-export type ProjectionKind = "skill" | "rule" | "agents-section" | "gemini-extension";
+export type ProjectionKind = "skill" | "rule" | "agents-section" | "gemini-extension" | "antigravity-plugin";
 
 /**
  * Which frontmatter allowlist a `skill` projection uses. The allowlists
@@ -73,7 +74,7 @@ export interface HostConfig {
    * the six Agent Skills fields; `claude` and `cursor` add each host's
    * documented extras. See scripts/lib/projection.ts.
    *
-   * Hosts that emit no `skill` artifact (agents, gemini today) still declare
+   * Hosts that emit no `skill` artifact (agents today) still declare
    * one, because the strict projection is what their content is derived from.
    */
   skillProjection: ProjectionProfile;
@@ -124,9 +125,17 @@ export interface HostConfig {
 
   /** Fields to strip from plugin.json generation. */
   stripPluginFields: string[];
+
+  /**
+   * Sentence inserted at the top of a generated skill whose body contains
+   * `token` after the host rewrites. Hosts that rewrite `${CLAUDE_SKILL_DIR}`
+   * to a literal placeholder use it to say how the agent resolves that path,
+   * because the placeholder is not an environment variable there.
+   */
+  skillDirNote?: { token: string; note: string };
 }
 
-export type HostName = "claude" | "cursor" | "codex" | "agents" | "opencode" | "gemini" | "copilot";
+export type HostName = "claude" | "cursor" | "codex" | "agents" | "opencode" | "gemini" | "antigravity" | "copilot";
 
 export interface PluginYaml {
   name: string;

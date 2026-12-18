@@ -13,11 +13,11 @@ roles: [dev, devops]
 
 skills:
   - path: ./skills/trove-security-review
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: it-security
 
   - path: ./skills/trove-secret-scan
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: it-security
 
 agents:

@@ -21,6 +21,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import YAML from "yaml";
+import { GOOGLE_HOSTS } from "./lib/platforms";
+import { validateGooglePackages } from "./lib/google-packages";
 import { ALL_HOSTS } from "../hosts/index";
 import { projectFrontmatter, toAuthoringSkill } from "./lib/projection";
 import { findSecretMatches, shouldScanSkillScript } from "./lib/secret-scan";
@@ -559,41 +561,6 @@ function validateBootstrapHostOutputs(): void {
       );
     }
 
-    if (platforms.has("gemini")) {
-      const extension = requireFile(
-        path.join(outputRoot, "gemini", "plugins", anchor.plugin, "gemini-extension.json"),
-        `${label} Gemini extension`,
-      );
-      if (extension) {
-        const parsed = JSON.parse(extension);
-        // name, version, and description are required by the extension schema;
-        // a manifest missing them declares nothing Gemini can load.
-        for (const field of ["name", "version", "description"]) {
-          if (typeof parsed[field] !== "string" || parsed[field].length === 0) {
-            error(`${label}: Gemini extension manifest must set a non-empty '${field}'`);
-          }
-        }
-        if (parsed.contextFileName !== "GEMINI.md") {
-          error(`${label}: Gemini extension must set contextFileName to GEMINI.md`);
-        }
-      }
-
-      // F4: the extension must also carry the plugin's on-demand skills, not
-      // just the persistent bootstrap context.
-      const bundledRoot = path.join(outputRoot, "gemini", "plugins", anchor.plugin, "skills");
-      requireFile(
-        path.join(bundledRoot, anchor.skill, "SKILL.md"),
-        `${label} Gemini bundled skill`,
-      );
-
-      const gemini = requireFile(
-        path.join(outputRoot, "gemini", "plugins", anchor.plugin, "GEMINI.md"),
-        `${label} Gemini context`,
-      );
-      if (gemini && !new RegExp(`^# ${anchor.skill}$`, "m").test(gemini)) {
-        error(`${label}: Gemini context must contain the anchor body`);
-      }
-    }
   }
 
   ok(`${anchors.length} discipline anchor host output set(s) validated`);
@@ -1011,6 +978,14 @@ if (validateAll) {
   validateStrictAgentSkills();
   validateCopilotArtifacts();
   validateBootstrapHostOutputs();
+  for (const host of GOOGLE_HOSTS) {
+    try {
+      const plans = validateGooglePackages(ROOT, host);
+      ok(`${host}: ${plans.length} native packages match declarations and staged resources`);
+    } catch (e) {
+      error(String(e));
+    }
+  }
 
   const anchors = collectSessionStartAnchors();
   const total = anchors.reduce((sum, anchor) => sum + anchor.bytes, 0);

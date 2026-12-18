@@ -1,4 +1,5 @@
 import type { HostConfig } from "./types";
+import { googleRewrites, SKILL_DIR_NOTE } from "./skill-dir-note";
 
 /**
  * Gemini CLI host.
@@ -47,11 +48,11 @@ const gemini: HostConfig = {
   },
 
 
-  contentRewrites: [
-    { from: "${CLAUDE_SKILL_DIR}", to: "[skill-dir]" },
-  ],
+  contentRewrites: googleRewrites("routing.md"),
 
   stripPluginFields: ["hooks", "agents", "mcp_servers"],
+
+  skillDirNote: SKILL_DIR_NOTE,
 };
 
 export default gemini;

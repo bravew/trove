@@ -20,6 +20,7 @@ import { legacyCategorySelector, loadTaxonomy, pluginCategoryLabel } from "./lib
 import { projectPluginLogo } from "./lib/plugin-logo";
 import {
   findTemplates,
+  pluginLocalTemplates,
   loadAndParseTemplate,
   loadPlugins,
   buildSkillToPlugins,
@@ -31,6 +32,7 @@ import {
 } from "./lib/skill-parser";
 import { checkGeneratedFreshness } from "./lib/generated-freshness";
 import { isUnownedSupportName } from "./lib/support-files";
+import { DEFAULT_SKILL_PLATFORMS } from "./lib/platforms";
 
 const ROOT = process.env.TROVE_GENERATOR_ROOT ?? path.resolve(import.meta.dir, "..");
 const DRY_RUN = process.argv.includes("--dry-run");
@@ -238,6 +240,8 @@ function generateCodexMarketplace(marketplace: MarketplaceYaml): Record<string, 
 // ─── Universal catalog.json (for CLI search) ────────────────
 
 interface CatalogEntry {
+  categoryId?: string;
+  categoryLabel?: string;
   name: string;
   description: string;
   category?: string;
@@ -272,7 +276,7 @@ function generateCatalog(marketplace: MarketplaceYaml): CatalogEntry[] {
           skillNames = pluginYaml.skills.map((s) => path.basename(s.path));
           const platformSet = new Set<string>();
           for (const skill of pluginYaml.skills) {
-            for (const p of skill.platforms || ["claude", "cursor", "codex", "agents", "copilot"]) {
+            for (const p of skill.platforms || DEFAULT_SKILL_PLATFORMS) {
               platformSet.add(p);
             }
           }
@@ -329,6 +333,10 @@ function catalogDiscovery(marketplace: MarketplaceYaml): { categories: CatalogCa
     descriptions.set(template.skillName, parsed.authoring.description.replace(/\s+/g, " ").trim());
   }
 
+  for (const template of pluginLocalTemplates(ROOT, loadPlugins(path.join(ROOT, "plugins")))) {
+    const parsed = loadAndParseTemplate(template);
+    descriptions.set(`${template.owner.pluginName}/${template.skillName}`, parsed.authoring.description.replace(/\s+/g, " ").trim());
+  }
   const skills: CatalogSkill[] = [];
   const byCategory = new Map<string, CatalogCategory>();
   for (const entry of marketplace.plugins) {
@@ -351,8 +359,8 @@ function catalogDiscovery(marketplace: MarketplaceYaml): { categories: CatalogCa
         plugin: entry.name,
         categoryId: skill.category,
         categoryLabel: label,
-        description: descriptions.get(name) ?? "",
-        platforms: skill.platforms ?? ["claude", "cursor", "codex", "agents", "copilot"],
+        description: descriptions.get(`${entry.source}/${name}`) ?? descriptions.get(name) ?? "",
+        platforms: skill.platforms ?? [...DEFAULT_SKILL_PLATFORMS],
       });
       const bucket = byCategory.get(skill.category) ?? { id: skill.category, label, plugins: [], skills: [] };
       bucket.skills.push(name);
@@ -582,7 +590,7 @@ function assembleScopedAgents(
   for (const plugin of plugins) {
     const sectionsForPlugin: AgentsSection[] = [];
     for (const skill of plugin.yaml.skills ?? []) {
-      const platforms = skill.platforms ?? ["claude", "cursor", "codex", "agents", "copilot"];
+      const platforms = skill.platforms ?? [...DEFAULT_SKILL_PLATFORMS];
       if (!platforms.includes(host.name)) continue;
 
       const skillName = path.basename(skill.path);

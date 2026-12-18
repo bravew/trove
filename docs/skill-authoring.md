@@ -1,6 +1,6 @@
 # Skill Authoring Guide
 
-The canonical skill source is `skills/<category>/<skill>/SKILL.md.tmpl`. The build (`bun run build`) projects each template into host-native artifacts (Claude `SKILL.md`, Cursor `.agents/skills` plus filtered `.mdc` rules, Codex `.agents/skills/...`, OpenCode skills, Gemini extension context, and scoped `AGENTS.md`). Author once, ship everywhere.
+The canonical skill source is `skills/<category>/<skill>/SKILL.md.tmpl`. The build (`bun run build`) projects each template into host-native artifacts (Claude `SKILL.md`, Cursor `.agents/skills` plus filtered `.mdc` rules, Codex `.agents/skills/...`, OpenCode skills, Antigravity plugins, Gemini extensions, and scoped `AGENTS.md`). Author once, ship everywhere.
 
 ## Frontmatter (v2)
 
@@ -61,7 +61,7 @@ Skills inside `trove-*` plugins are named with a `trove-` prefix (e.g., `trove-s
 | GitHub Copilot CLI | First-found flat skill namespace | Prefix prevents collisions and makes shadowing visible |
 | Cursor | None — flat skill/rule names | Prefix prevents collisions across plugins |
 | OpenCode | None — generated `use_skill` takes flat skill names | Prefix prevents collisions across plugins |
-| Gemini CLI | Extension context only for bootstrap today | Prefix keeps generated context grep-able and future-proof |
+| Antigravity and Gemini CLI | Skills discovered inside native packages | Names distinguish skills across packages. The bootstrap is context only. |
 | AGENTS.md | Per-plugin file path | Not needed for invocation, kept for grep-ability |
 
 The prefix is not a style choice — it is the install directory. The Agent Skills spec requires `name` to match its parent directory, and `./setup` links that directory into flat, publisher-shared roots: `~/.agents/skills/` (Codex), `~/.config/opencode/skills/` (OpenCode), and the `~/.claude/skills/` fallback. Those hosts resolve **first-found**, so a colliding name is silently shadowed at runtime rather than reported — the wrong skill runs and produces plausible output.
@@ -136,6 +136,7 @@ The build emits host-native artifacts from the canonical template (full table in
 - **OpenAI Codex** → `output/codex/.agents/skills/<skill>/SKILL.md`
 - **GitHub Copilot CLI** → `plugins/<plugin>/.copilot/skills/<skill>/SKILL.md` through the native marketplace manifest
 - **OpenCode** → `output/opencode/.agents/skills/<skill>/SKILL.md` plus plugin bootstrap TS where applicable
+- **Antigravity** → `output/antigravity/plugins/<plugin>/skills/`, with `rules/AGENTS.md` for the bootstrap anchor
 - **Gemini CLI** → `output/gemini/.agents/skills/<skill>/SKILL.md`, bundled into each extension at `output/gemini/plugins/<plugin>/skills/`, with `GEMINI.md` for the bootstrap anchor
 - **Generic AGENTS.md** → contributes a section to `output/agents/plugins/<plugin>/AGENTS.md`
 
