@@ -8,15 +8,16 @@ from __future__ import annotations
 
 import math
 import os
+import platform
 import re
 from fractions import Fraction
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from _common.color import (as_limited, bt709_label_filter, bt709_line_filter, bt709_matrix_args, bt709_matrix_filter, bt709_tag_args, drawn_stream_format,
-                           hdr_line_matrix, hdr_rgb_matrix_args, hdr_rgb_matrix_filter, is_neutral_color, limited_range_filter, rgb_island, rgb_to_bt709_filter, _sdr_bt709)
+                           hdr_line_matrix, hdr_rgb_matrix_args, hdr_rgb_matrix_filter, is_neutral_color, limited_range_filter, rgb_island, rgb_to_bt709_filter, _sdr_bt709, _SWS_OUT_MATRIX, is_rgb)
 from _common.alpha import rgb_to_bt709_line
 from _common.emit import die, input_length, note, record_fallback, refuse, warn
-from _common.runner import absent_word, file_arg, read_json
+from _common.runner import absent_word, file_arg, read_json, refuse_outside_roots
 from _common.probe import AUDIO_MEDIA_EXT, display_size
 from _common.runner import CODECS, STATE, ffmpeg_encoders, ffmpeg_list_error, ffmpeg_version, hw_platform_reason
 
@@ -52,7 +53,7 @@ def pad_filters(out_w: int, out_h: int, fill: str, color: str, blur: int, darken
     if fill == "blur":
         # boxblur rejects a radius larger than half the smaller dimension ("radius 20, must be
         # <= 8" on a 16 px target); clamp instead of failing an otherwise valid request
-        radius = max(1, min(int(blur), max(1, min(out_w, out_h) // 2 - 1)))
+        radius = min(int(blur), max(1, min(out_w, out_h) // 2 - 1))
         # left unset, the chroma radius was the luma one, and a 4:2:0 68x120 frame's 34x60 chroma
         # planes failed at 20 ("must be <= 17", #527). On a larger frame it is still the luma one
         chroma = boxblur_chroma_radius(radius)
@@ -83,7 +84,7 @@ def warn_mostly_cropped(video: Optional[Dict[str, Any]], out_w: int, out_h: int)
 def add_pad_fill_args(parser: "argparse.ArgumentParser") -> None:
     parser.add_argument("--pad-fill", choices=["color", "blur"], default="color",
                         help="what fills the letterbox/pillarbox bars under --fit pad: a solid --pad-color (default) or a blurred, scaled-up copy of the frame")
-    parser.add_argument("--pad-blur", type=int, default=20, help="blur radius in pixels for --pad-fill blur (default 20)")
+    parser.add_argument("--pad-blur", type=int, default=20, help="blur radius in pixels for --pad-fill blur, > 0 (default 20)")
 
 
 def aspect_ratio(value: Any) -> Optional[Fraction]:
@@ -184,6 +185,40 @@ class MissingFpsError(ValueError):
     silently swallowing a mistyped/missing --fps as an auto-timed line of digits."""
 
 
+class TimeFieldError(ValueError):
+    """A composite time whose minutes or seconds are 60 or more: a cue file refuses it, as MissingFpsError, instead of auto-timing the line."""
+
+
+class Rate(float):
+    """A frame rate --fps was given as: a float, plus `text`, the exact rate a lavfi source is written with."""
+    text: str
+
+
+def fps_value(value: str) -> Rate:
+    """--fps as a number (29.97) or a rational (30000/1001, as ffprobe's r_frame_rate states it), kept exact in
+    `.text`: `rate={fps:g}` rounded 30000/1001 to 29.97, which lavfi read back as 2997/100 (#840, #843)."""
+    import argparse
+    from fractions import Fraction
+    try:
+        exact = Fraction(str(value).strip()) if "/" in str(value) else None
+        rate = Rate(exact if exact is not None else float(value))
+    except (ValueError, ZeroDivisionError, OverflowError):
+        raise argparse.ArgumentTypeError(f"'{value}' is not a frame rate: give a number or a rational such as 30000/1001")
+    if not math.isfinite(rate):  # as finite_float() refuses for every type=float
+        raise argparse.ArgumentTypeError(f"{value!r} is not a finite number")
+    rate.text = f"{exact.numerator}/{exact.denominator}" if exact is not None else f"{rate:g}"
+    return rate
+
+
+def rate_text(fps: float) -> str:
+    """The text a filter or `-r` is written with: a rational --fps exactly (30000/1001), any other rate as before."""
+    return getattr(fps, "text", f"{fps:g}")
+
+
+fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
+fps_value.range = " (> 0)"  # type: ignore[attr-defined]  # runner's range step refuses 0 and below for every tool
+
+
 def _on_windows() -> bool:
     """Whether a backslash in a path is a separator (Windows) or a character of the name."""
     return os.name == "nt"
@@ -202,6 +237,7 @@ def concat_list_line(path: str) -> str:
         refuse("input", "media_path_has_line_break",
                f"{str(path)!r} contains a line break, which ffmpeg's concat list cannot hold (each line is a "
                "directive of its own); rename the file", path=str(path))
+    refuse_outside_roots(path)  # the demuxer opens it as an input of its own (#572)
     # only on Windows: on POSIX the quoted form takes a backslash literally, and it is part of the name (#408)
     escaped = (str(path).replace("\\", "/") if _on_windows() else str(path)).replace("'", "'\\''")
     return f"file '{escaped}'"
@@ -225,9 +261,10 @@ def ntsc_rate(fps: float) -> float:
     return fps
 
 
-def parse_time(value: str, fps: Optional[float] = None) -> float:
+def parse_time(value: str, fps: Optional[float] = None, bounded: bool = True) -> float:
     """Accept seconds ('12.5'), mm:ss ('1:30'), hh:mm:ss(.ms) ('00:01:30.250'), SRT '00:01:30,250',
-    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15')."""
+    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15').
+    `bounded=False` (an SRT file's own times) reads minutes or seconds of 60 or more as FFmpeg does."""
     v = value.strip().replace(",", ".")
     if not v:
         raise ValueError("empty time")
@@ -247,6 +284,12 @@ def parse_time(value: str, fps: Optional[float] = None) -> float:
         if len(v.split(":")) != 4:
             raise ValueError(f"'{value}': the @fps suffix belongs to an hh:mm:ss:ff timecode, not to seconds or mm:ss")
     parts = v.split(":")
+    # float()/int() take a sign, an exponent and underscores ("1:-30" was 30 s, "0:1e1" 10 s) and nothing
+    # bounded a field ("1:90" was 150 s): each field is a plain number, minutes and seconds under 60
+    if len(parts) > 1 and any(not re.fullmatch(r"\s*(?:\d+(?:\.\d*)?|\.\d+)\s*", p) for p in parts):
+        raise ValueError(f"'{value}': not a time (each field is a plain number)")
+    if bounded and 1 < len(parts) < 5 and any(0 < i < 3 and float(p) >= 60 for i, p in enumerate(parts)):
+        raise TimeFieldError(f"'{value}': not a time (minutes and seconds are 0-59)")
     if len(parts) == 4:
         if fps is None or fps <= 0:
             raise MissingFpsError(f"'{value}' looks like an hh:mm:ss:ff SMPTE timecode, but no fps was given to convert its frame count to seconds (append @fps, e.g. {value}@29.97, or use seconds / mm:ss / hh:mm:ss.ms)")
@@ -454,6 +497,10 @@ def stream_starts(meta: Optional[Dict[str, Any]]) -> Tuple[float, float]:
 # the FLAC encoder, which takes frames as they come, refused it ("invalid block size: 111305",
 # #554's CI on 9.0.2; 6.1.1 splits the frames itself, so this was not seen locally)
 PAD_SOUND_FROM_ZERO = "aresample=async=1:first_pts=0,asetnsamples=n=4096:p=0"
+# A sample-rate change that keeps the top of the audio band (#842): swresample's default filter
+# (16 taps a side, cutoff 0.97) took 0.6 dB off the 20 kHz third octave on a 48k -> 192k -> 48k
+# round trip; 128 taps and cutoff 0.995 keep it within 0.03 dB at 44.1 and 48 kHz.
+KEEP_TOP_BAND = "filter_size=128:cutoff=0.995"
 
 
 def late_sound_lead(meta: Optional[Dict[str, Any]]) -> float:
@@ -729,7 +776,7 @@ def cfr_args(meta: Optional[Dict[str, Any]], fps: Optional[float] = None) -> Lis
     # proxy/denoise/crop/redact/sphere/straighten --fps 50 kept 01:00:00:12, a 25 fps label)
     from _common.timeline import output_timecode_args
     relabel = output_timecode_args(meta, 0.0, rate) if fps and v.get("fps") and abs(float(fps) - float(v["fps"])) > 0.01 else []
-    return ["-fps_mode", "cfr", "-r", f"{rate:g}"] + relabel
+    return ["-fps_mode", "cfr", "-r", rate_text(fps) if isinstance(fps, Rate) else f"{rate:g}"] + relabel
 
 
 def cfr_filter(meta: Optional[Dict[str, Any]], fps: Optional[float] = None, seek: float = 0.0) -> str:
@@ -881,6 +928,26 @@ def delivered_rate(meta: Optional[Dict[str, Any]], fps: Optional[float] = None) 
 # keyframe still decodes from the keyframe BEFORE it; the margin is dropped on the output side
 # (cut.py, sync.py --trim-second)
 SEEK_MARGIN = 1.0
+# MPEG-TS (.ts, .m2ts, .mts) and MPEG-PS (.mpg, .vob) are seeked by timestamp onto whatever packet
+# is there, not back to a keyframe: a seek lands inside a GOP and nothing decodes before the next
+# keyframe, so a frame grab showed a later frame or none, and a cut lost its picture (#696)
+TIMESTAMP_SEEK_MARGIN = 10.0
+
+
+def seek_margin(meta: Optional[Dict[str, Any]], at: float, keyframe_seek: float = SEEK_MARGIN) -> float:
+    """How far before `at` an input seek into the file `meta` probes starts, the decode dropping
+    the rest: TIMESTAMP_SEEK_MARGIN for a demuxer that seeks by timestamp, else `keyframe_seek`."""
+    by_timestamp = {"mpegts", "mpeg"} & set(str((meta or {}).get("format") or "").split(","))
+    return max(0.0, min(TIMESTAMP_SEEK_MARGIN if by_timestamp else keyframe_seek, at))
+
+
+def picture_seek(meta: Optional[Dict[str, Any]], at: float = 0.0, keyframe_seek: float = SEEK_MARGIN,
+                 seconds: Optional[float] = None) -> Tuple[List[str], str]:
+    """The input options and chain head of a picture-only decode from `at` (for `seconds`) on the file's clock, where a cut
+    counts: FFmpeg counts an MPEG-TS/PS picture read alone from the picture's start (#766); the seek starts early (#696)."""
+    m, zero = seek_margin(meta, at, keyframe_seek), float((meta or {}).get("start_time") or 0.0)
+    trim = f"trim=start={at:.6f}" + ("" if seconds is None else f":end={at + seconds:.6f}") + "," if at > 0 or seconds is not None else ""
+    return ["-copyts"] + (["-ss", f"{at - m:.6f}"] if at > 0 else []), f"setpts=PTS{-zero:+.6f}/TB,{trim}"
 
 
 # ------------------------------------------------------- VideoToolbox (--hw)
@@ -920,12 +987,17 @@ def source_transfer(v: Dict[str, Any]) -> str:
 
 
 def _vt_args(codec: str, crf: int, meta: Optional[Dict[str, Any]], keep_bt709: bool) -> Optional[List[str]]:
-    """VideoToolbox encoder options for `codec`, or None (with a note in STATE.hw_notes) when the
-    request stays on the CPU: no VideoToolbox encoder for the codec, this machine cannot, or the
-    ffmpeg build lacks it."""
-    name = {"h264": "h264_videotoolbox", "hevc": "hevc_videotoolbox", "prores": "prores_videotoolbox"}.get(codec)
-    reason = None if name else f"no VideoToolbox encoder for {codec}"
-    reason = reason or hw_platform_reason()
+    """The --hw encoder options for `codec` (VideoToolbox on macOS; off it NVENC, SDR h264/hevc at -cq
+    CRF+1, #694), or None with a note in STATE.hw_notes when the request stays on the CPU: no GPU
+    encoder for the codec, this machine cannot, or the ffmpeg build lacks it."""
+    v = (meta or {}).get("video") or {}
+    hdr = bool(v.get("bt2020_or_hdr"))
+    nvenc = platform.system() != "Darwin" and hw_platform_reason() is not None
+    family = "NVENC" if nvenc else "VideoToolbox"
+    name = f"{codec}_{family.lower()}" if codec in (("h264", "hevc") if nvenc else ("h264", "hevc", "prores")) else None
+    reason = (f"no {family} encoder for {codec}" if not name
+              else "NVENC writes 8-bit SDR here: an HDR or BT.2020 source keeps the CPU line" if nvenc and hdr
+              else None if nvenc else hw_platform_reason())
     if not reason and name not in ffmpeg_encoders():
         unread = ffmpeg_list_error("encoders")
         # an encoder list that could not be read says nothing about the build: name the read
@@ -937,8 +1009,10 @@ def _vt_args(codec: str, crf: int, meta: Optional[Dict[str, Any]], keep_bt709: b
         if note not in STATE.hw_notes:
             STATE.hw_notes.append(note)
         return None
-    v = (meta or {}).get("video") or {}
-    hdr = bool(v.get("bt2020_or_hdr"))
+    if nvenc:
+        return ["-c:v", name, "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(min(51, crf + 1)), "-b:v", "0",
+                "-pix_fmt", "yuv420p"] + (["-profile:v", "high"] if codec == "h264" else ["-tag:v", "hvc1"]) + \
+            ["-movflags", "+faststart"] + (_vt_bt709(codec) if keep_bt709 else [])
     hdr_tags = ["-colorspace", hdr_line_matrix(v), "-color_primaries", v.get("color_primaries") or "bt2020",
                 "-color_trc", source_transfer(v)]
     if codec == "prores":
@@ -1295,11 +1369,21 @@ def range_chain(meta: Optional[Dict[str, Any]], line_meta: Optional[Dict[str, An
     return f + "," if f else ""
 
 
+def mix_color_chains(metas: Sequence[Optional[Dict[str, Any]]], line_meta: Optional[Dict[str, Any]],
+                     *, draws_colour: bool = False) -> List[str]:
+    """Per-input matrix and range before mixing. A BT.709 input, whether converted or
+    already tagged, makes FFmpeg negotiate a matrix for its untagged neighbours (#696)."""
+    matrices = [matrix_chain(m, line_meta) for m in metas]
+    if draws_colour or any(matrices) or any(((m or {}).get("video") or {}).get("color_space") == "bt709" for m in metas):
+        matrices = [c or label_chain(m, line_meta) for c, m in zip(matrices, metas)]
+    return [c + range_chain(m, line_meta) for c, m in zip(matrices, metas)]
+
+
 def layer_base_chain(meta: Optional[Dict[str, Any]]) -> str:
     """The chain in front of the picture `meta` probes where converted RGB layers (rgb_chain_to_bt709:
     a still, an emoji PNG, a box of chroma) are overlaid on it: an untagged picture's BT.709 label
     (label_chain) and, for a full-range one, its conversion to the limited range the layers are
-    made in (range_chain). "" when the line converts no layer (HDR, prores)."""
+    made in (range_chain). "" when the line converts no layer (HDR) or keeps the main as it is (prores)."""
     if not rgb_chain_to_bt709(meta):
         return ""
     return label_chain(meta, meta) + range_chain(meta, meta)
@@ -1308,8 +1392,8 @@ def layer_base_chain(meta: Optional[Dict[str, Any]]) -> str:
 def rgb_chain_to_bt709(line_meta: Optional[Dict[str, Any]], pix_fmt: str = "yuva420p") -> str:
     """For a picture the tool's own graph has made RGB(A) -- a still's `format=rgba` chain
     (overlay.py --image, an emoji PNG) or an RGBA composite (waveform.py's --image plate) -- that
-    is encoded through video_args(line_meta): "," + the conversion to BT.709 YUV to end that chain
-    with (rgb_to_bt709_filter), or "" when the line does not tag BT.709 (the lines matrix_chain()
+    is encoded through video_args(line_meta): "," + the conversion to BT.709 YUV (on the ProRes line
+    the main's own matrix) to end that chain with (rgb_to_bt709_filter), or "" when the line does not tag BT.709 (the lines matrix_chain()
     leaves alone). Without it the graph's own RGB-to-YUV step used FFmpeg's BT.601 default."""
     v = (line_meta or {}).get("video") or {}
     if (STATE.alpha_line is not None and (v.get("color_space") == "bt709" or rgb_to_bt709_line(line_meta))
@@ -1318,6 +1402,12 @@ def rgb_chain_to_bt709(line_meta: Optional[Dict[str, Any]], pix_fmt: str = "yuva
         # BT.709 too (FFmpeg 6.1's own conversion is BT.601), in 4:4:4 with its alpha plane. An
         # RGB source on a YUV line is a BT.709 picture as well (alpha.rgb_to_bt709_line, #496)
         return "," + rgb_to_bt709_filter("yuva444p")
+    if STATE.codec == "prores" and STATE.alpha_line is None and v and not v.get("bt2020_or_hdr") and not is_rgb(line_meta):
+        # a ProRes master keeps the main's tags: the layer is made YUV in the main's own matrix
+        # (untagged read as BT.709) and range, or overlay's format=auto took the whole main
+        # picture through RGB for an RGBA still (an 8-bit H.264 source: Y 372 came out 406, #696)
+        r = "pc" if v.get("color_range") == "pc" else "tv"
+        return f",scale=out_color_matrix={_SWS_OUT_MATRIX.get(v.get('color_space'), 'bt709')}:out_range={r},format={pix_fmt}"
     if keeps_source_tags() or v.get("bt2020_or_hdr"):
         return ""
     return "," + rgb_to_bt709_filter(pix_fmt)

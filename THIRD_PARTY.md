@@ -19,23 +19,30 @@ artifact entry in `upstream.yaml` for the selected files and exact revision.
 
 `trove-ffmpeg` in `trove-media` is vendored from
 [kajisho5/ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) at
-`c7dad34c846099e7cf606ef943abe5e12d1ab0f9` (3.2.3), under the MIT license.
+`041d3f3a8ef97c76a248ea68db72eff2271f3cf9` (4.40.16), under the MIT license.
 The 3.0 release requires FFmpeg 6.1 or newer and Python 3.10 or newer, and it
 changed the cut defaults; the Trove front states both requirements.
 
 **Trove redistributes upstream code, not only adapted prose.** The selection
 carries upstream's `scripts/` Python engine (42 tools plus shared modules),
-`references/`, and `templates/`, byte-for-byte apart from two recorded
+`references/`, and `templates/`, byte-for-byte apart from four recorded
 `replace-literal` transforms. `references/LICENSE.md` carries the upstream MIT
 notice, and `THIRD_PARTY.md` and `upstream.yaml` record the pinned revision, so
 the notice obligation travels with every host bundle.
 
 Upstream's own `SKILL.md` exceeds the Trove body budget, so it is byte-synced to
 `references/runtime-spec.md` and a Trove-authored `SKILL.md.tmpl` front (kept
-outside the sync lock) points at it. Both transforms exist because the vendored
+outside the sync lock) points at it. The transforms exist because the vendored
 tree relocates `templates/` into `scripts/` and moves the spec under
-`references/`; each transform fails closed if upstream renames the line it
-matches.
+`references/`; each fails closed if upstream renames the line it matches.
+`scripts/_contract.py` (the CLI contract, about 288 KB) is over the manifest's
+256 KiB per-file limit, so this artifact alone raises `maximum_file_bytes` to
+384 KiB.
+
+The engine has an opt-in local usage log (`FFMPEG_SKILL_USAGE_LOG`), off by
+default, that records tool names, option names, and exit status, never paths or
+values, under `~/.local/state/ffmpeg-skill/`. `references/architecture.md`
+mentions upstream's `mcp/server.py`, which is not vendored.
 
 The following upstream directories are deliberately not vendored: `mcp` (a
 contract-derived MCP server, deferred with a path rewrite in plan §5.5), `docs`,
@@ -47,13 +54,14 @@ them.
 
 `trove-diagram-design` in `trove-design` is vendored from
 [cathrynlavery/diagram-design](https://github.com/cathrynlavery/diagram-design)
-at `67dbb00176980741a909c84c124f86ef91bbf546` (2.6), under the MIT license.
+at `f2013f5efdaedc65706aaf4fecedce7687c1223e` (2.6), under the MIT license.
 
 **Trove redistributes upstream code, not only adapted prose.** The selection
-carries upstream's `references/`, its eight Python `scripts/`
-(self-check, geometry verifier, SVG and PNG export, and the draw.io, Mermaid,
-Excalidraw, and PlantUML extractors), and from `assets/` the five HTML templates
-and `icons.html`, byte-for-byte with no transforms or patches.
+carries upstream's `references/`, ten of its Python `scripts/`
+(self-check, geometry and problem-investigation verifiers, SVG, PNG, and PDF
+export, and the draw.io, Mermaid, Excalidraw, and PlantUML extractors), and from
+`assets/` the five HTML templates and `icons.html`, byte-for-byte except for
+one local patch to `references/runtime-spec.md`.
 `references/LICENSE.md` carries the upstream MIT notice, so the notice
 obligation travels with every host bundle.
 
@@ -66,6 +74,13 @@ Deliberately not vendored: the example gallery (`assets/example-*.html` and
 limit. `upstream.yaml`'s `not_vendored` list records the omission. PNG export
 uses Playwright, an optional external tool that Trove neither ships nor
 installs.
+
+Also excluded: `scripts/mcp_server.py`, an MCP server that writes exports
+beside any HTML path it is given, and `scripts/report_issue.py`, which files
+GitHub issues under the user's `gh` login. The local patch drops both from the
+helper list and replaces the issue-filing procedure, including an environment
+switch that let the agent submit without asking, with an instruction to describe
+the failure and give the user the upstream issues link.
 
 ## pstack principles
 
@@ -85,7 +100,7 @@ in `upstream.yaml`.
 ### trove-pulse
 
 Adapted from [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)
-at `7c2e1c2b099b13abd4397910168c4f53e638bb21` (v4.6.0).
+at `736e2ea715d52645f14542f448980166d49d5a05` (v4.10.0).
 Trove vendors `references/` and `scripts/` and authors a wrapper
 `SKILL.md.tmpl` that is local-only (outside the sync lock).
 
@@ -95,6 +110,12 @@ The browser-cookie and Chrome DevTools lanes are excluded:
 them, drops `BROWSER_CDP_URL` from the research keys, and strips the references
 upstream added in `permission_preflight.py`, `doctor.py`, and the runtime spec.
 The cookie modules Trove already shipped are kept.
+
+`scripts/lib/rust_accel.py` can download a prebuilt `last30days-core` binary
+from upstream's GitHub Releases, install it under `~/.local/share/last30days`,
+and run it as a worker. Its only integrity check is a checksum file from the same
+release. The local patch makes the pure-Python engine the default, so nothing is
+downloaded or run unless the user sets `LAST30DAYS_ENGINE=auto` or `rust`.
 
 The vendored tree includes `scripts/lib/vendor/bird-search`, an MIT-licensed
 Node client (`engines.node >= 22`, ~116 KB) used for X/Twitter search. A sync

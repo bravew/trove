@@ -98,9 +98,9 @@ TIKTOK_MESSAGES = [
 ]
 
 INSTAGRAM_MESSAGES = [
-    "Searching Instagram Reels...",
+    "Searching Instagram...",
     "Finding what's trending on Instagram...",
-    "Scanning Instagram for relevant reels...",
+    "Scanning Instagram for relevant posts...",
 ]
 
 HN_MESSAGES = [
@@ -136,10 +136,13 @@ SOURCE_COMPLETION_ORDER = [
     "reddit",
     "x",
     "youtube",
+    "podcasts",
     "tiktok",
     "instagram",
     "hackernews",
     "devto",
+    "v2ex",
+    "juejin",
     "bluesky",
     "truthsocial",
     "polymarket",
@@ -148,6 +151,7 @@ SOURCE_COMPLETION_ORDER = [
     "digg",
     "arxiv",
     "techmeme",
+    "news_rss",
     "trustpilot",
     "amazon",
     "meta_ads",
@@ -157,10 +161,13 @@ SOURCE_COMPLETION_META = {
     "reddit": ("Reddit", "thread", "threads", Colors.YELLOW),
     "x": ("X", "post", "posts", Colors.CYAN),
     "youtube": ("YouTube", "video", "videos", Colors.RED),
+    "podcasts": ("Podcasts", "episode", "episodes", Colors.PURPLE),
     "tiktok": ("TikTok", "video", "videos", Colors.PURPLE),
-    "instagram": ("Instagram", "reel", "reels", Colors.PURPLE),
+    "instagram": ("Instagram", "post", "posts", Colors.PURPLE),
     "hackernews": ("HN", "story", "stories", Colors.YELLOW),
     "devto": ("dev.to", "article", "articles", Colors.GREEN),
+    "v2ex": ("V2EX", "topic", "topics", Colors.GREEN),
+    "juejin": ("Juejin", "article", "articles", Colors.BLUE),
     "bluesky": ("Bluesky", "post", "posts", Colors.BLUE),
     "truthsocial": ("Truth Social", "post", "posts", Colors.CYAN),
     "polymarket": ("Polymarket", "market", "markets", Colors.GREEN),
@@ -169,6 +176,7 @@ SOURCE_COMPLETION_META = {
     "digg": ("Digg", "cluster", "clusters", Colors.YELLOW),
     "arxiv": ("arXiv", "paper", "papers", Colors.RED),
     "techmeme": ("Techmeme", "headline", "headlines", Colors.CYAN),
+    "news_rss": ("News RSS", "story", "stories", Colors.CYAN),
     "trustpilot": ("Trustpilot", "review", "reviews", Colors.GREEN),
     "amazon": ("Amazon", "product", "products", Colors.YELLOW),
     "meta_ads": ("Meta Ads", "creative", "creatives", Colors.BLUE),
@@ -401,7 +409,7 @@ class ProgressDisplay:
 
     def end_instagram(self, count: int):
         if self.spinner:
-            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} reels")
+            self.spinner.stop(f"{Colors.PURPLE}Instagram{Colors.RESET} Found {count} posts")
 
     def start_hackernews(self):
         msg = random.choice(HN_MESSAGES)

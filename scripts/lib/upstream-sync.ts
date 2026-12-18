@@ -679,14 +679,29 @@ function checkOnlineArtifact(
       };
     }
     const differences = changedPaths(base, candidate);
+    const checked = [...offline.verification, "base-tree-digest", "reconstruction", "candidate-selection", "license"];
+    const license = { expected: source.license.expression, actual: candidateLicense, status: "unchanged" as const };
+    if (differences.length === 0) {
+      return {
+        ...offline,
+        candidate_sha: prepared.candidate,
+        conclusion: "no-changes",
+        changed_paths: differences,
+        license,
+        patch: { ...offline.patch, base: "applied" },
+        verification: checked,
+      };
+    }
+    // Same gate as update mode, so update-available means an update would apply.
+    const gate = gateCandidate(root, manifest, artifact, base, candidate);
     return {
       ...offline,
       candidate_sha: prepared.candidate,
-      conclusion: differences.length === 0 ? "no-changes" : "update-available",
+      conclusion: gate.ok ? "update-available" : "conflict",
       changed_paths: differences,
-      license: { expected: source.license.expression, actual: candidateLicense, status: "unchanged" },
-      patch: { ...offline.patch, base: "applied" },
-      verification: [...offline.verification, "base-tree-digest", "reconstruction", "candidate-selection", "license"],
+      license,
+      patch: { ...offline.patch, base: "applied", candidate: gate.ok ? "applied" : "conflict" },
+      verification: [...checked, gate.ok ? "candidate-patch" : gate.failure],
     };
   } finally {
     owned?.cleanup();
@@ -737,6 +752,34 @@ export function commitTimestamp(gitDirectory: string, revision: FullSha): string
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.valueOf())) throw new SyncError(`invalid commit timestamp '${raw}'`);
   return parsed.toISOString().replace(".000Z", "Z");
+}
+
+type CandidateGate =
+  | { ok: true; patched: readonly TreeEntry[] }
+  | { ok: false; failure: string };
+
+/**
+ * Decides whether a changed candidate can be applied: no upstream deletions
+ * without approval, the local patches replay cleanly, and the patched tree is
+ * within policy. Check and update modes share it so their conclusions agree.
+ */
+function gateCandidate(
+  root: string,
+  manifest: UpstreamManifest,
+  artifact: UpstreamArtifact,
+  base: readonly TreeEntry[],
+  candidate: readonly TreeEntry[],
+): CandidateGate {
+  const newPaths = new Set(candidate.map((entry) => entry.path));
+  const deletions = base.map((entry) => entry.path).filter((pathname) => !newPaths.has(pathname));
+  if (deletions.length > 0) return { ok: false, failure: `unapproved-deletions:${deletions.sort().join(",")}` };
+  try {
+    const patched = replayPatches(root, artifact, candidate);
+    validateEntries(patched, effectivePolicy(manifest, artifact), `${artifact.id} candidate`);
+    return { ok: true, patched };
+  } catch {
+    return { ok: false, failure: "candidate-patch-conflict" };
+  }
 }
 
 function candidateResult(
@@ -805,10 +848,8 @@ function candidateResult(
       };
     }
 
-    const oldPaths = new Set(base.map((entry) => entry.path));
-    const newPaths = new Set(candidate.map((entry) => entry.path));
-    const unapprovedDeletions = [...oldPaths].filter((pathname) => !newPaths.has(pathname));
-    if (unapprovedDeletions.length > 0) {
+    const gate = gateCandidate(root, manifest, artifact, base, candidate);
+    if (!gate.ok) {
       return {
         report: {
           ...offline,
@@ -817,41 +858,24 @@ function candidateResult(
           changed_paths: differences,
           license: { expected: source.license.expression, actual: actualLicense, status: "unchanged" },
           patch: { ...offline.patch, base: "applied", candidate: "conflict" },
-          verification: [...offline.verification, `unapproved-deletions:${unapprovedDeletions.sort().join(",")}`],
+          verification: [...offline.verification, gate.failure],
         },
       };
     }
-
-    try {
-      const patched = replayPatches(root, artifact, candidate);
-      validateEntries(patched, effectivePolicy(manifest, artifact), `${artifact.id} candidate`);
-      return {
-        report: {
-          ...offline,
-          candidate_sha: remote.candidate,
-          conclusion: "update-available",
-          changed_paths: differences,
-          license: { expected: source.license.expression, actual: actualLicense, status: "unchanged" },
-          patch: { ...offline.patch, base: "applied", candidate: "applied" },
-          verification: [...offline.verification, "base-tree-digest", "candidate-selection", "license", "candidate-patch"],
-        },
-        selected: candidate,
-        patched,
-        candidateDate: commitTimestamp(remote.gitDirectory, remote.candidate),
-      };
-    } catch {
-      return {
-        report: {
-          ...offline,
-          candidate_sha: remote.candidate,
-          conclusion: "conflict",
-          changed_paths: differences,
-          license: { expected: source.license.expression, actual: actualLicense, status: "unchanged" },
-          patch: { ...offline.patch, base: "applied", candidate: "conflict" },
-          verification: [...offline.verification, "candidate-patch-conflict"],
-        },
-      };
-    }
+    return {
+      report: {
+        ...offline,
+        candidate_sha: remote.candidate,
+        conclusion: "update-available",
+        changed_paths: differences,
+        license: { expected: source.license.expression, actual: actualLicense, status: "unchanged" },
+        patch: { ...offline.patch, base: "applied", candidate: "applied" },
+        verification: [...offline.verification, "base-tree-digest", "candidate-selection", "license", "candidate-patch"],
+      },
+      selected: candidate,
+      patched: gate.patched,
+      candidateDate: commitTimestamp(remote.gitDirectory, remote.candidate),
+    };
   } finally {
     remote.cleanup();
   }
@@ -920,7 +944,8 @@ function updateManifestLock(
   localDigest: Sha256Digest,
 ): void {
   const manifestPath = path.join(root, "upstream.yaml");
-  const document = YAML.parseDocument(fs.readFileSync(manifestPath, "utf8"));
+  const text = fs.readFileSync(manifestPath, "utf8");
+  const document = YAML.parseDocument(text);
   if (document.errors.length > 0) throw new SyncError(`upstream.yaml: ${document.errors[0].message}`);
   const raw = document.toJS() as Record<string, unknown>;
   const sources = raw.sources as Record<string, unknown>[];
@@ -930,14 +955,64 @@ function updateManifestLock(
   const artifactIndex = artifacts.findIndex((artifact) => artifact.id === artifactId);
   if (artifactIndex === -1) throw new SyncError(`manifest artifact '${artifactId}' disappeared`);
   const base = ["sources", sourceIndex, "artifacts", artifactIndex] as const;
-  document.setIn([...base, "base_sha"], candidateSha);
-  document.setIn([...base, "base_tree_digest"], baseDigest);
-  document.setIn([...base, "local_tree_digest"], localDigest);
-  document.setIn([...base, "checked_sha"], candidateSha);
-  document.setIn([...base, "checked_at"], candidateDate);
-  document.setIn([...base, "candidate_sha"], null);
-  document.setIn([...base, "imported_at"], candidateDate);
-  fs.writeFileSync(manifestPath, document.toString({ lineWidth: 0 }));
+  fs.writeFileSync(manifestPath, rewriteLockFields(text, base, {
+    base_sha: candidateSha,
+    base_tree_digest: baseDigest,
+    local_tree_digest: localDigest,
+    checked_sha: candidateSha,
+    checked_at: candidateDate,
+    candidate_sha: null,
+    imported_at: candidateDate,
+  }));
+}
+
+function readsBackAs(value: string): boolean {
+  try {
+    return YAML.parse(value) === value;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Replaces the given scalar values under `base` in place, by source range.
+ *
+ * Re-serializing the whole document restyles every other node (multi-line flow
+ * maps collapse onto one line), so a one-artifact update would churn unrelated
+ * manifest entries. Each key must already exist as a scalar. The result is
+ * re-parsed and checked before it is returned.
+ */
+export function rewriteLockFields(
+  text: string,
+  base: readonly (string | number)[],
+  fields: Readonly<Record<string, string | null>>,
+): string {
+  const document = YAML.parseDocument(text);
+  if (document.errors.length > 0) throw new SyncError(`upstream.yaml: ${document.errors[0].message}`);
+  const edits: { start: number; end: number; replacement: string }[] = [];
+  for (const [key, value] of Object.entries(fields)) {
+    const node = document.getIn([...base, key], true);
+    if (!YAML.isScalar(node) || !node.range) {
+      throw new SyncError(`upstream.yaml: lock field '${key}' is missing or not a scalar`);
+    }
+    const quoted = node.type === YAML.Scalar.QUOTE_DOUBLE || node.type === YAML.Scalar.QUOTE_SINGLE;
+    // Keep the node's quoting; quote a plain value YAML would not read back as this string.
+    const replacement = value === null
+      ? "null"
+      : !quoted && !/\s/.test(value) && readsBackAs(value) ? value : JSON.stringify(value);
+    edits.push({ start: node.range[0], end: node.range[1], replacement });
+  }
+  let output = text;
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    output = output.slice(0, edit.start) + edit.replacement + output.slice(edit.end);
+  }
+  const check = YAML.parseDocument(output);
+  for (const [key, value] of Object.entries(fields)) {
+    if (check.errors.length > 0 || check.getIn([...base, key]) !== value) {
+      throw new SyncError(`upstream.yaml: lock field '${key}' did not round-trip`);
+    }
+  }
+  return output;
 }
 
 function defaultVerification(root: string): readonly string[] {

@@ -9,8 +9,10 @@ import YAML from "yaml";
 import { maintainedSkills } from "../scripts/lib/eval-structure";
 import {
   checkOffline,
+  checkOnline,
   digestTree,
   renderMarkdown,
+  rewriteLockFields,
   isCanonicalArtifactPath,
   lockEntries,
   patchEntries,
@@ -122,9 +124,9 @@ describe("upstream manifest boundary", () => {
     const pulse = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse/SKILL.md.tmpl"));
     const spec = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse/references/runtime-spec.md"));
     // The wrapper records the release it was written against. This sync
-    // changed the wrapper, so both now name upstream 4.6.0.
-    expect((pulse.metadata as Record<string, string>)["upstream-version"]).toBe("4.6.0");
-    expect(spec.version).toBe("4.6.0");
+    // changed the wrapper, so both now name upstream 4.10.0.
+    expect((pulse.metadata as Record<string, string>)["upstream-version"]).toBe("4.10.0");
+    expect(spec.version).toBe("4.10.0");
 
     const cn = parseFrontmatter(path.join(ROOT, "skills/research/trove-pulse-cn/SKILL.md.tmpl"));
     expect((cn.metadata as Record<string, string>)["upstream-version"]).toBe(cn.version);
@@ -452,6 +454,47 @@ for status in (grok_audit.FAIL, grok_audit.INCONCLUSIVE, grok_audit.PASS):
       expect(run.stdout).toContain("GROK_PASS_BYPASS=True");
     } finally {
       fs.rmSync(output, { recursive: true, force: true });
+    }
+  });
+
+  test("pulse keeps the native core off unless LAST30DAYS_ENGINE opts in", () => {
+    const script = String.raw`
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from lib import rust_accel
+
+def mode(value):
+    if value is None:
+        os.environ.pop("LAST30DAYS_ENGINE", None)
+    else:
+        os.environ["LAST30DAYS_ENGINE"] = value
+    return rust_accel.engine_mode()
+
+modes = {str(v): mode(v) for v in [None, "", "typo", "python", "auto", "rust"]}
+mode(None)
+print(json.dumps({
+    "modes": modes,
+    "would_install": rust_accel.would_auto_install_on_run(),
+    "install_action": rust_accel.install_release_binary()["action"],
+    "available": rust_accel.is_available(),
+}))
+`;
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "trove-pulse-home-"));
+    try {
+      const run = spawnSync("python3", ["-I", "-c", script, path.join(ROOT, "skills/research/trove-pulse/scripts")], {
+        encoding: "utf8",
+        env: { PATH: process.env.PATH ?? "", HOME: home },
+      });
+      expect(run.status).toBe(0);
+      const seen = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "{}");
+      expect(seen.modes).toEqual({ None: "python", "": "python", typo: "python", python: "python", auto: "auto", rust: "rust" });
+      // No download, install, or worker without an explicit opt-in.
+      expect(seen.would_install).toBe(false);
+      expect(seen.install_action).toBe("disabled");
+      expect(seen.available).toBe(false);
+      expect(fs.existsSync(path.join(home, ".local"))).toBe(false);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
     }
   });
 
@@ -1450,6 +1493,29 @@ describe("one-artifact updater", () => {
     }
   });
 
+  test.each([
+    ["add", "update-available"],
+    ["edit", "update-available"],
+    ["delete", "conflict"],
+    ["rename", "conflict"],
+    ["conflict", "conflict"],
+    ["license", "license-changed"],
+    ["oversize", "validation-failed"],
+  ] as const)("check mode reports %s as update mode would decide it", (change, conclusion) => {
+    const fixture = createUpdateFixture(change);
+    try {
+      const before = runGit(fixture.root, ["status", "--porcelain"]);
+      const report = checkOnline(fixture.root, fixture.manifest);
+      const artifact = report.artifacts.find((entry) => entry.artifact === "trove-example");
+      expect(artifact?.conclusion).toBe(conclusion);
+      if (change === "conflict") expect(artifact?.patch.candidate).toBe("conflict");
+      if (change === "edit") expect(artifact?.patch.candidate).toBe("applied");
+      expect(runGit(fixture.root, ["status", "--porcelain"])).toBe(before);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   test.each([false, true])("preserves tracked symlinks when verification fails: %s", (fail) => {
     const fixture = createUpdateFixture("add");
     const outside = path.join(fixture.upstream, "outside.txt");
@@ -1644,5 +1710,59 @@ describe("upstream workflow policy", () => {
       .workflow_dispatch.inputs;
     expect(inputs.artifact.default).toBe("trove-react-view-transitions");
     expect(inputs.artifact.description?.toLowerCase()).toContain("free-form");
+  });
+});
+
+describe("manifest lock rewrite", () => {
+  const before = [
+    "sources:",
+    "  - id: s",
+    "    artifacts:",
+    "      - id: a",
+    "        base_sha: " + "a".repeat(40),
+    "        base_tree_digest: sha256:" + "0".repeat(64),
+    "        checked_at: \"2026-01-01T00:00:00Z\"",
+    "        candidate_sha: null",
+    "        transforms:",
+    "          - {",
+    "              kind: replace-literal,",
+    "              path: x.md,",
+    "              from: \"a\",",
+    "              to: \"b\"",
+    "            }",
+    "skills:",
+    "  - {",
+    "      local_path: skills/x/y,",
+    "      origin: original",
+    "    }",
+    "",
+  ].join("\n");
+  const base = ["sources", 0, "artifacts", 0] as const;
+
+  test("changes only the lock scalars and keeps multi-line flow maps", () => {
+    const after = rewriteLockFields(before, base, {
+      base_sha: "b".repeat(40),
+      base_tree_digest: "sha256:" + "1".repeat(64),
+      checked_at: "2026-02-02T00:00:00Z",
+      candidate_sha: null,
+    });
+    const changed = after.split("\n").filter((line, index) => line !== before.split("\n")[index]);
+    expect(changed).toEqual([
+      "        base_sha: " + "b".repeat(40),
+      "        base_tree_digest: sha256:" + "1".repeat(64),
+      "        checked_at: \"2026-02-02T00:00:00Z\"",
+    ]);
+    expect(after.split("\n").length).toBe(before.split("\n").length);
+  });
+
+  test("quotes a plain value YAML would read back as a number", () => {
+    const numeric = "1".repeat(20) + "e" + "2".repeat(19);
+    const after = rewriteLockFields(before, base, { base_sha: numeric });
+    expect(after).toContain(`base_sha: "${numeric}"`);
+    expect(YAML.parse(after).sources[0].artifacts[0].base_sha).toBe(numeric);
+  });
+
+  test("refuses a missing lock field instead of restyling the file", () => {
+    expect(() => rewriteLockFields(before, base, { patch_digest: "sha256:" + "2".repeat(64) })).toThrow(/patch_digest/);
   });
 });

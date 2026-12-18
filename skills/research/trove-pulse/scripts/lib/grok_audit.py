@@ -41,7 +41,7 @@ from typing import Any, Dict, List, Optional
 from . import env, log, subproc
 
 # Bump when the checks change so verdicts recorded by older checks re-audit.
-AUDIT_SCHEMA = 4
+AUDIT_SCHEMA = 5
 CACHE_FILENAME = "grok-audit.json"
 
 PASS = "pass"
@@ -330,6 +330,16 @@ def _sse(output: List[Dict[str, Any]], rid: str) -> bytes:
     return "".join(chunks).encode()
 
 
+class _FixtureServer(ThreadingHTTPServer):
+    """Local audit-fixture server with a listen backlog sized for the
+    concurrent probes. The default backlog (5) drops simultaneous
+    connections on macOS, resetting healthy probes and making an
+    otherwise healthy audit inconclusive. Audit-specific: the global
+    server class is untouched."""
+
+    request_queue_size = 64
+
+
 class _Fixture:
     """Fake xAI endpoint plus a refusing proxy, both on 127.0.0.1."""
 
@@ -405,8 +415,8 @@ class _Fixture:
 
             do_CONNECT = do_GET = do_POST = do_PUT = do_HEAD = _refuse
 
-        self._api = ThreadingHTTPServer(("127.0.0.1", 0), Api)
-        self._proxy = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        self._api = _FixtureServer(("127.0.0.1", 0), Api)
+        self._proxy = _FixtureServer(("127.0.0.1", 0), Proxy)
         self.base = f"http://127.0.0.1:{self._api.server_address[1]}/v1"
         self.proxy = f"http://127.0.0.1:{self._proxy.server_address[1]}"
 
@@ -490,6 +500,11 @@ def _audit_env(home: str, fixture: _Fixture, signed_in: bool = False) -> Dict[st
     # silently turn the OIDC audit pass into a second API-key pass.
     if signed_in:
         child_env.pop("XAI_API_KEY", None)
+        # A custom models endpoint requires an API key and deliberately won't
+        # use a session token. Let the signed-in CLI discover the fixture's
+        # catalog through the redirected session proxy instead.
+        child_env.pop("GROK_MODELS_BASE_URL", None)
+        child_env.pop("GROK_MODELS_LIST_URL", None)
     else:
         child_env["XAI_API_KEY"] = _DUMMY_KEY
     return child_env

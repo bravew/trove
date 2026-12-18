@@ -13,12 +13,12 @@ output of an audio join must be an audio extension; mixing audio and video
 inputs is refused.
 
 Examples:
-  python3 join.py a.mp4 b.mp4 c.mp4 -o final.mp4                      # 0.5 s crossfade, size/fps from the first clip
+  python3 join.py a.mp4 b.mp4 c.mp4 -o final.mp4                      # end to end, size/fps from the first clip
   python3 join.py *.mp4 --transition fadeblack --duration 1 -o reel.mp4
   python3 join.py a.mov b.mp4 --transition none --width 1920 --height 1080 --fps 30
-  python3 join.py intro.wav talk.m4a outro.wav -o episode.flac            # audio join, 0.5 s crossfade
-  python3 join.py part1.wav part2.wav --transition none -o full.wav       # butt join, sample rate of part1
-  python3 join.py --list parts.txt --transition none -o voice.wav          # the segments a TTS step wrote, in order
+  python3 join.py intro.wav talk.m4a outro.wav --transition fade -o episode.flac   # audio join, 0.5 s crossfade
+  python3 join.py part1.wav part2.wav -o full.wav                         # butt join, sample rate of part1
+  python3 join.py --list parts.txt -o voice.wav                           # the segments a TTS step wrote, in order
   python3 join.py --list parts.txt --on-missing skip -o voice.wav          # join what is there, report the rest
 
 Every input is checked before anything is joined: a missing, empty or unreadable segment is
@@ -45,7 +45,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from _common.probe import SILENT_PEAK_DBFS, signatures_match, stream_signature
 from _common.runner import path_denied, read_text_or_die, run_analysis
-from _common import STATE, AUDIO_CODECS, AUDIO_MEDIA_EXT, concat_list_line, refuse_unwritten_output, guard_sidecar, refuse_output_is_input, place_output, refuse, sibling_temp, as_limited, draws_chroma, drawn_chain, label_chain, matrix_chain, range_chain, video_args, aac_args, add_common, apply_common, audio_codec_for, default_output, die, dry_run_input_pending, emit, ffmpeg_base, info, measured_level_dbfs, is_audio_output, probe, require_tool, run, validate_color, X264_PRESETS, fmt_secs
+from _common import STATE, AUDIO_CODECS, AUDIO_MEDIA_EXT, concat_list_line, refuse_unwritten_output, guard_sidecar, refuse_output_is_input, place_output, refuse, sibling_temp, as_limited, draws_chroma, drawn_chain, mix_color_chains, video_args, aac_args, add_common, apply_common, audio_codec_for, default_output, die, dry_run_input_pending, emit, ffmpeg_base, info, measured_level_dbfs, is_audio_output, probe, require_tool, run, validate_color, X264_PRESETS, fmt_secs, fps_value
 from _common.emit import note, warn
 from _common.decision import av_clip_length, av_trim, stream_starts, warn_mostly_cropped
 from _common.probe import display_size, square_pixels, square_pixels_note
@@ -698,11 +698,11 @@ def main() -> int:
     ap.add_argument("--silence-threshold", type=float, default=SILENT_PEAK_DBFS, metavar="DB",
                     help="peak level in dBFS at or below which an input counts as silent (default -50)")
     ap.add_argument("-o", "--output", help="output file (default: <first>_joined.mp4)")
-    ap.add_argument("--transition", choices=TRANSITIONS, default="fade", help="transition between clips (default fade)")
-    ap.add_argument("--duration", type=float, default=0.5, help="transition length in seconds (default 0.5)")
+    ap.add_argument("--transition", choices=TRANSITIONS, default="none", help="transition between clips (default none: end to end; a crossfade is fade)")
+    ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5; ignored with --transition none)")
     ap.add_argument("--width", type=int, help="output width (default: first clip); a size or resolution WxH is --width W --height H")
     ap.add_argument("--height", type=int, help="output height (default: first clip)")
-    ap.add_argument("--fps", type=float, help="output frame rate (default: first clip)")
+    ap.add_argument("--fps", type=fps_value, help="output frame rate (default: first clip)")
     ap.add_argument("--fit", choices=["pad", "crop"], default="pad", help="how clips of another aspect reach the frame (default pad)")
     ap.add_argument("--copy", action="store_true",
                     help="join by stream copy, no re-encode (needs --transition none): every clip must carry the same "
@@ -724,11 +724,22 @@ def main() -> int:
     args = ap.parse_args()
     # given at all, not only different from the default: --quality 18 asks for an encode as much as 23 does
     args.quality_given = any(a == "--quality" or a.startswith("--quality=") for a in sys.argv[1:])
+    args.transition_given = any(a == "--transition" or a.startswith("--transition=") for a in sys.argv[1:])
     apply_common(args)
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
     # nan and inf are refused by the parser (finite_float) and a negative length by apply_common: it
     # was taken as the one-frame minimum and the join succeeded with a transition nobody asked for
+
+    # a --duration with an explicit --transition none is ignored, not refused (#812): 0 says
+    # "no transition length", which agrees with none, and a caller that always passes both
+    # flags broke when 4.26.0 refused it in a minor release. A non-zero value is named in the
+    # result's notes, so a caller that meant a crossfade can see that its length went unused.
+    # With no --transition at all the refusal stays (#681): that caller wrote --duration
+    # meaning a crossfade, and the join must not come back end to end with verified: true.
+    if args.duration is not None and not args.transition_given:
+        die(f"--duration {args.duration:g} is a transition's length, and this join has none (--transition none, the default)", hint="--transition fade --duration S crossfades; without --duration the clips play end to end")
+    if args.duration is not None and args.transition == "none" and args.duration > 0:
+        STATE_NOTES.append(f"--duration {args.duration:g} is a transition's length and this join has none (--transition none): it is ignored")
+    args.duration = 0.5 if args.duration is None else args.duration
 
     cut_flag = "--audio-lead" if args.audio_lead is not None else "--audio-lag" if args.audio_lag is not None else None
     hint = "a J-cut or an L-cut is a plain cut: --transition none, no --copy, one of the two flags"
@@ -947,16 +958,8 @@ def main() -> int:
     hdr_meta = next((m for m in metas if (m.get("video") or {}).get("bt2020_or_hdr")), None)
     pixfmt = "yuv420p10le" if hdr_meta else "yuv420p"
     line = hdr_meta or metas[0]
-    # a BT.601 or RGB clip is converted to the BT.709 the join is tagged with, each clip by its own
-    # tags; beside a converted clip (or under a --pad-color with chroma) an untagged one gets its
-    # BT.709 label, tags only, so 7.1+'s concat/xfade and pad have nothing to convert or misread
-    convert = [matrix_chain(m, line) for m in metas]
     chroma_pad = args.fit != "crop" and draws_chroma([args.pad_color], line)
-    if any(convert) or chroma_pad:
-        convert = [c or label_chain(m, line) for c, m in zip(convert, metas)]
-    # concat/xfade mix samples: a full-range clip (VP9/AV1 full range, 10-bit pc) beside a limited
-    # one is taken to limited range first, or it was shown with the other's range (#410)
-    convert = [c + range_chain(m, line) for c, m in zip(convert, metas)]
+    convert = mix_color_chains(metas, line, draws_colour=chroma_pad)
 
     for p, m in zip(args.inputs, metas):
         if square_pixels(m.get("video")):

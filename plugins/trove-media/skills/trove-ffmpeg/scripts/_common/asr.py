@@ -18,7 +18,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from _common.decision import _unspaced_script, fmt_srt_time, parse_time
 from _common.emit import die, info
-from _common.runner import parse_json, read_json, read_text_or_die
+from _common.runner import parse_json, read_json, read_text_or_die, write_sidecar
 
 # The engines this skill knows how to drive, and how to install each -- one string, so every
 # tool that needs a transcript refuses in the same words. The two Parakeet engines are
@@ -86,8 +86,11 @@ class Transcription:
 # A line that starts a cue even with no blank line before it: a clock time, "-->", a clock time,
 # then nothing or whitespace (ffmpeg's position fields, X1:.. Y1:..). ffmpeg's SRT demuxer starts
 # an event at every such line; the first line of a block holding "-->" is a timing line whatever
-# its shape.
-_SRT_CUE_START = re.compile(r"^\s*\d+:\d+[\d:.,]*\s*-->\s*\d+:\d+[\d:.,]*(\s|$)")
+# its shape. ASCII digits only: ffmpeg's reader takes 0-9, where Python's \d also takes full-width
+# and other digits (#765); _SRT_CUE_ANY_DIGITS finds such a line to refuse it.
+_SRT_CUE_SHAPE = r"^\s*\d+:\d+[\d:.,]*\s*-->\s*\d+:\d+[\d:.,]*(\s|$)"
+_SRT_CUE_START = re.compile(_SRT_CUE_SHAPE, re.ASCII)
+_SRT_CUE_ANY_DIGITS = re.compile(_SRT_CUE_SHAPE)
 
 
 def srt_blocks(text: str) -> List[Tuple[str, List[str]]]:
@@ -107,7 +110,7 @@ def srt_blocks(text: str) -> List[Tuple[str, List[str]]]:
         timing, body = lines[first], []
         for ln in lines[first + 1:]:
             if _SRT_CUE_START.match(ln):
-                if body and body[-1].strip().isdigit():
+                if body and re.fullmatch(r"[0-9]+", body[-1].strip()):
                     body.pop()
                 out.append((timing, body))
                 timing, body = ln, []
@@ -115,6 +118,20 @@ def srt_blocks(text: str) -> List[Tuple[str, List[str]]]:
                 body.append(ln)
         out.append((timing, body))
     return out
+
+
+def srt_file_blocks(path: str) -> Tuple[str, List[Tuple[str, List[str]]]]:
+    """The text and srt_blocks() of the SRT at `path`, refused (kind input) when a timing line is
+    written in digits other than 0-9: ffmpeg refuses such a file or burns that line as text (#765)."""
+    source = read_text_or_die(path, "--srt")
+    blocks = srt_blocks(source)
+    for times, body in blocks:
+        bad = times if any(c.isdigit() and not c.isascii() for c in "".join(srt_timing_times(times))) else next(
+            (ln for ln in body if _SRT_CUE_ANY_DIGITS.match(ln)), None)
+        if bad is not None:
+            die(f"{path}: the timing line {bad.strip()!r} is not written in the digits 0-9, the only ones "
+                "ffmpeg's SRT reader takes", kind="input", hint="write the times in ASCII digits: 00:00:01,000 --> 00:00:02,000")
+    return source, blocks
 
 
 def srt_timing_times(line: str) -> Tuple[str, str]:
@@ -133,17 +150,17 @@ _VTT_INLINE = re.compile(r"<\d{1,2}:\d{2}(?::\d{2})?\.\d{3}>|</?(?:c|v|lang)(?:[
 
 def parse_srt(path: str) -> List[Tuple[float, float, str]]:
     cues: List[Tuple[float, float, str]] = []
-    source = read_text_or_die(path, "--srt")
+    source, blocks = srt_file_blocks(path)
     # only in a file that says it is WebVTT: ffmpeg's own WebVTT reader drops these tags, and the
     # cues this function returns were burned with them in the text (#404)
     vtt = source.lstrip().upper().startswith("WEBVTT")
-    for times, body in srt_blocks(source):
+    for times, body in blocks:
         a, b = srt_timing_times(times)
         text = "\n".join(body).strip()
         if vtt:
             text = _VTT_INLINE.sub("", text).strip()
         try:
-            cues.append((parse_time(a), parse_time(b), text))
+            cues.append((parse_time(a, bounded=False), parse_time(b, bounded=False), text))  # read as FFmpeg reads an .srt (#846)
         except ValueError as e:  # includes MissingFpsError: SRT timings are hh:mm:ss,ms, never frames
             die(f"{path}: cannot read the timing line {times.strip()!r}: {e}", kind="input")
     if not cues:
@@ -240,20 +257,19 @@ def _engine_cues(srt: str, engine: str, video: str) -> List[Tuple[float, float, 
 
 
 def write_srt(cues: List[Tuple[float, float, str]], path: str) -> None:
-    with open(path, "w", encoding="utf-8") as fh:
-        for i, (s, e, t) in enumerate(cues, 1):
-            # A blank line is SRT's own block separator (index/timecode/text, blank, next block).
-            # Cue text can contain one -- parse_text_cues() turns a bare "|" into "\n", so a source
-            # line with two adjacent pipes ("a||b") becomes "a\n\nb" -- and writing that blank line
-            # raw would split one cue into two malformed half-blocks (the second missing its own
-            # index/timecode). Collapse any run of blank lines within the cue text to a single
-            # newline so the cue's own text can never fake the format's block boundary. A line of
-            # only spaces or tabs is blank to every SRT reader too, so it goes the same way.
-            t = "\n".join(ln for ln in t.split("\n") if ln.strip())
-            fh.write(f"{i}\n{fmt_srt_time(s)} --> {fmt_srt_time(e)}\n{t}\n\n")
-    # under batch.py: this SRT as written is the run's own (an edit made after it is not)
-    from _common.runner import report_committed
-    report_committed(path)
+    blocks = []
+    for i, (s, e, t) in enumerate(cues, 1):
+        # A blank line is SRT's own block separator (index/timecode/text, blank, next block).
+        # Cue text can contain one -- parse_text_cues() turns a bare "|" into "\n", so a source
+        # line with two adjacent pipes ("a||b") becomes "a\n\nb" -- and writing that blank line
+        # raw would split one cue into two malformed half-blocks (the second missing its own
+        # index/timecode). Collapse any run of blank lines within the cue text to a single
+        # newline so the cue's own text can never fake the format's block boundary. A line of
+        # only spaces or tabs is blank to every SRT reader too, so it goes the same way.
+        t = "\n".join(ln for ln in t.split("\n") if ln.strip())
+        blocks.append(f"{i}\n{fmt_srt_time(s)} --> {fmt_srt_time(e)}\n{t}\n\n")
+    # rechecked as an output is (#696); under batch.py, this SRT as written is the run's own
+    write_sidecar(path, "".join(blocks))
 
 
 def transcribe_result(video: str, out_srt: str, language: Optional[str], model: Optional[str], audio_stream: int = 0,
@@ -1046,8 +1062,11 @@ def engine_wav(ffmpeg: str, video: str, audio_stream: int, wav: str) -> None:
     --dry-run gate, not recorded); it keeps the time limit and reports an unreadable input as
     kind ffmpeg instead of a CalledProcessError traceback."""
     from _common import run_analysis
-    run_analysis([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", video,
-                  "-map", f"0:a:{audio_stream}", "-vn", "-af", "aresample=async=1:first_pts=0",
+    from _common.probe import probe as probe_meta, sound_clock
+    # -copyts and the shift: on an MPEG-TS/PS a sound-only decode would count from the sound's own
+    # first sample instead of the file's start (#787)
+    run_analysis([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-copyts", "-i", video,
+                  "-map", f"0:a:{audio_stream}", "-vn", "-af", sound_clock(probe_meta(video, required=False)),
                   "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav])
 
 

@@ -67,6 +67,8 @@ directory before running anything.
 3. **Write only where the user asked.** Never overwrite the source file. If the
    user asks for a replacement, write the new file first, report its path, and
    treat deleting or replacing the original as a separate confirmed step.
+4. **Leave `FFMPEG_SKILL_USAGE_LOG` unset** unless the user asks for it. When
+   set, every run appends a local usage record under `~/.local/state`.
 
 ## Failure modes
 

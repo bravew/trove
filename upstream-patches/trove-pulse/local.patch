@@ -1,8 +1,8 @@
 diff --git a/references/runtime-spec.md b/references/runtime-spec.md
-index 364c0c8..23a0a66 100644
+index 85a200d..9741cf4 100644
 --- a/references/runtime-spec.md
 +++ b/references/runtime-spec.md
-@@ -247,7 +247,7 @@ After the response and required citations, stop and wait unless governing instru
+@@ -246,7 +246,7 @@ After the response and required citations, stop and wait unless governing instru
  
  **What this skill does NOT do:**
  - Does not post, like, or modify content on any platform
@@ -12,7 +12,7 @@ index 364c0c8..23a0a66 100644
  - Does not share API keys between providers (`APIFY_API_TOKEN` is never sent to ScrapeCreators and does not enable TikTok)
  - Does not log, cache, or write API keys to output files
 diff --git a/references/setup-wizard.md b/references/setup-wizard.md
-index 05dc2bb..ec63177 100644
+index 6dcbb35..2d130b2 100644
 --- a/references/setup-wizard.md
 +++ b/references/setup-wizard.md
 @@ -4,7 +4,7 @@ Read when either root setup or repair gate applies. For first-run setup, follow
@@ -28,11 +28,11 @@ index 05dc2bb..ec63177 100644
  **If the user picks Auto setup:**
  
  Get cookie consent first. Run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --resolve-browser-consent` with the same environment and working directory you will use for setup. If the command succeeds and stdout is exactly `granted`, run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --use-recorded-browser-consent` in the same environment and working directory. If setup succeeds and does not print `not-granted`, skip the cookie question and take the root Reddit session offer route. Otherwise **call AskUserQuestion:**
--Question: "Auto setup installs the free CLIs either way - yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance. May I read your browser's x.com cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop native, CDP, and sidecar reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. Include X?"
-+Question: "Auto setup installs the free CLIs either way - yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance. May I read your browser's x.com cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop these reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. Include X?"
+-Question: "Auto setup installs the free CLIs either way - yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance. May I read your browser's x.com cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop native, CDP, and sidecar reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. Include X?"
++Question: "Auto setup installs the free CLIs either way - yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance. May I read your browser's x.com cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop these reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. Include X?"
  Options (give each option the description shown):
- - "Yes - X cookies + all CLIs" - description: "Read x.com cookies for X/Twitter search AND install yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance." Run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --allow-browser-cookies`. The engine saves `BROWSER_CONSENT=true`; do not append a duplicate marker. Then take the root Reddit session offer route and ask its one question.
- - "Skip X - just the CLIs" - description: "No cookie reads. Still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance." Run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. The engine saves `BROWSER_CONSENT=false`, so the refusal also applies on future runs. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume Step 4 (and Step 5 if a key is saved) in the same run after the findings; Step 6 stays skipped because the topic was supplied.
+ - "Yes - X cookies + all CLIs" - description: "Read x.com cookies for X/Twitter search AND install yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance." Run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --allow-browser-cookies`. The engine saves `BROWSER_CONSENT=true`; do not append a duplicate marker. Then take the root Reddit session offer route and ask its one question.
+ - "Skip X - just the CLIs" - description: "No cookie reads. Still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance." Run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. The engine saves `BROWSER_CONSENT=false`, so the refusal also applies on future runs. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume Step 4 (and Step 5 if a key is saved) in the same run after the findings; Step 6 stays skipped because the topic was supplied.
 @@ -63,12 +63,10 @@ Options (give each option the description shown):
  
  **Grok CLI is an opt-in backup, not a setup-time recommendation.** Do NOT check for grok first or offer it as a primary option during setup. A leftover `~/.grok/auth.json` must never steal the X lane. If the user mentions having a Grok account, tell them: "You can use the Grok CLI by pinning `LAST30DAYS_X_BACKEND=grok` in your `.env` after running `grok login`. This is opt-in because a leftover grok login should not take over X automatically." Do not call it free — it needs a Grok plan.
@@ -40,7 +40,7 @@ index 05dc2bb..ec63177 100644
 -The consented `setup --allow-browser-cookies` run extracts cookies using the platform order explained in the prompt. Unless `FROM_BROWSER` is already configured, setup saves the browsers that supplied complete cookies as a comma-separated `FROM_BROWSER` list, including Chromium browsers. It normalizes Windows Firefox's `firefox-wsl` source label to `firefox`. It never saves cookie values. Later research reads those browser sessions again; macOS Keychain may prompt again. `BROWSER_CONSENT=false` or `FROM_BROWSER=off` disables native, CDP, and sidecar reads. A later consented setup replaces a saved refusal, but an explicit `FROM_BROWSER=off` still blocks reads until changed. `AGENTCOOKIE=off` disables only the sidecar; `on` cannot override refusal.
 +The consented `setup --allow-browser-cookies` run extracts cookies using the platform order explained in the prompt. Unless `FROM_BROWSER` is already configured, setup saves the browsers that supplied complete cookies as a comma-separated `FROM_BROWSER` list, including Chromium browsers. It normalizes Windows Firefox's `firefox-wsl` source label to `firefox`. It never saves cookie values. Later research reads those browser sessions again; macOS Keychain may prompt again. `BROWSER_CONSENT=false` or `FROM_BROWSER=off` disables these reads. A later consented setup replaces a saved refusal, but an explicit `FROM_BROWSER=off` still blocks reads until changed.
  
- Setup also best-effort installs yt-dlp (YouTube), the free keyless Digg CLI (`digg-pp-cli` via `@mvanhorn/printing-press-library install digg --cli-only`; activates only when on the **agent subprocess PATH**, typically `$HOME/.local/bin`; reports honestly if off-PATH; recommend-only if `npx` is unavailable), plus the free keyless arXiv, Techmeme, and Yahoo Finance CLIs. A Digg CLI too old for the engine is upgraded, or setup prints the upgrade command. Show the user what was found and installed - including whether each CLI landed on PATH (active) or off-PATH (installed but not yet active).
+ Setup also best-effort installs yt-dlp (YouTube), the free keyless Digg CLI (`digg-pp-cli` via `@mvanhorn/printing-press-library install digg --cli-only`; activates only when on the **agent subprocess PATH**, typically `$HOME/.local/bin`; reports honestly if off-PATH; recommend-only if `npx` is unavailable), plus the free keyless arXiv, Techmeme, News RSS, and Yahoo Finance CLIs. A Digg CLI too old for the engine is upgraded, or setup prints the upgrade command. Show the user what was found and installed - including whether each CLI landed on PATH (active) or off-PATH (installed but not yet active).
  
 -**Extras-host X login (Linux / Mac mini / Darwin agentcookie sink, MacBook SKIPS, and `LAST30DAYS_HOST=grok-bot` skips).** After consented setup, use `box_chrome_login.py` and follow the live CDP steps in **X on Linux / Mac mini (repair)**. Hand sign-in to the user. Set `BROWSER_CDP_URL=http://127.0.0.1:18800` when Chrome uses port 18800. Retry setup with the same consent flag. Stop the retry if recorded setup prints `not-granted`. A waiting topic does not defer this step.
 -
@@ -53,17 +53,17 @@ index 05dc2bb..ec63177 100644
  
 -**2. Cookie consent (ask BEFORE reading anything).** Run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --resolve-browser-consent` with the same environment and working directory you will use for setup. If the command succeeds and stdout is exactly `granted`, run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --use-recorded-browser-consent` in the same environment and working directory. If setup succeeds and does not print `not-granted`, skip the cookie question and take the root Reddit session offer route. Otherwise ask. Example: `May I read your browser cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop native, CDP, and sidecar reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. (yes / no)` **Wait for the answer.**
 +**2. Cookie consent (ask BEFORE reading anything).** Run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" --resolve-browser-consent` with the same environment and working directory you will use for setup. If the command succeeds and stdout is exactly `granted`, run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --use-recorded-browser-consent` in the same environment and working directory. If setup succeeds and does not print `not-granted`, skip the cookie question and take the root Reddit session offer route. Otherwise ask. Example: `May I read your browser cookies for X/Twitter and other logged-in sources now and on later research runs? On macOS I check Chrome and other Chromium browsers first, then Firefox and Safari. On Windows and Linux I use Firefox, with Windows Firefox as a fallback under WSL. Your existing browser selection takes precedence. Setup remembers successful browser names, never cookie values. macOS Keychain may prompt again on later runs; choose Always Allow if you want continuing OS access. You can stop these reads by setting BROWSER_CONSENT=false or FROM_BROWSER=off in your active configuration. (yes / no)` **Wait for the answer.**
-    - On **yes** → run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --allow-browser-cookies` (the engine saves `BROWSER_CONSENT=true`; do not append a duplicate marker), then, as its own step, take the root Reddit session offer route and ask its separate yes/no. Unless `FROM_BROWSER` is already configured, setup saves the browsers that supplied complete cookies as a comma-separated `FROM_BROWSER` list, including Chromium browsers. It normalizes Windows Firefox's `firefox-wsl` source label to `firefox`. It never saves cookie values; the Modal Flow's later-read and refusal rules apply. Setup also best-effort installs yt-dlp (YouTube), the free keyless Digg CLI (`digg-pp-cli` via `@mvanhorn/printing-press-library install digg --cli-only`; activates only when on the agent subprocess PATH, typically `$HOME/.local/bin`; reports honestly if off-PATH; recommend-only if `npx` is unavailable), plus the free keyless arXiv, Techmeme, and Yahoo Finance CLIs.
+    - On **yes** → run `"${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup --allow-browser-cookies` (the engine saves `BROWSER_CONSENT=true`; do not append a duplicate marker), then, as its own step, take the root Reddit session offer route and ask its separate yes/no. Unless `FROM_BROWSER` is already configured, setup saves the browsers that supplied complete cookies as a comma-separated `FROM_BROWSER` list, including Chromium browsers. It normalizes Windows Firefox's `firefox-wsl` source label to `firefox`. It never saves cookie values; the Modal Flow's later-read and refusal rules apply. Setup also best-effort installs yt-dlp (YouTube), the free keyless Digg CLI (`digg-pp-cli` via `@mvanhorn/printing-press-library install digg --cli-only`; activates only when on the agent subprocess PATH, typically `$HOME/.local/bin`; reports honestly if off-PATH; recommend-only if `npx` is unavailable), plus the free keyless arXiv, Techmeme, News RSS, and Yahoo Finance CLIs.
 -     - **Extras hosts (Linux / Mac mini / Darwin agentcookie sink, MacBook SKIPS, and `LAST30DAYS_HOST=grok-bot` skips).** After consented setup, use `box_chrome_login.py` and follow the live CDP steps in **X on Linux / Mac mini (repair)**. Hand sign-in to the user. Set `BROWSER_CDP_URL=http://127.0.0.1:18800` when Chrome uses port 18800. Retry setup with the same consent flag. Stop the retry if recorded setup prints `not-granted`. A waiting topic does not defer this step.
--   - On **no** → run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. Skips all cookie reads; still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance, still writes `SETUP_COMPLETE`. The engine saves `BROWSER_CONSENT=false`, so later runs also skip native, CDP, and sidecar reads. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume the deferred onboarding in the same run after the findings: the ScrapeCreators offer (step 4) and source tier (step 4b) if a key is saved. Do not re-ask cookie consent as part of the resume.
-+   - On **no** → run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. Skips all cookie reads; still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, and Yahoo Finance, still writes `SETUP_COMPLETE`. The engine saves `BROWSER_CONSENT=false`, so later runs also skip these reads. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume the deferred onboarding in the same run after the findings: the ScrapeCreators offer (step 4) and source tier (step 4b) if a key is saved. Do not re-ask cookie consent as part of the resume.
+-   - On **no** → run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. Skips all cookie reads; still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance, still writes `SETUP_COMPLETE`. The engine saves `BROWSER_CONSENT=false`, so later runs also skip native, CDP, and sidecar reads. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume the deferred onboarding in the same run after the findings: the ScrapeCreators offer (step 4) and source tier (step 4b) if a key is saved. Do not re-ask cookie consent as part of the resume.
++   - On **no** → run `FROM_BROWSER=off "${LAST30DAYS_PYTHON}" "${SKILL_DIR}/scripts/last30days.py" setup`. Skips all cookie reads; still installs yt-dlp (YouTube), Digg, arXiv, Techmeme, News RSS, and Yahoo Finance, still writes `SETUP_COMPLETE`. The engine saves `BROWSER_CONSENT=false`, so later runs also skip these reads. Then take the root Reddit session offer route. If the invocation already includes a topic, research it now (`--no-browser-cookies` if Reddit got a no), then resume the deferred onboarding in the same run after the findings: the ScrapeCreators offer (step 4) and source tier (step 4b) if a key is saved. Do not re-ask cookie consent as part of the resume.
  
  **3. Browser-data permission remediation (macOS only).** After consented `setup`, if stderr says `X cookie access was permission denied`, name the browser; if it says `Permission denied reading Cookies.binarycookies`, name Safari. Advise: `Check System Settings > Privacy & Security permissions for your terminal or agent app. Full Disk Access may help, but may not unlock another app's data. You can supply AUTH_TOKEN and CT0 manually or use XAI_API_KEY.` Offer ONE retry only when no research topic is waiting; otherwise continue with available sources.
  
-@@ -191,28 +188,13 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
+@@ -191,28 +188,12 @@ The magic of /last30days is Reddit comments + X posts together - and both are fr
  **X/Twitter (pick one - the most important source):**
  - `X_BEARER_TOKEN=xxx` - the official X API v2 (`api.x.com`) with an app-only bearer from the X developer console. Recent posts, about a week back on the Basic tier, unless your X developer project has full-archive access. Persist it with `setup --store-key X_BEARER_TOKEN` (value on stdin, masked in output). Outside a Grok Bot host also add `LAST30DAYS_X_BACKEND=xapi` so the engine selects it (`doctor` says so when the bearer is set without it).
- - **Grok CLI (no X credential):** install with `npm install -g @xai-official/grok` (or the official installer at https://x.ai/cli/install.sh), then `grok login`. No X account, no cookies, no API key. Needs a Grok plan; calls draw on it.
+ - **Grok CLI (no X credential):** install with `npm install -g @xai-official/grok` (see https://docs.grok.com/ for other install options), then `grok login`. No X account, no cookies, no API key. Needs a Grok plan; calls draw on it.
 -- `FROM_BROWSER=auto` - free. Reads your x.com login cookies live at search time: Firefox and Safari first, then Chromium browsers on macOS; Firefox only on Windows and Linux, with a Windows Firefox fallback under WSL. Cookie values are never saved to disk. Chromium reads may prompt for macOS Keychain access again; choose Always Allow for continuing OS access. A saved `BROWSER_CONSENT=false` blocks these reads until you consent again. Set `BROWSER_CONSENT=false` or `FROM_BROWSER=off` to disable native, CDP, and sidecar reads.
 +- `FROM_BROWSER=auto` - free. Reads your x.com login cookies live at search time: Firefox and Safari first, then Chromium browsers on macOS; Firefox only on Windows and Linux, with a Windows Firefox fallback under WSL. Cookie values are never saved to disk. Chromium reads may prompt for macOS Keychain access again; choose Always Allow for continuing OS access. A saved `BROWSER_CONSENT=false` blocks these reads until you consent again. Set `BROWSER_CONSENT=false` or `FROM_BROWSER=off` to disable these reads.
  - `XAI_API_KEY=xxx` - no browser access needed. Get a key at api.x.ai. Best for servers.
@@ -71,8 +71,7 @@ index 05dc2bb..ec63177 100644
  - `AUTH_TOKEN=xxx` + `CT0=xxx` - paste your X cookies manually (x.com → F12 → Application → Cookies).
  
 -**X on a Grok Bot (repair).** On a `LAST30DAYS_HOST=grok-bot` host X runs only through official access, so if X returns nothing there: confirm Grok Bot's built-in X tools (namespace `x`) are in the session and the fetch ran before the engine command; otherwise add the "X for Grok Bot" plugin and connect X inside Grok Bot (the X connector lane), or add `X_BEARER_TOKEN` (recent posts, about the last week, unless your X developer project has full-archive access) or `XAI_API_KEY` from console.x.ai through `setup --store-key <NAME>`, or, when the footer reports X API credits exhausted (`payment-required`), top up credits in the X developer console. Nothing in the Linux / Mac mini repair section below applies on a Grok Bot.
-+**X on a Grok Bot (repair).** On a `LAST30DAYS_HOST=grok-bot` host X runs only through official access, so if X returns nothing there: confirm Grok Bot's built-in X tools (namespace `x`) are in the session and the fetch ran before the engine command; otherwise add the "X for Grok Bot" plugin and connect X inside Grok Bot (the X connector lane), or add `X_BEARER_TOKEN` (recent posts, about the last week, unless your X developer project has full-archive access) or `XAI_API_KEY` from console.x.ai through `setup --store-key <NAME>`, or, when the footer reports X API credits exhausted (`payment-required`), top up credits in the X developer console.
- 
+-
 -**X on Linux / Mac mini (repair).** These hosts (never a `LAST30DAYS_HOST=grok-bot` host) can't decrypt a local Chrome cookie store, so if X returns nothing there, feed bird a cookie pair one of these ways (a MacBook does NOT do any of this — it uses its Keychain / Firefox / Safari extract; do not launch box-chrome on a MacBook):
 -- **agentcookie sidecar:** get permission before reading cookies. Install the CLI and set `AGENTCOOKIE=on` or `BROWSER_CONSENT=true`. Cookie refusal and `AGENTCOOKIE=off` disable it.
 -  - For sidecar-only access, get explicit permission to read `agentcookie` cookies and withdraw refusal. Set `AGENTCOOKIE=on`; remove `BROWSER_CONSENT` and `FROM_BROWSER` from the process environment, global `.env` (honor `LAST30DAYS_CONFIG_DIR`), and trusted `.claude/last30days.env`. Both must stay absent to keep native/CDP reads off; `BROWSER_CONSENT=true` permits CDP.
@@ -88,6 +87,7 @@ index 05dc2bb..ec63177 100644
 -  5. If X shows a block / challenge / rate-limit, STOP — tell them to wait and retry later. Do not keep launching Chromes.
 -- **`XAI_API_KEY=xxx`** - key-based X, no browser at all.
 -- **Grok CLI** - run `grok login`, then pin `LAST30DAYS_X_BACKEND=grok` (pin-only; a leftover grok login never auto-steals the X lane). Needs a Grok plan.
++**X on a Grok Bot (repair).** On a `LAST30DAYS_HOST=grok-bot` host X runs only through official access, so if X returns nothing there: confirm Grok Bot's built-in X tools (namespace `x`) are in the session and the fetch ran before the engine command; otherwise add the "X for Grok Bot" plugin and connect X inside Grok Bot (the X connector lane), or add `X_BEARER_TOKEN` (recent posts, about the last week, unless your X developer project has full-archive access) or `XAI_API_KEY` from console.x.ai through `setup --store-key <NAME>`, or, when the footer reports X API credits exhausted (`payment-required`), top up credits in the X developer console.
  
  **Reddit (free, works out of the box):**
  - Free keyless discovery (Reddit search + shreddit) gives threads + top comments with upvote counts. No setup required.
@@ -95,10 +95,10 @@ diff --git a/scripts/capture_brief_hook.py b/scripts/capture_brief_hook.py
 old mode 100755
 new mode 100644
 diff --git a/scripts/last30days.py b/scripts/last30days.py
-index 89e52f2..751cd92 100644
+index 4bafb6d..aa46690 100644
 --- a/scripts/last30days.py
 +++ b/scripts/last30days.py
-@@ -2046,7 +2046,7 @@ def _cache_research_options(
+@@ -2096,7 +2096,7 @@ def _cache_research_options(
          }
          research_keys = {
              "INCLUDE_SOURCES", "EXCLUDE_SOURCES", "TELEGRAM_SOURCES", "BSKY_HANDLE",
@@ -108,10 +108,10 @@ index 89e52f2..751cd92 100644
          }
          relevant_config = {}
 diff --git a/scripts/lib/doctor.py b/scripts/lib/doctor.py
-index a83b966..cb082da 100644
+index e708df8..ad8beda 100644
 --- a/scripts/lib/doctor.py
 +++ b/scripts/lib/doctor.py
-@@ -666,28 +666,6 @@ def _x_record(config):
+@@ -672,28 +672,6 @@ def _x_record(config):
                  )
              record["fix"] = ""
              return record
@@ -140,7 +140,16 @@ index a83b966..cb082da 100644
      #
      # Grok is opt-in only: a leftover ~/.grok/auth.json must never steal the X
      # lane. The grok backend appears in the chain findings (for visibility) but
-@@ -2337,7 +2315,6 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
+@@ -2198,7 +2176,7 @@ def render_text(report: Dict[str, Any]) -> str:
+             ver = f" v{rc['installed_version']}" if rc.get("installed_version") else ""
+             lines.append(f"compute core: rust (last30days-core{ver}, {rc.get('binary_path')})")
+         elif rc.get("mode") == "python":
+-            lines.append("compute core: python (LAST30DAYS_ENGINE=python)")
++            lines.append("compute core: python (Trove default; LAST30DAYS_ENGINE=auto opts in to last30days-core)")
+         elif rc.get("state") == "disabled_after_error":
+             detail = rc.get("detail") or "worker error"
+             lines.append(
+@@ -2544,7 +2522,6 @@ def _config_fingerprint(config: Dict[str, Any]) -> str:
          "x_cookie_access_denied": str(config.get("LAST30DAYS_X_COOKIE_ACCESS_DENIED") or ""),
          "browser_consent": str(config.get("BROWSER_CONSENT") or ""),
          "from_browser": str(config.get("FROM_BROWSER") or ""),
@@ -149,10 +158,10 @@ index a83b966..cb082da 100644
      }
      canonical = json.dumps(signals, sort_keys=True, separators=(",", ":"))
 diff --git a/scripts/lib/env.py b/scripts/lib/env.py
-index f3ebf50..c7c9f39 100644
+index 28e3faa..fc623cf 100644
 --- a/scripts/lib/env.py
 +++ b/scripts/lib/env.py
-@@ -879,14 +879,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
+@@ -895,14 +895,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
          # every run look scheduled.
          (SCHEDULED_RUN_VAR, None),
          ('LAST30DAYS_X_COOKIE_ACCESS_DENIED', None),
@@ -167,7 +176,7 @@ index f3ebf50..c7c9f39 100644
          ('LAST30DAYS_TRUST_PROJECT_CONFIG', None),
          ('SETUP_COMPLETE', None),
          ('INCLUDE_SOURCES', ''),
-@@ -1188,10 +1180,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
+@@ -1205,10 +1197,6 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
      return config
  
  
@@ -178,7 +187,7 @@ index f3ebf50..c7c9f39 100644
  
  def _mac_model() -> str:
      """Darwin hardware model via ``sysctl -n hw.model``, or "" otherwise.
-@@ -1226,32 +1214,12 @@ def _is_mac_mini() -> bool:
+@@ -1243,32 +1231,12 @@ def _is_mac_mini() -> bool:
  
  
  def x_extras_enabled(config: dict[str, Any]) -> bool:
@@ -216,7 +225,7 @@ index f3ebf50..c7c9f39 100644
      return False
  
  
-@@ -1280,60 +1248,18 @@ def _apply_browser_extract(config: dict[str, Any]) -> None:
+@@ -1297,60 +1265,18 @@ def _apply_browser_extract(config: dict[str, Any]) -> None:
  
  
  def _discover_and_apply_x_credentials(config: dict[str, Any]) -> None:
@@ -285,7 +294,7 @@ index f3ebf50..c7c9f39 100644
  
  
  # ---------------------------------------------------------------------------
-@@ -2202,12 +2128,7 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) ->
+@@ -2234,12 +2160,7 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) ->
      same cookies and authenticate X fine. This predicate reports that
      "available pending browser auth" state without reading a single cookie — it
      keys only on the resolved browser list (``cookie_extraction_browsers``
@@ -299,7 +308,7 @@ index f3ebf50..c7c9f39 100644
      Side-effect free, so the safe-inspection contract of diagnose/preflight is
      preserved.
  
-@@ -2241,14 +2162,6 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) ->
+@@ -2273,14 +2194,6 @@ def x_pending_browser_auth(config: dict[str, Any], local_only: bool = False) ->
      # A FROM_BROWSER browser is a run-time cookie source on any host.
      if cookie_extraction_browsers(config):
          return True
@@ -315,36 +324,10 @@ index f3ebf50..c7c9f39 100644
  
  
 diff --git a/scripts/lib/hackernews.py b/scripts/lib/hackernews.py
-index b4576e8..4359bd0 100644
+index d84d7b3..225d2df 100644
 --- a/scripts/lib/hackernews.py
 +++ b/scripts/lib/hackernews.py
-@@ -240,12 +240,14 @@ def _word_boundary_pattern(word: str) -> "re.Pattern[str]":
-     return pattern
- 
- 
--def _title_matches_query(title: str, query: str, author: str = "") -> bool:
--    """Check if any query token appears as a whole token in the title.
-+def _title_matches_query(title: str, query: str, author: str = "", text: str = "") -> bool:
-+    """Check if any query token appears as a whole token in the story.
- 
-     Returns True when the query is empty (no filter), or when at least one
--    query token matches as a whole token in the title after stripping
--    "Tell HN:", "Show HN:", "Ask HN:", "Launch HN:" prefixes.
-+    query token matches as a whole token in the title or submission text after
-+    stripping "Tell HN:", "Show HN:", "Ask HN:", "Launch HN:" prefixes.
-+    Algolia searches the submission body, so a title-only check drops stories
-+    whose only mention of the topic is there.
- 
-     We previously required *every* token to appear (all-words), which killed
-     every Algolia hit on multi-keyword themes like "claude, personal agents,
-@@ -263,12 +265,18 @@ def _title_matches_query(title: str, query: str, author: str = "") -> bool:
-     if not query:
-         return True
-     stripped = _HN_PREFIXES.sub("", title).strip()
--    check_text = stripped.lower()
-+    check_text = f"{stripped}\n{text}".lower()
-     # Normalise the query the same way search_hackernews does so post-filter
-     # tokens line up with what Algolia actually saw.
+@@ -279,6 +279,12 @@ def _title_matches_query(title: str, query: str, author: str = "") -> bool:
      query_words = [w for w in _normalize_query(query).lower().split() if w]
      if not query_words:
          return True
@@ -357,33 +340,7 @@ index b4576e8..4359bd0 100644
      for word in query_words:
          if _word_boundary_pattern(word).search(check_text):
              return True
-@@ -291,7 +299,12 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
-         before = len(hits)
-         hits = [
-             h for h in hits
--            if _title_matches_query(h.get("title", ""), query, h.get("author", ""))
-+            if _title_matches_query(
-+                h.get("title", ""),
-+                query,
-+                h.get("author", ""),
-+                h.get("story_text") or "",
-+            )
-         ]
-         dropped = before - len(hits)
-         if dropped:
-@@ -316,7 +329,10 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
-         rank_score = max(0.3, 1.0 - (i * 0.02))  # 1.0 -> 0.3 over 35 items
-         engagement_boost = min(0.2, math.log1p(points) / 40)
-         if query:
--            content_score = token_overlap_relevance(query, hit.get("title", ""))
-+            content_score = token_overlap_relevance(
-+                query,
-+                f"{hit.get('title', '')}\n{hit.get('story_text') or ''}",
-+            )
-             relevance = min(1.0, 0.6 * rank_score + 0.4 * content_score + engagement_boost)
-         else:
-             relevance = min(1.0, rank_score * 0.7 + engagement_boost + 0.1)
-@@ -327,6 +343,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
+@@ -350,6 +356,7 @@ def parse_hackernews_response(response: Dict[str, Any], query: str = "") -> List
              "url": article_url,
              "hn_url": hn_url,
              "author": hit.get("author", ""),
@@ -392,7 +349,7 @@ index b4576e8..4359bd0 100644
              "engagement": {
                  "points": points,
 diff --git a/scripts/lib/permission_preflight.py b/scripts/lib/permission_preflight.py
-index f356ff0..76dc39b 100644
+index a1aab23..454c376 100644
 --- a/scripts/lib/permission_preflight.py
 +++ b/scripts/lib/permission_preflight.py
 @@ -12,7 +12,6 @@ from . import corpus, env, providers as provider_endpoints, proxy
@@ -403,7 +360,7 @@ index f356ff0..76dc39b 100644
      "BSKY_SEARCH_HOST",
      "LAST30DAYS_AMAZON_DOMAIN",
      "LAST30DAYS_API_BASE",
-@@ -158,23 +157,9 @@ def _dedupe_writes(writes: list[dict[str, str]]) -> list[dict[str, str]]:
+@@ -159,23 +158,9 @@ def _dedupe_writes(writes: list[dict[str, str]]) -> list[dict[str, str]]:
  
  
  def _conditional_x_cookie_routes(config: dict[str, Any]) -> list[str]:
@@ -430,3 +387,58 @@ index f356ff0..76dc39b 100644
  
  
  def build(
+diff --git a/scripts/lib/rust_accel.py b/scripts/lib/rust_accel.py
+index 52dba16..0e3ba0a 100644
+--- a/scripts/lib/rust_accel.py
++++ b/scripts/lib/rust_accel.py
+@@ -5,6 +5,10 @@ required on the user's machine) and communicates over a persistent
+ newline-delimited JSON stdio worker. Pure Python remains as an automatic
+ fallback for offline sandboxes, unsupported architectures, or when
+ ``LAST30DAYS_ENGINE=python`` is set.
++
++Trove: the pure-Python engine is the default. The native core (download,
++install under ~/.local/share, and worker) runs only when the user sets
++``LAST30DAYS_ENGINE=auto`` or ``rust``.
+ """
+ 
+ from __future__ import annotations
+@@ -62,13 +66,16 @@ class RustAccelError(RuntimeError):
+ 
+ 
+ def engine_mode() -> str:
+-    """Return configured acceleration mode: ``'auto'``, ``'rust'``, or ``'python'``."""
+-    raw = (os.environ.get("LAST30DAYS_ENGINE") or "auto").strip().lower()
+-    if raw in {"python", "py", "off", "0", "false"}:
+-        return "python"
++    """Return configured acceleration mode: ``'auto'``, ``'rust'``, or ``'python'``.
++
++    Trove defaults to ``'python'``: only an explicit opt-in enables the native core.
++    """
++    raw = (os.environ.get("LAST30DAYS_ENGINE") or "python").strip().lower()
+     if raw in {"rust", "rs", "force", "required"}:
+         return "rust"
+-    return "auto"
++    if raw == "auto":
++        return "auto"
++    return "python"
+ 
+ 
+ def worker_timeout() -> float:
+@@ -348,7 +355,7 @@ def install_release_binary(
+             "action": "disabled",
+             "path": None,
+             "version": None,
+-            "detail": "LAST30DAYS_ENGINE=python",
++            "detail": "python engine (Trove default; LAST30DAYS_ENGINE=auto opts in)",
+         }
+ 
+     target_version = version if version is not None else expected_skill_version()
+@@ -556,7 +563,7 @@ def status() -> dict[str, Any]:
+             "expected_version": expected,
+             "platform_asset": asset,
+             "fallback": "python",
+-            "detail": "LAST30DAYS_ENGINE=python",
++            "detail": "python engine (Trove default; LAST30DAYS_ENGINE=auto opts in)",
+         }
+     bin_path = find_binary()
+     if bin_path is None:

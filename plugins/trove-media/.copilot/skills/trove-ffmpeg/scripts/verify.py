@@ -26,8 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _common import STATE, add_common, apply_common, die, emit, guard_sidecar, info, probe, refuse_output_is_input, MEDIA_EXT as _MEDIA_EXT
-from _common.runner import absent_word, file_arg, _stop_child, _unwatch, _watch
+from _common import STATE, add_common, apply_common, die, emit, guard_sidecar, write_sidecar, info, probe, refuse_output_is_input, MEDIA_EXT as _MEDIA_EXT
+from _common.runner import absent_word, file_arg, _signals_held, _stop_child, _unwatch, _watch
 
 HERE = Path(__file__).resolve().parent
 # _common's one list less the stills, as batch.py walks a folder: verify kept a list of its own,
@@ -145,12 +145,14 @@ def step(name: str, argv: List[str], timeout: float) -> Dict:
         return r
     # argv[1] is the step's input: one named -take.mp4 is given as ./-take.mp4, or the step's
     # parser reads it as an option (collect()'s Path drops a ./ the caller wrote, #558)
-    child = subprocess.Popen([sys.executable, str(HERE / argv[0]), file_arg(argv[1])] + argv[2:] + _forwarded(argv) + ["--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     # watched like run_tool()'s child (review of #530): a SIGTERM or Ctrl-C to verify.py stops the
     # step through stop_children() -- its own handler removes its partial output and lock --
-    # instead of leaving it running and writing after verify.py has exited
-    _watch(child, [])
+    # instead of leaving it running and writing after verify.py has exited; one that came before
+    # _watch() waits for it (#465)
+    with _signals_held():
+        child = subprocess.Popen([sys.executable, str(HERE / argv[0]), file_arg(argv[1])] + argv[2:] + _forwarded(argv) + ["--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        _watch(child, [])
     try:
         out, err = child.communicate(timeout=timeout or None)
         proc = subprocess.CompletedProcess(child.args, child.returncode, out, err)
@@ -195,9 +197,15 @@ def main() -> int:
     ap.add_argument("--duration", "--seconds", dest="seconds", type=float, default=6.0, help="length of the test cut taken from each file (default 6)")
     ap.add_argument("--timeout", type=float, default=600.0, help="per-step timeout in seconds (default 600; 0 = no limit, as everywhere else)")
     ap.add_argument("--report", help="write a Markdown report here")
+    ap.add_argument("--profile", help="pacing-profile@1 JSON path or sns-short, youtube-talk, podcast-natural")
+    ap.add_argument("--protect-ranges", help="JSON intervals in source milliseconds to preserve")
+    ap.add_argument("--source", help="original media for the independent pacing gate")
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    if args.profile or args.protect_ranges or args.source:
+        from _common.pacing_edit import cli
+        return cli(args, checking=True)
     if STATE.plan:
         die("verify.py does not support --plan: its steps run for real (it ignores --dry-run too)")
     ignored_dry_run = STATE.dry_run
@@ -384,7 +392,7 @@ def main() -> int:
         lines.append("")
     report = "\n".join(lines)
     if args.report:
-        Path(args.report).write_text(report, encoding="utf-8")
+        write_sidecar(args.report, report)
         info(f"wrote {args.report}")
     if not args.json:
         print(report)

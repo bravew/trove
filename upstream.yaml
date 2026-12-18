@@ -17,20 +17,21 @@ sources:
       - id: trove-react-best-practices
         upstream_path: skills/react-best-practices
         local_path: skills/coding/trove-react-best-practices
-        base_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        base_tree_digest: sha256:8fd82d48dc3e8974fbc13d4cd7ea4f49263e145e113cacc75f1ca6bed898f39d
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:f2c64e452e5179195cc060775f03f14fc65a853df0a8d63541ec18180450293a
         local_tree_digest: sha256:a7a0d104153802b02a606e1651127ba91686733864808af8b7992c09294c4493
-        patch_digest: sha256:30a09c1e30acbe96425f70684bbe3b0b515a41c6cbfd7bc7289a9aab070e0240
-        checked_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        checked_at: "2026-08-28T00:00:00Z"
+        patch_digest: sha256:2a15f052caa383113bb4e33b68f9c9c8118dd116bac408cb46ca60233db69f1e
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-08-28T00:00:00Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - rules/**
         exclude:
           - README.md
           - AGENTS.md
+          - REFERENCE.md
           - metadata.json
         path_map:
           SKILL.md: SKILL.md.tmpl
@@ -47,14 +48,14 @@ sources:
       - id: trove-react-native
         upstream_path: skills/react-native-skills
         local_path: skills/coding/trove-react-native
-        base_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        base_tree_digest: sha256:7e4fa4bde2933d908489410c3ab054c7ec99cd057bf0d812c22bdf0d90d80d17
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:a84d5d975cf7f9c7ed412a1f50ac990fc2e82672a6ddffd672115dfb1609ba2b
         local_tree_digest: sha256:38b99f36a98c524cd3c65a620a011c1f8641295adfe274a2d1e5fef36a2071f4
-        patch_digest: sha256:e5135afb07c4728eeb0ba1a0ff7b60da83a606a3c28e2c70469d6ef4ae5269b7
-        checked_sha: 063bee94c3f4df8453406c830b0a7df0f2860278
-        checked_at: "2026-08-28T00:00:00Z"
+        patch_digest: sha256:73b59931c3c8f4f67f3c8a998d7c3722818bf642b4e3df11419472b357b80219
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-08-28T00:00:00Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - rules/**
@@ -77,14 +78,14 @@ sources:
       - id: trove-react-view-transitions
         upstream_path: skills/react-view-transitions
         local_path: skills/coding/trove-react-view-transitions
-        base_sha: 1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62
-        base_tree_digest: sha256:8fbfaa8d8ebd6d1f81838907489ac832633b98caab790f50ae245eb78681e337
+        base_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        base_tree_digest: sha256:93642c65f66c99e7f91ff1005a0b4114ab809cc03b6c218a105593aa8fc4fc6f
         local_tree_digest: sha256:b7c615829aefeb35abea86b10c39dbf97f7ec3424806a69e5e7f36318e61128a
-        patch_digest: sha256:5ad2cd2c158dc1581d883ebd1a09aba3d63a23befeb463ec0d94b10ae73eebec
-        checked_sha: 1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62
-        checked_at: "2026-10-27T21:40:02Z"
+        patch_digest: sha256:654a622b624b76215d4da39c02ad0aa81e30bbc960fa8b06c9c09c43d6babf7b
+        checked_sha: 18e8440f8e9eebe072fe1617bf19af957e942a97
+        checked_at: "2026-12-11T12:33:57Z"
         candidate_sha: null
-        imported_at: "2026-10-27T21:40:02Z"
+        imported_at: "2026-12-11T12:33:57Z"
         include:
           - SKILL.md
           - references/**
@@ -113,14 +114,14 @@ sources:
       - id: trove-pulse
         upstream_path: skills/last30days
         local_path: skills/research/trove-pulse
-        base_sha: 7c2e1c2b099b13abd4397910168c4f53e638bb21
-        base_tree_digest: sha256:374addd58c78bd8104c4f67a2d348c5db30394aa0c4ccc6569dcc28d3079b0b5
-        local_tree_digest: sha256:6896140df793d2b201109fdb5b8e6c1edb47bbfd298b65e36ae60f734a85564e
-        patch_digest: sha256:da1e746904ec6c8d4682d4cd84acfde4ae45c5550ec44141158a0d63a9a80fd5
-        checked_sha: 7c2e1c2b099b13abd4397910168c4f53e638bb21
-        checked_at: "2026-11-24T19:37:45Z"
+        base_sha: 736e2ea715d52645f14542f448980166d49d5a05
+        base_tree_digest: sha256:06679b205ce75f6aa7b8a47a03eb1e30df4e41a1f5645914550c933511e67c01
+        local_tree_digest: sha256:1d8cb1afc1df661211a30f3e9e53cde38541de5cf7029443d35add41a6cff435
+        patch_digest: sha256:e71a635ba518f7fae049bf17834fa14737903a24f4f37b4764da828e6bcbde20
+        checked_sha: 736e2ea715d52645f14542f448980166d49d5a05
+        checked_at: "2026-12-15T10:56:09Z"
         candidate_sha: null
-        imported_at: "2026-11-24T19:37:45Z"
+        imported_at: "2026-12-15T10:56:09Z"
         include:
           - SKILL.md
           - references/**
@@ -348,14 +349,14 @@ sources:
       - id: trove-docs-sync-audit
         upstream_path: skills/docs-sync-audit
         local_path: skills/review/trove-docs-sync-audit
-        base_sha: 7568a482ce2df38f8965ab5336a3220db796a4ba
-        base_tree_digest: sha256:18436e1a71d392b99e6e67506e23989f0b1316bbc7200ea5020502bc8089d16e
-        local_tree_digest: sha256:ac77f718a1ce3f8d37c1c877774926b22df1ffcde6106a6285ba74e25955da57
+        base_sha: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
+        base_tree_digest: sha256:525c9e22656f3493d54fa693ad67a4ded3e5c8dc12ab45c232bb9a19999bf5c8
+        local_tree_digest: sha256:6a76a1cb900fe4118133b76d6dad12c162b31207f6c1a76e1da046905c02d864
         patch_digest: sha256:33ea1e99bb85328dcb44b3eeee4ea87e1c6d429aebec6d0d0c4dfa520292ea14
-        checked_sha: 7568a482ce2df38f8965ab5336a3220db796a4ba
-        checked_at: "2026-09-09T00:00:00Z"
+        checked_sha: 09282f29d6d8c7d54a4b503fb9aa02b606f49cf4
+        checked_at: "2026-12-16T03:14:19Z"
         candidate_sha: null
-        imported_at: "2026-09-09T00:00:00Z"
+        imported_at: "2026-12-16T03:14:19Z"
         include:
           - SKILL.md
           - scripts/**
@@ -405,14 +406,14 @@ sources:
       - id: trove-ffmpeg
         upstream_path: .
         local_path: skills/media/trove-ffmpeg
-        base_sha: c7dad34c846099e7cf606ef943abe5e12d1ab0f9
-        base_tree_digest: sha256:c5d5cad73e3f409b4f04c47e4a4ce6afec392f700315ede46d14336b09ec844b
-        local_tree_digest: sha256:35ff88159aae1023e81f01a12a391650befe82d2224f183856d5d7bd67949823
+        base_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
+        base_tree_digest: sha256:13d6c7ec2f06d6400513162561b1b57bb2def36de12cd64b25806ca4a4d6db38
+        local_tree_digest: sha256:cdcd92702c709a9d1a35b97d6e5b26c952aaec42f6b9ec36519da98b964b8673
         patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-        checked_sha: c7dad34c846099e7cf606ef943abe5e12d1ab0f9
-        checked_at: 2026-11-24T09:13:54Z
+        checked_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
+        checked_at: 2026-12-12T12:51:21Z
         candidate_sha: null
-        imported_at: 2026-11-24T09:13:54Z
+        imported_at: 2026-12-12T12:51:21Z
         include:
           - SKILL.md
           - references/**
@@ -439,7 +440,25 @@ sources:
             path: scripts/_contract.py
             from: ROOT / "SKILL.md"
             to: ROOT / "references" / "runtime-spec.md"
-            minimum_occurrences: 2
+            minimum_occurrences: 1
+          # skill_examples() walks both request tables by name.
+          - kind: replace-literal
+            path: scripts/_contract.py
+            from: 'for doc in ("SKILL.md", "references/requests.md"):'
+            to: 'for doc in ("references/runtime-spec.md", "references/requests.md"):'
+            minimum_occurrences: 1
+          # templates/ maps to scripts/templates/, so the FFMPEG_SKILL_ROOTS
+          # template allowance resolves one directory up from scripts/_common.
+          - kind: replace-literal
+            path: scripts/_common/runner.py
+            from: 'os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")'
+            to: 'os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates")'
+            minimum_occurrences: 1
+        # scripts/_contract.py (the CLI contract schema) is 287,518 bytes at
+        # 041d3f3 and scripts/_common/runner.py 238,772. Only the per-file limit
+        # is raised; the artifact limit and the global policy are unchanged.
+        policy:
+          maximum_file_bytes: 393216
         patches: []
         local_only:
           - references/LICENSE.md
@@ -471,14 +490,14 @@ sources:
       - id: trove-diagram-design
         upstream_path: skills/diagram-design
         local_path: skills/design/trove-diagram-design
-        base_sha: 67dbb00176980741a909c84c124f86ef91bbf546
-        base_tree_digest: sha256:b74b7a70b17f0fd8e8473d4e18420249f5f773996aa8b589414949fed9b442fd
-        local_tree_digest: sha256:f324d4221a558f244a85da4f9fd82853d37ef67689fba8dba1621ebfc22d5c16
-        patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-        checked_sha: 67dbb00176980741a909c84c124f86ef91bbf546
-        checked_at: 2026-11-25T00:32:58Z
+        base_sha: f2013f5efdaedc65706aaf4fecedce7687c1223e
+        base_tree_digest: sha256:6bf1d1a01ad4a0f15630454c7c1d906660863ea74d8301584dd229bf936848f7
+        local_tree_digest: sha256:3d2b89b91a8c1f48bf37b351ed1eac7abc8dc5ab8417147ef9c00aaff0d00abb
+        patch_digest: sha256:71ee94d21638502a4b315d825882d82b87bac7659112c27f4130430c3b2e6bf8
+        checked_sha: f2013f5efdaedc65706aaf4fecedce7687c1223e
+        checked_at: 2026-12-16T00:51:16Z
         candidate_sha: null
-        imported_at: 2026-11-25T00:32:58Z
+        imported_at: 2026-12-16T00:51:16Z
         include:
           - SKILL.md
           - references/**
@@ -496,10 +515,16 @@ sources:
           - mcp/**
           - AGENTS.md
           - CLAUDE.md
+          # Not vendored: an MCP server (runs outside the skill, writes beside any
+          # .html path) and a GitHub issue filer whose prose allowed submitting
+          # without asking. See the diagram-design local.patch.
+          - scripts/mcp_server.py
+          - scripts/report_issue.py
         path_map:
           SKILL.md: references/runtime-spec.md
         transforms: []
-        patches: []
+        patches:
+          - upstream-patches/trove-diagram-design/local.patch
         local_only:
           - SKILL.md.tmpl
           - references/LICENSE.md
@@ -759,6 +784,10 @@ not_vendored:
   # front tells the agent to start from the templates and type references.
   diagram-design:
     - example-gallery
+    # scripts/mcp_server.py and scripts/report_issue.py: see the artifact's
+    # exclude list and THIRD_PARTY.md.
+    - mcp-server
+    - issue-reporter
   awesome-copilot:
     # Reviewed and declined for the pilot. github-actions-hardening declares no
     # `license:` in its SKILL.md frontmatter at the pinned revision, and this

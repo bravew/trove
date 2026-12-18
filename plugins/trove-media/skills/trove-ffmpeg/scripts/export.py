@@ -19,8 +19,9 @@ Presets:
   dnxhr-hqx DNxHR HQX 10-bit 4:2:2;  dnxhr-444  DNxHR 444 10-bit 4:4:4
             (editing masters at the source's size and rate, like prores)
   key-fill  fill + key pair (<out>, <out stem>_key.mov) from an alpha source
-  prores4444 / prores4444xq / qtrle / vp9-alpha / hap-alpha
-            masters that keep the source's alpha (refused without one);
+  prores4444 / prores4444xq / qtrle / vp9-alpha / hap-alpha / png-sequence
+            masters that keep the source's alpha (refused without one; png-sequence
+            writes numbered RGBA PNGs and manifest.json into a new folder);
             --alpha-mode straight|premultiplied; alpha read back after
   h265      HEVC CRF 24 (libx265) with hvc1 tag for Apple compatibility
   gif       480px wide palette-optimised GIF at 12 fps (short previews)
@@ -49,11 +50,11 @@ from typing import Dict, List, Optional
 
 from _common.runner import carried_stream_maps, child_exit_code, fail_if_classified, kept_clause, mark_delivered
 from _common.color import bt709_matrix_filter, hdr_rgb_matrix_args, hdr_rgb_matrix_filter
-from _common import STATE, run_analysis, add_common, apply_common, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
+from _common import STATE, run_analysis, add_common, apply_common, refuse_unread, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
 from _common.decision import chain_with_rate, enlarge_args, hdr_tag_args, warn_mostly_cropped, hw_preset_video, restate_last_swap
 from _common.emit import note, record_fallback, record_skip, refuse, stream_inventory_step, warn
 from _common.probe import AUDIO_MEDIA_EXT, PROBED_AUDIO, PROBED_VIDEO, display_size, probed_maps, square_pixels, square_pixels_note
-from _common.runner import ffmpeg_encoders, guard_sidecar, remember_written, replace_checked, replace_checked_together, reserve_sibling, subtitle_codec_for
+from _common.runner import ffmpeg_encoders, gpu_family, guard_sidecar, remember_written, replace_checked, replace_checked_together, reserve_sibling, subtitle_codec_for
 from _common.emit import file_identity, input_length, own_length, refuse_still
 from check import SPECS as PLATFORMS, measure_loudness
 from fit import measure_picture
@@ -83,8 +84,8 @@ def _verify_delivery(args, preset: dict, source: dict, output: str, streams: dic
     video = written.get("video") or {}
     steps = extra.setdefault("verification", [])
     codec = preset.get("codec") or (preset.get("expect") or {}).get("codec")
-    codec = codec or {"libx264": "h264", "h264_videotoolbox": "h264", "libx265": "hevc",
-                      "hevc_videotoolbox": "hevc"}.get(encoder)
+    codec = codec or {"libx264": "h264", "h264_videotoolbox": "h264", "h264_nvenc": "h264", "libx265": "hevc",
+                      "hevc_videotoolbox": "hevc", "hevc_nvenc": "hevc"}.get(encoder)
     if encoder == "copy":
         codec = source["video"].get("codec")
     if codec and not any(step["step"] == "codec" for step in steps):
@@ -197,6 +198,11 @@ PRESETS: Dict[str, Dict] = {
                  "video": ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0", "-pix_fmt", "yuv422p10le"],
                  "audio": ["-c:a", "pcm_s16le"], "max": None,
                  "desc": "fill + key pair (<out> and <out stem>_key.mov), ProRes 422 HQ, frame for frame, for a switcher's keyer"},
+    # Numbered PNG frames with alpha (#841, the part #417 left out): a new folder of <stem>_000001.png ...
+    # and manifest.json; RGBA, 16 bits a channel for a source deeper than 8. No sound.
+    "png-sequence": {"w": None, "h": None, "ext": None, "alpha": True, "intermediate": True, "sequence": True,
+                     "video": ["-c:v", "png"], "audio": [], "max": None,
+                     "desc": "numbered PNG frames with alpha (RGBA, 16-bit for a deeper source) in a new folder, with manifest.json"},
     "h265": {"w": None, "h": None, "ext": "mp4", "video": ["-c:v", "libx265", "-preset", "medium", "-crf", "24", "-pix_fmt", "yuv420p", "-tag:v", "hvc1"], "audio": ["-c:a", "aac", "-b:a", "160k"], "max": None, "desc": "HEVC CRF 24, hvc1 tag, source resolution"},
     "gif": {"w": 480, "h": None, "ext": "gif", "video": [], "audio": [], "max": None, "desc": "480px palette GIF, 12fps"},
     "copy": {"w": None, "h": None, "ext": None, "video": ["-c:v", "copy"], "audio": ["-c:a", "copy"], "max": None, "desc": "stream copy, no re-encode (source codecs/container/colour tags unchanged)"},
@@ -236,6 +242,75 @@ PRESET_CHOICES: List[str] = sorted(set(PRESETS) | {a for a in _ALIASES if resolv
 from _common.alpha import (ALPHA_PIX as _ALPHA_PIX, ALPHA_TOLERANCE, OPAQUE, alpha_stats,  # noqa: E402
                            alpha_compare as _alpha_compare, frame_means as _frame_means, rounded as _rounded,
                            decoder_args_for, vp9_alpha_tagged)
+
+
+def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: List[str], source_alpha, notes: List[str]) -> int:
+    """--preset png-sequence (#841): every frame as <stem>_000001.png ... in a new folder, RGBA (rgba64be for a
+    source deeper than 8 bits), and manifest.json (frames, rate, start timecode, sha256 per file) beside them.
+    ffmpeg writes into a hidden sibling folder this run made, the only place runner lets a numbered pattern
+    write (#562), and the folder is moved into place after the check: the frame count and every frame's alpha
+    against the source's (alpha_compare, paired frame by frame)."""
+    import hashlib
+    import shutil
+    if os.path.lexists(output) and not (os.path.isdir(output) and not os.path.islink(output) and not os.listdir(output)):
+        refuse("input", "output_exists", f"output {output!r} exists and is not an empty folder: --preset png-sequence writes a new folder",
+               hint="name a folder that does not exist yet, or an empty one", outputs=[{"path": output}])
+    parent = os.path.dirname(os.path.abspath(output))
+    if not os.path.isdir(parent):
+        refuse("input", "output_dir_missing", f"output directory {parent!r} does not exist; create it first", output=output)
+    if "%" in os.path.abspath(output):  # ffmpeg would read it as part of the frame-number pattern
+        refuse("input", "output_extension_unsupported", f"output {output!r}: a PNG sequence's folder path cannot hold a %", output=output)
+    v = meta["video"]
+    pix = "rgba64be" if re.search(r"(p(9|1[0-6])|64)(le|be)$", v.get("pix_fmt") or "") else "rgba"
+    stem = re.sub(r"[^\w.-]", "_", Path(args.input).stem)  # read back by the %06d pattern (Windows has no glob): no %
+    conform = cfr_filter(meta)
+    chain = ",".join(([conform] if conform else []) + vf + (["premultiply=inplace=1"] if args.alpha_mode == "premultiplied" else [])
+                     + [f"format={pix}"])
+    tail = ["-map", f"0:{PROBED_VIDEO}", "-vf", chain, "-c:v", "png", "-pix_fmt", pix, "-an", "-start_number", "1"]
+    stage = None if STATE.dry_run else tempfile.mkdtemp(prefix=f".{os.path.basename(os.path.abspath(output))}.ffskill-", dir=parent)
+    try:
+        if stage:
+            STATE.written.add(os.path.realpath(stage))
+        if STATE.dry_run:  # the folder is not made, so the plan is recorded as the real run would write it
+            from _common.runner import _cmdline
+            STATE.commands.append(_cmdline(cmd + tail + [os.path.join(output, f"{stem}_%06d.png")]))
+            info(f"[dry-run] $ {STATE.commands[-1]}")
+            emit(None, outputs=[output], alpha_mode=args.alpha_mode or "straight", sequence={"pix_fmt": pix, "pattern": f"{stem}_%06d.png"})
+            return 0
+        run(cmd + tail + [pattern := os.path.join(stage, f"{stem}_%06d.png")])
+        frames = sorted(f for f in os.listdir(stage) if re.fullmatch(rf"{re.escape(stem)}_\d{{6}}\.png", f))
+        fps = v.get("r_frame_rate") or str(v.get("fps") or "")
+        written_alpha = _frame_means([require_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2", "-pattern_type",
+                                      "sequence", "-start_number", "1", "-framerate", fps or "25"], pattern, "format=rgba,alphaextract")
+        cmp = _alpha_compare(written_alpha, source_alpha)
+        steps = [{"step": "frames", "property": "frame_count", "ok": bool(source_alpha) and len(frames) == source_alpha["frames"],
+                  "expected": source_alpha and source_alpha["frames"], "measured": len(frames), "provenance": "input_premeasurement"},
+                 {"step": "alpha", "property": "alpha_mean", "ok": cmp["ok"], "comparison": cmp,
+                  "expected": None if source_alpha is None else round(source_alpha["mean"], 2),
+                  "measured": None if written_alpha is None else round(written_alpha["mean"], 2), "tolerance": ALPHA_TOLERANCE,
+                  "provenance": "input_premeasurement"}]
+        manifest = {"frames": len(frames), "rate": fps or None, "start_timecode": (meta.get("timecode") or {}).get("value"),
+                    "pix_fmt": pix, "alpha_mode": args.alpha_mode or "straight", "width": v.get("width"), "height": v.get("height"),
+                    "files": [{"name": f, "sha256": hashlib.sha256(Path(stage, f).read_bytes()).hexdigest()} for f in frames]}
+        Path(stage, "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        if os.path.isdir(output):
+            os.rmdir(output)  # empty, checked above
+        os.rename(stage, output)
+    finally:
+        if stage:
+            STATE.commands[:] = [c.replace(stage, output) for c in STATE.commands]  # the folder asked for, not the stage
+            if os.path.isdir(stage):
+                shutil.rmtree(stage)
+    if not all(s["ok"] for s in steps):
+        die(f"png-sequence verification failed ({', '.join(s['step'] for s in steps if not s['ok'])}); kept {output}",
+            kind="verification", output=output, verification=steps)
+    info(f"wrote {output} ({len(frames)} frames, {pix})")
+    if meta.get("audio"):
+        notes.append("a PNG sequence holds the picture only: the source's sound was not written")
+    emit(None, outputs=[output], verification_paths=(os.path.join(output, "manifest.json"),), alpha_mode=args.alpha_mode or "straight",
+         sequence={k: manifest[k] for k in ("frames", "rate", "start_timecode", "pix_fmt", "width", "height")},
+         manifest=os.path.join(output, "manifest.json"), verification=steps, **({"notes": notes} if notes else {}))
+    return 0
 
 
 def key_path(fill: str) -> str:
@@ -539,7 +614,7 @@ def size_video_args(args, video: List[str], p: Dict, meta: Dict, has_audio: bool
         die("--max-mb sets the bitrate from the size, --crf sets a quality: give one of them")
     if "-c:v" not in video or video[video.index("-c:v") + 1] != "libx264" or "-crf" not in video:
         die(f"--max-mb runs a two-pass x264 encode; --preset {args.preset} does not encode with x264"
-            + (" (--hw puts it on VideoToolbox, which has no two-pass mode)" if STATE.hw else ""))
+            + (" (--hw puts it on the GPU encoder, which takes no two-pass line here)" if STATE.hw else ""))
     if not math.isfinite(args.max_mb) or args.max_mb <= 0:
         die(f"--max-mb must be a positive number of MiB, got {args.max_mb:g}")
     dur = input_length(meta)  # the bitrate is the size over the length: no stated length is refused (#491)
@@ -581,7 +656,7 @@ def main() -> int:
                     help="--preset copy only: remux a damaged file -- timestamps regenerated, corrupt packets dropped, "
                          "negative timestamps shifted to zero -- and count the decode errors and timestamp warnings "
                          "before and after; the input is never touched")
-    ap.add_argument("--duration", type=float, metavar="S", help="keep only the first S seconds (a preset's own maximum still applies)")
+    ap.add_argument("--duration", type=float, metavar="S", help="keep only the first S seconds, > 0 (a preset's own maximum still applies)")
     ap.add_argument("--max-mb", type=float, metavar="MB",
                     help="the max size of the file: fit it under MB megabytes (MiB), a two-pass x264 encode at the video bitrate the "
                          "running time leaves after the audio, measured afterwards (H.264 presets; not with --crf or --hw)")
@@ -592,7 +667,7 @@ def main() -> int:
     norm.add_argument("--no-normalize", action="store_true",
                       help="platform presets: measure and report the loudness but deliver the sound as it is (3.x's default)")
     ap.add_argument("--alpha-mode", choices=["straight", "premultiplied"],
-                    help="alpha presets (prores4444, prores4444xq, qtrle, vp9-alpha, hap-alpha): write the colour straight "
+                    help="alpha presets (prores4444, prores4444xq, qtrle, vp9-alpha, hap-alpha, png-sequence): write the colour straight "
                          "(default, as decoded) or premultiplied by the alpha; written to the result as alpha_mode")
     ap.add_argument("--list", action="store_true", help="list presets and exit")
     add_common(ap, codec=False)  # the preset decides the codec; --codec would only be refused
@@ -615,6 +690,12 @@ def main() -> int:
     args.normalize = args.preset in PLATFORM_OF and not args.no_normalize
 
     p = PRESETS[args.preset]
+    framed = bool(p["w"] and p["h"]) and not args.no_scale
+    padded, sized_by = framed and args.fit != "crop", f"with a --preset that has a frame size ({args.preset} has none, or --no-scale)"
+    refuse_unread(ap, args, [("allow_long", bool(p["max"]), f"with a --preset that has a length limit ({args.preset} has none)"),
+                             ("fit", framed, sized_by), ("pad_color", padded, "with --fit pad and a preset frame size"),
+                             ("pad_fill", padded, "with --fit pad and a preset frame size"),
+                             ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size")])
     meta = probe(args.input)
     if not meta.get("video"):
         die("input has no video stream")
@@ -647,7 +728,7 @@ def main() -> int:
         if encoder == "hap" and (meta["video"]["width"] % 4 or meta["video"]["height"] % 4):
             die(f"--preset hap-alpha needs a width and height that are multiples of 4 (HAP's texture blocks); "
                 f"this source is {meta['video']['width']}x{meta['video']['height']}",
-                hint="crop or pad it first (crop.py, pad.py)")
+                hint="crop or pad it first (fit.py --rect, pad.py)")
         # a pixel format with an alpha plane, or a VP9 stream stored with one (probed as yuv420p);
         # a dry run decides on these metadata reads alone and decodes nothing
         has_alpha_plane = bool(_ALPHA_PIX.match(meta["video"].get("pix_fmt") or "")) or vp9_alpha_tagged(args.input)
@@ -662,10 +743,11 @@ def main() -> int:
             die(f"--preset {args.preset} keeps an alpha channel and this source has none "
                 f"({meta['video'].get('pix_fmt')}, fully opaque): use prores or dnxhr-* for an opaque master")
     elif args.alpha_mode:
-        die("--alpha-mode applies only to the alpha presets (prores4444, prores4444xq, qtrle, vp9-alpha, hap-alpha)")
+        die("--alpha-mode applies only to the alpha presets (prores4444, prores4444xq, qtrle, vp9-alpha, hap-alpha, png-sequence)")
     # copy keeps the source's container, so its default name keeps the source's extension (as
     # metadata.py's does): default_output()'s .webm -> .mp4 is for the re-encoding presets
-    output = args.output or default_output(args.input, args.preset, p["ext"] or Path(args.input).suffix.lstrip(".") or None)
+    output = args.output or (str(Path(default_output(args.input, args.preset, "png")).with_suffix("")) if p.get("sequence")
+                             else default_output(args.input, args.preset, p["ext"] or Path(args.input).suffix.lstrip(".") or None))
     out_ext = Path(output).suffix.lstrip(".").lower()
     # The runner's picture check looks for a video encoder. Copy and GIF do not name one.
     if args.preset in ("copy", "gif") and "." + out_ext in AUDIO_MEDIA_EXT:
@@ -706,6 +788,8 @@ def main() -> int:
     if args.max_mb is not None and args.preset == "gif":
         # the GIF branch below returns before the size is ever applied or measured
         die("--max-mb runs a two-pass x264 encode; --preset gif does not encode with x264 (shorten or shrink the GIF instead)")
+    if args.max_mb is not None and p.get("sequence"):
+        die("--max-mb runs a two-pass x264 encode; --preset png-sequence writes PNG frames, which have no size target")
     if args.max_mb is not None and p.get("keyfill"):
         # the key/fill branch below writes ProRes and returns before the size is applied or measured
         die("--max-mb runs a two-pass x264 encode; --preset key-fill writes ProRes (a fill and a key), which has no size target")
@@ -723,7 +807,7 @@ def main() -> int:
     subs = meta.get("subtitle_stream_details") or []
     data = _data_streams(args.input) if meta.get("data_streams") else []
     sub_codecs = [_subtitle_codec(s.get("codec") or "", out_ext) for s in subs]
-    if args.preset != "gif" and not p.get("keyfill"):
+    if args.preset != "gif" and not p.get("keyfill") and not p.get("sequence"):
         cmd += probed_maps(meta, audio=has_audio)
 
     if args.preset == "gif":
@@ -740,6 +824,8 @@ def main() -> int:
 
     if p.get("keyfill"):
         return _key_fill(args, p, meta, output, cmd, vf, has_audio, source_alpha, notes, subs, data)
+    if p.get("sequence"):
+        return _png_sequence(args, p, meta, output, cmd, vf, source_alpha, notes)
     if p.get("alpha") and args.alpha_mode == "premultiplied":
         vf.append("premultiply=inplace=1")
     if vf:
@@ -770,8 +856,8 @@ def main() -> int:
         note(f"--hw: --preset {args.preset} stays on prores_ks: VideoToolbox's ProRes encoder writes 422 HQ, "
              "without the alpha this preset keeps")
     elif not p.get("codec") and video:
-        # --hw (never $FFMPEG_SKILL_HW here) puts a fixed preset on VideoToolbox: the same codec,
-        # its CRF mapped to -q:v, the preset's frame rate kept; tags come with the VT line itself.
+        # --hw (never $FFMPEG_SKILL_HW here) puts a fixed preset on the GPU (VideoToolbox, NVENC off
+        # macOS): the same codec, its CRF mapped, the preset's frame rate kept; tags come with the GPU line.
         # A build without libx264/libx265 has no other encoder, so it goes there without --hw too
         # (hw_preset_video returns the line untouched in every other case)
         video = hw_preset_video(video, meta, bt709=tag_bt709)
@@ -798,7 +884,7 @@ def main() -> int:
             cmd[cmd.index("-vf") + 1] = chain_with_rate(cmd[cmd.index("-vf") + 1], rate_f)
         elif rate_f:
             cmd += ["-vf", rate_f]
-        if tag_bt709 and not video[video.index("-c:v") + 1].endswith("_videotoolbox"):
+        if tag_bt709 and not gpu_family(video[video.index("-c:v") + 1]):
             cmd += bt709_tag_args(video[video.index("-c:v") + 1])
         hdr = bool(meta["video"].get("bt2020_or_hdr"))
         if not p.get("intermediate") and not (p.get("codec") and hdr):

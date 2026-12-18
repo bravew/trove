@@ -135,7 +135,8 @@ describe("play breakdown portable delivery", () => {
       const scripts = path.join(bundle, "scripts");
       const result = spawnSync("uv", ["run", "--frozen", "--project", scripts,
                                      "python", "-m", "unittest", "discover", "-s", "tests"], {
-        cwd: scripts, encoding: "utf8", timeout: 300_000,
+        // The bundled suite (210 tests) runs about 300 s on its own, plus venv setup.
+        cwd: scripts, encoding: "utf8", timeout: 600_000,
         env: { ...process.env, UV_PROJECT_ENVIRONMENT: venv, PYTHONDONTWRITEBYTECODE: "1" },
       });
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -143,7 +144,7 @@ describe("play breakdown portable delivery", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
-  }, 360_000);
+  }, 660_000);
 
   test.skipIf(!speechReady)("verifies CLI help parity and a clean standalone portrait build from a host bundle", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trove-playbreak-install-"));

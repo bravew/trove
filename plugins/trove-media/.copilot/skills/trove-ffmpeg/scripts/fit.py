@@ -29,6 +29,17 @@ detection. A crop_content_off_centre warning names --crop-x/--crop-y with a
 suggested value, or --fit pad / --fit blur, when most of it is cut away.
 Advisory only: the output and the exit status are unchanged.
 
+--zoom in|out: a timed linear push-in/pull-out of the delivered frame toward
+--crop-x/--crop-y, the end zoom held after the move. Every frame keeps its
+timestamp (zoom.check measures it); the zoom upscales the frame (lanczos), so it
+adds no detail.
+
+--crop-path FILE (with --fit crop and --aspect): the crop window moves over time instead of sitting at one
+anchor -- a detection-skill/reframe@1 document, or {"width", "height", "points": [{"t", "x", "y"}]} with t in
+seconds and x/y the window's top-left in the displayed frame. --crop-path-interp step|linear (default linear)
+sets how it goes between points; two points at one time, or a new shot, are a cut. The window is scaled to
+the output size, and the first and last points hold outside the path.
+
 Examples:
   python3 fit.py input.mp4 --duration 60 --method trim      # keep the first 60s
   python3 fit.py input.mp4 --duration 30 --method speed     # retime the whole clip to exactly 30s
@@ -37,23 +48,30 @@ Examples:
   python3 fit.py input.mp4 --aspect 9:16 --fit blur                  # same look in one word (blurred + darkened fill)
   python3 fit.py input.mp4 --aspect 1:1 --fit crop --duration 15 --method trim
   python3 fit.py input.mp4 --aspect 9:16 --fit crop --crop-x 1   # keep the right edge (e.g. product held stage-right)
+  python3 fit.py talk.mp4 --aspect 9:16 --fit crop --crop-path reframe.json --height 1920   # follow a subject
   python3 fit.py input.mp4 --height 1080                         # width follows the source aspect
   python3 fit.py input.mp4 --width 1920 --height 1080            # exact frame, no aspect needed
+  python3 fit.py input.mp4 --rect 1080:1080:420:0                # cut an exact box W:H:X:Y, no scaling (W:H: centred)
   python3 fit.py input.mp4 --rotate 90                           # rotate 90 degrees clockwise
   python3 fit.py input.mp4 --flip h                              # mirror horizontally
+  python3 fit.py input.mp4 --zoom in --zoom-amount 1.5 --zoom-start 3 --zoom-duration 5   # push in to 1.5x over 3-8 s
 """
 import argparse
+import atexit
 import os
+import re
 import sys
+import tempfile
 from fractions import Fraction
 from typing import Any, List, Optional
 
-from _common.runner import require_tool, run_analysis, with_mapped_chapters
-from _common.decision import SEEK_MARGIN, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
+from _common.runner import require_tool, run_analysis, with_mapped_chapters, read_json, JsonTooDeep, absent_word, refuse_output_is_input
+from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
+from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
-from _common import video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note
+from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
 from _common.emit import input_length, own_length, refuse, refuse_still, warn
-from _common.probe import fingerprint
+from _common.probe import fingerprint, presentation_times, probed_maps, seek_args
 BLUR_DARKEN = 0.15  # how much --fit blur dims the blurred background copy (eq brightness)
 SPEED_WARN_FACTOR = 1.15  # a --method speed retime beyond this, in either direction, is
 # reported in the result's diagnostics (large_speed_change): the whole picture and sound
@@ -157,19 +175,11 @@ def measure_picture(geometry, meta: dict, sw: int, sh: int, out_video: dict, siz
     if why:
         note(f"picture: not measured: {why}")
         return {"measured": False, "reason": why}
-    rows = [r for r in range(H) if white[r * W:(r + 1) * W] != black[r * W:(r + 1) * W]]
-    if not rows:
+    box = bbox((int.from_bytes(white, "big") ^ int.from_bytes(black, "big")).to_bytes(W * H, "big"), W, H)
+    if box is None:
         note("picture: not measured: no pixel of the frame changed with the picture")
         return {"measured": False, "reason": "no pixel of the frame changed with the picture"}
-    left, right = W, -1
-    for r in rows:
-        # the row's difference as one integer: its leading zero bytes are the columns before the
-        # first differing pixel, its trailing ones those after the last (no per-pixel loop)
-        d = int.from_bytes(white[r * W:(r + 1) * W], "big") ^ int.from_bytes(black[r * W:(r + 1) * W], "big")
-        x0 = W - (d.bit_length() + 7) // 8
-        x1 = W - 1 - ((d & -d).bit_length() - 1) // 8
-        left, right = min(left, x0), max(right, x1)
-    x, y, w, h = left, rows[0], right - left + 1, rows[-1] - rows[0] + 1
+    x, y, w, h = box
     scale = crop_scale if crop_scale is not None else w / sw
     pic = {"measured": True, "x": x, "y": y, "width": w, "height": h, "frame_width": W, "frame_height": H,
            "frame_share": round(w * h / (W * H), 4), "scale": round(scale, 4),
@@ -205,10 +215,10 @@ def sample_crop_frames(path: str, orient: List[str], sw: int, sh: int, start: fl
         if seek == previous_seek:
             continue
         previous_seek = seek
-        remaining = start + length - float(seek)
-        chain = ",".join([f"trim=end={remaining:.6f}"] + filters)
+        pre, head = seek_args(path, float(seek), start + length - float(seek))  # the file's clock, early on MPEG-TS (#696, #766)
+        chain = head + ",".join(filters)
         cmd = [require_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin",
-               "-ss", seek, "-i", path, "-map", "0:V:0", "-an", "-sn", "-dn",
+               *pre, "-i", path, "-map", "0:V:0", "-an", "-sn", "-dn",
                "-vf", chain, "-frames:v", "2", "-f", "rawvideo", "-"]
         proc = run_analysis(cmd, check=False, text=False, timeout_is_fatal=False)
         out = proc.stdout or b""
@@ -369,6 +379,165 @@ def check_crop(path: str, orient: List[str], sw: int, sh: int, window, start: fl
     return check
 
 
+def zoom_filters(w: int, h: int, z0: float, z1: float, start: float, length: float, ax: float, ay: float,
+                 t0: float = 0.0) -> List[str]:
+    """A timed zoom of a w x h frame (#647): z0 to z1, linear over [start, start + length] output
+    seconds (`t0`: the graph's time at the output's first frame), toward the anchor (ax, ay). A
+    per-frame lanczos scale and a crop back keep every frame and timestamp (zoompan makes its own).
+    Sides grow by 4 and offsets stay even (4:2:0); crop's in_w is the first frame's, so x/y are written out."""
+    z = f"({z0:g}+({z1 - z0:g})*clip((t-{t0 + start:.6f})/{length:.6f},0,1))"
+    sw_, sh_ = (f"({n}+4*round(({z}-1)*{n}/4))" for n in (w, h))
+    return [f"scale=w='{sw_}':h='{sh_}':eval=frame:flags=lanczos",
+            f"crop={w}:{h}:x='2*round(({sw_}-{w})*{ax:g}/2)':y='2*round(({sh_}-{h})*{ay:g}/2)'"]
+
+
+def check_zoom(source: str, meta: dict, output: str, out_video: dict) -> dict:
+    """Whether the output's frames, timestamps, length and rate are the source's, from both files'
+    packets (presentation_times()); unreadable frame times are not measured."""
+    v = meta.get("video") or {}
+    src = presentation_times(source, float(v.get("start_time") or 0.0))
+    out = presentation_times(output, float(out_video.get("start_time") or 0.0))
+    rate = frame_rate(meta)
+    if not (src and out and rate):
+        note("zoom: frames not measured: the frame times of the source or the output could not be read")
+        return {"measured": False, "reason": "the frame times of the source or the output could not be read"}
+    drift = max((abs((o - out[0]) - (s - src[0])) for o, s in zip(out, src)), default=0.0)
+    lengths = own_length(v), own_length(out_video)
+    same = {"frames": len(out) == len(src), "timestamps": len(out) == len(src) and drift <= 0.5 / rate,
+            "duration": None not in lengths and abs(lengths[1] - lengths[0]) <= 1 / rate,
+            "fps": exact_rate(float(out_video.get("fps") or 0)) == exact_rate(float(v.get("fps") or 0))}
+    check = {"measured": True, "source_frames": len(src), "output_frames": len(out), "max_timestamp_drift": round(drift, 6),
+             "source_duration": lengths[0], "output_duration": lengths[1], "source_fps": v.get("fps"),
+             "output_fps": out_video.get("fps"), **{f"{k}_match": ok for k, ok in same.items()}}
+    if not all(same.values()):
+        note(f"zoom: the output's {', '.join(k for k, ok in same.items() if not ok)} differ from the source's")
+    return check
+
+
+def crop_rect(args, w: int, h: int, x: "Optional[int]", y: "Optional[int]", suffix: str) -> int:
+    """--rect W:H[:X:Y]: an exact box of the source's displayed frame, no scaling (crop.py is this
+    with its own option names, #683). x/y None: the box is centred. Width and height must be even
+    (4:2:0 chroma) and the box inside the frame: refused, never rounded. An odd x/y is taken as
+    given (exact=1), not moved to the chroma grid."""
+    if (x or 0) < 0 or (y or 0) < 0:
+        die(f"--x/--y must be >= 0, got x={x} y={y}")
+    if w <= 0 or h <= 0:
+        die(f"--width/--height must be > 0, got width={w} height={h}")
+    if w % 2 or h % 2:
+        die(f"--width/--height must be even (4:2:0 chroma), got width={w} height={h}")
+    meta = probe(args.input)
+    if not meta.get("video"):
+        die("input has no video stream")
+    # the box is in the displayed frame cropdetect.py reports: rotation applied, and a
+    # non-square-pixel source squared at its display aspect first (#411)
+    sw, sh = display_size(meta["video"])
+    x, y = (x, y) if x is not None else ((sw - w) // 2, (sh - h) // 2)
+    if x < 0 or y < 0 or x + w > sw or y + h > sh:
+        die(f"crop rectangle ({x},{y},{w}x{h}) exceeds the source frame ({sw}x{sh})")
+    output = args.output or default_output(args.input, suffix)
+    # exact=1: without it crop rounds an odd x/y down to the chroma grid of a 4:2:0 frame, and the
+    # rectangle written was one pixel left of / above the one asked for (A170's sibling, A157)
+    vf = [f"crop={w}:{h}:{x}:{y}:exact=1", "setsar=1"]
+    if square_pixels(meta["video"]):
+        vf.insert(0, square_pixels(meta["video"]))
+        note(square_pixels_note(meta["video"]))
+    # the picture the rectangle was checked against, not the largest one default selection takes
+    cmd = ffmpeg_base() + ["-i", args.input] + probed_maps(meta)
+    cmd += ["-vf", with_cfr(",".join(vf), meta, args.fps)] + video_args(meta, args.crf, args.preset) + cfr_args(meta, args.fps)
+    cmd += aac_args() if meta.get("audio") else ["-an"]
+    # the crop keeps the timeline, so the subtitle/data tracks are copied as the other reframes copy
+    # them, and dropped (said) only where the container refuses them (#520)
+    dropped_streams = run_keeping_subtitles(cmd, output)
+    result = probe(output, role="output")
+    info(f"wrote {output} ({fmt_secs(result['duration'])}, {result['video']['width']}x{result['video']['height']})")
+    emit(output, dropped_non_av_streams=dropped_streams)
+    return 0
+
+
+CROP_PATH_MAX_BYTES = 32 * 1024 * 1024  # a path file is read whole: bounded (a 2 h talk at 25 points/s is 180k points, ~40 MB of reframe@1)
+CROP_PATH_MAX_POINTS = 100000
+
+
+def load_crop_path(path: str, sw: int, sh: int) -> dict:
+    """--crop-path FILE (#803): a detection-skill/reframe@1 document (`windows[]`, `shot`, `window`,
+    `frame_size`) or {"width", "height", "points": [{"t", "x", "y"}]}, checked before ffmpeg runs.
+    Returns {schema, width, height, points: [(t, x, y, cut)]}; `cut` marks a point that starts a new
+    shot, which the window jumps to. sw/sh 0 (a dry run's pending input): the frame is not checked."""
+    def bad(msg: str, reason: str = "crop_path_invalid", **details: Any) -> None:
+        if reason == "crop_path_window":  # each reason spelt out, so the contract test sees what refuses with it
+            refuse("input", "crop_path_window", f"--crop-path {path}: {msg}", path=path, **details)
+        refuse("input", "crop_path_invalid", f"--crop-path {path}: {msg}", path=path, **details)
+    try:
+        if not os.path.isfile(path):
+            bad("not a regular file" if os.path.exists(path) else f"{absent_word(path)}")
+        if os.path.getsize(path) > CROP_PATH_MAX_BYTES:
+            bad(f"larger than {CROP_PATH_MAX_BYTES >> 20} MB, which is more than a path needs")
+        doc = read_json(path)
+    except JsonTooDeep as exc:
+        bad(str(exc))
+    except OSError as exc:
+        bad(f"cannot be read: {exc.strerror or exc}")
+    except ValueError as exc:
+        bad(f"is not valid JSON: {exc}")
+    if not isinstance(doc, dict):
+        bad("must be a JSON object holding `windows` (detection-skill/reframe@1) or `points`")
+    reframe = "windows" in doc
+    schema = str(doc.get("schema") or "detection-skill/reframe@1") if reframe else "plain"
+    if reframe and not schema.startswith("detection-skill/reframe@1"):
+        bad(f"schema {schema!r} is not detection-skill/reframe@1")
+    rows = doc.get("windows" if reframe else "points")
+    if not isinstance(rows, list) or not rows:
+        bad(f"`{'windows' if reframe else 'points'}` is empty or not a list: a path needs at least one point")
+    if len(rows) > CROP_PATH_MAX_POINTS:
+        bad(f"{len(rows)} points, more than the {CROP_PATH_MAX_POINTS} this tool takes")
+    size = doc.get("window") if isinstance(doc.get("window"), dict) else rows[0] if reframe and isinstance(rows[0], dict) else doc
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else None
+    whole = lambda v, what: int(v) if num(v) is not None and float(v).is_integer() else bad(f"{what} must be a whole number of pixels, got {v!r}")
+    w, h = whole(size.get("width"), "window width"), whole(size.get("height"), "window height")
+    if w <= 0 or h <= 0 or w % 2 or h % 2:
+        bad(f"the window is {w}x{h}: width and height must be even and positive (4:2:0 chroma)", "crop_path_window", width=w, height=h)
+    if reframe and (fs := doc.get("frame_size")) is not None and sw and sh:
+        got = (fs.get("width"), fs.get("height")) if isinstance(fs, dict) else tuple(fs) if isinstance(fs, list) and len(fs) == 2 else None
+        if got != (sw, sh):
+            bad(f"frame_size {got} is not the input's displayed frame, {sw}x{sh}: it was made for another picture", "crop_path_window", frame_size=got, frame=[sw, sh])
+    points, last_t, shot = [], None, None
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or any(num(row.get(k)) is None for k in ("t", "x", "y")):
+            bad(f"entry {i} needs numeric t, x and y, got {row!r:.80}")
+        t, x, y = float(row["t"]), whole(row["x"], f"entry {i} x"), whole(row["y"], f"entry {i} y")
+        if t < 0 or (last_t is not None and t < last_t):
+            bad(f"entry {i} has t {t:g}, {'before 0' if t < 0 else f'before the entry before it ({last_t:g})'}: times must not decrease (equal times are a jump)", t=t)
+        if x % 2 or y % 2:
+            bad(f"entry {i} is at x {x}, y {y}: both must be even (4:2:0 chroma)", "crop_path_window", x=x, y=y)
+        if (sw and sh) and (x < 0 or y < 0 or x + w > sw or y + h > sh):
+            bad(f"entry {i}: the {w}x{h} window at x {x}, y {y} is outside the {sw}x{sh} frame", "crop_path_window", x=x, y=y, frame=[sw, sh])
+        if reframe and (row.get("width", w), row.get("height", h)) != (w, h):
+            bad(f"entry {i} is {row.get('width')}x{row.get('height')}, not the document's one window size {w}x{h}", "crop_path_window")
+        cut = reframe and shot is not None and row.get("shot") != shot
+        shot, last_t = row.get("shot"), t
+        points.append((t, x, y, cut))
+    return {"schema": schema, "width": w, "height": h, "points": points}
+
+
+def crop_path_commands(points: list, interp: str) -> str:
+    """The sendcmd file that moves crop's x and y: one line at each point's time, for the segment
+    that starts there. `step` holds the point; `linear` moves to the next one over the segment, in
+    an expression of the frame's own time `t` (kept even, so 4:2:0 never rounds it), except into a
+    point that starts a shot, which is a cut. Two points at one time: the later one is the line.
+    Before the first line the first point is crop's own start value."""
+    lines = []
+    for i, (t, x, y, _) in enumerate(points):
+        nxt = points[i + 1] if i + 1 < len(points) else None
+        if nxt and nxt[0] == t:
+            continue
+        parts = []
+        for axis, v, to in (("x", x, nxt and nxt[1]), ("y", y, nxt and nxt[2])):
+            slide = interp == "linear" and nxt and not nxt[3] and to != v
+            parts.append(f"crop {axis} '2*round(({v}+({(to - v) / (nxt[0] - t):.9g})*(t-{t:.6f}))/2)'" if slide else f"crop {axis} {v}")
+        lines.append(f"{t:.6f} " + ", ".join(parts) + ";")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input")
@@ -382,7 +551,7 @@ def main() -> int:
     d.add_argument("--method", choices=["speed", "trim"],
                    help="how to reach the duration (small retimes default to speed; larger changes need an explicit choice)")
     d.add_argument("--from-center", action="store_true", help="with --method trim, keep the middle instead of the start")
-    d.add_argument("--max-speed", type=float, default=4.0, help="refuse speed factors above this (default 4x)")
+    d.add_argument("--max-speed", type=float, default=4.0, help="refuse speed factors above this, > 0 (default 4x)")
     d.add_argument("--smooth", choices=["none", "blend", "interpolate"], default="none",
                    help="slow-motion quality: blend (frame blending) or interpolate (motion-compensated, slow but fluid). default none = duplicate frames")
     a = ap.add_argument_group("aspect")
@@ -394,10 +563,20 @@ def main() -> int:
                         "but left at its own levels, since an eq on PQ/HLG code values is not a -15%% perceptual dim")
     a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: keep source width or the width implied by the aspect); with --height also given, both are used directly")
     a.add_argument("--height", type=int, help="output height in px, 1..16384 (default: keep source height or the height implied by the aspect); with --width also given, both are used directly")
+    a.add_argument("--rect", metavar="W:H:X:Y", help="cut this exact box of the source's displayed frame, in px, no scaling "
+                   "(W:H alone: centred); width and height even. crop.py --x --y --width --height is the same box")
     a.add_argument("--pad-color", default="black", help="pad colour, e.g. black, white, 0x101010 (default black)")
     add_pad_fill_args(a)
-    a.add_argument("--crop-x", type=float, default=0.5, help="with --fit crop, horizontal anchor 0=left, 0.5=centre (default), 1=right")
-    a.add_argument("--crop-y", type=float, default=0.5, help="with --fit crop, vertical anchor 0=top, 0.5=centre (default), 1=bottom")
+    a.add_argument("--crop-x", type=float, default=0.5, help="with --fit crop or --zoom, horizontal anchor 0=left, 0.5=centre (default), 1=right")
+    a.add_argument("--crop-y", type=float, default=0.5, help="with --fit crop or --zoom, vertical anchor 0=top, 0.5=centre (default), 1=bottom")
+    a.add_argument("--crop-path", metavar="FILE", help="with --fit crop and --aspect, a window that moves over time, to follow a subject: a tracking file, "
+                   "a detection-skill/reframe@1 document or {width, height, points: [{t, x, y}]} (seconds, even top-left); equal times "
+                   "or a new shot are a cut")
+    a.add_argument("--crop-path-interp", choices=["step", "linear"], help="between --crop-path points: step, or linear (default)")
+    a.add_argument("--zoom", choices=["in", "out"], help="timed linear push-in/pull-out toward --crop-x/-y")
+    a.add_argument("--zoom-amount", type=float, help="end (in) or start (out) zoom, > 1 (default 1.3)")
+    a.add_argument("--zoom-start", type=float, metavar="S", help="output second the move starts (default 0)")
+    a.add_argument("--zoom-duration", type=float, metavar="S", help="move length (default: to the end), end zoom held")
     a.add_argument("--fade-in", type=float, default=0.0, metavar="S", help="fade the picture and the sound in from black over this many seconds at the start")
     a.add_argument("--fade-out", type=float, default=0.0, metavar="S", help="fade the picture and the sound out to black over this many seconds at the end")
     r = ap.add_argument_group("rotate / flip")
@@ -406,24 +585,55 @@ def main() -> int:
     e = ap.add_argument_group("encoding")
     e.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     e.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
-    e.add_argument("--fps", type=float, help="force a constant output frame rate (recommended for VFR sources)")
+    e.add_argument("--fps", type=fps_value, help="force a constant output frame rate (recommended for VFR sources)")
     add_common(ap)
-    args = ap.parse_args()
+    # the anchors start unset so --crop-path can refuse them when given, 0.5 included (#803)
+    args = ap.parse_args(namespace=argparse.Namespace(crop_x=None, crop_y=None))
+    anchors_given = [f"--crop-{k}" for k in "xy" if getattr(args, f"crop_{k}") is not None]
+    args.crop_x, args.crop_y = (0.5 if v is None else v for v in (args.crop_x, args.crop_y))
     apply_common(args)
+    if args.rect is not None:
+        others = [f"--{k.replace('_', '-')}" for k in ("duration", "method", "from_center", "smooth", "aspect", "fit", "width", "height",
+                                                       "crop_x", "crop_y", "zoom", "fade_in", "fade_out", "rotate", "flip", "audio_stream",
+                                                       "max_speed", "pad_color", "pad_fill", "pad_blur", "crop_path", "crop_path_interp")
+                  if getattr(args, k) not in (ap.get_default(k), "crop")]
+        if others:
+            die(f"--rect cuts the box and nothing else; run {others[0]} as a second fit.py step")
+        if not re.fullmatch(r"\d+:\d+(:\d+:\d+)?", args.rect):
+            die(f"give the box as --rect W:H:X:Y or W:H (centred), whole pixels, got {args.rect!r}")
+        w, h, *xy = (int(n) for n in args.rect.split(":"))
+        return crop_rect(args, w, h, *(xy or (None, None)), "fit")
+    sized, speed, trim = bool(args.aspect or args.width or args.height), args.duration and args.method != "trim", args.method == "trim"
+    pad, crop = sized and args.fit != "crop", (sized and args.fit == "crop") or args.zoom or args.crop_path
+    refuse_unread(ap, args, [("method", args.duration, "with --duration"), ("from_center", args.duration and trim, "with --duration --method trim"),
+                             ("fit", sized, "with --aspect or --width/--height"), ("pad_color", pad, "with --fit pad or blur and a new size"),
+                             ("pad_fill", pad and args.fit == "pad", "with --fit pad and a new size"), ("crop_path_interp", args.crop_path, "with --crop-path"),
+                             ("pad_blur", pad and "blur" in (args.fit, args.pad_fill), "with --fit blur, or --pad-fill blur, and a new size")]
+                  + [(d, speed, "with --duration (--method speed)") for d in ("max_speed", "smooth")] + [(f"crop_{k}", crop, "with --fit crop and a new size, or --zoom") for k in "xy"]
+                  + [(f"zoom_{k}", args.zoom, "with --zoom in|out") for k in ("amount", "start", "duration")])
     method_given = args.method is not None
     args.method = args.method or "speed"
 
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
-    if not args.duration and not args.aspect and not args.width and not args.height and not args.fps and not args.rotate and not args.flip and not (args.fade_in or args.fade_out):
-        die("nothing to do: give --duration, --aspect, --width/--height, --rotate/--flip and/or --fps")
+    if not args.duration and not args.aspect and not args.width and not args.height and not args.fps and not args.rotate and not args.flip and not (args.fade_in or args.fade_out) and not args.zoom:
+        die("nothing to do: give --duration, --aspect, --width/--height, --rotate/--flip, --zoom and/or --fps")
+    if args.zoom_amount is not None and args.zoom_amount <= 1.0:  # a negative --zoom-start is refused in apply_common
+        die(f"--zoom-amount must be > 1.0, got {args.zoom_amount:g}")
+    if args.zoom_duration is not None and args.zoom_duration <= 0:
+        die(f"--zoom-duration must be > 0, got {args.zoom_duration:g}")
     if not 0.0 <= args.crop_x <= 1.0:
         die(f"--crop-x must be 0..1, got {args.crop_x}")
     if not 0.0 <= args.crop_y <= 1.0:
         die(f"--crop-y must be 0..1, got {args.crop_y}")
     validate_color(args.pad_color, "--pad-color")
-    if args.pad_blur <= 0:
-        die(f"--pad-blur must be > 0, got {args.pad_blur}")
+    if args.crop_path:
+        if args.fit != "crop" or not args.aspect:
+            die("--crop-path moves the window of --fit crop for an --aspect: give --fit crop and --aspect (the window's shape)")
+        # one window position per frame time: a retime or a trim moves the clock the points are on, a
+        # rotation changes the frame their x/y are in, an anchor or a zoom is another window (#803)
+        clash = anchors_given + [f"--{k}" for k, on in (("rect", args.rect), ("duration", args.duration), ("zoom", args.zoom),
+                                                       ("rotate", args.rotate), ("flip", args.flip)) if on]
+        if clash:
+            die(f"--crop-path places the window itself and takes no {clash[0]}; run {clash[0]} as a second fit.py step")
 
     if STATE.plan and args.duration and os.path.isfile(args.input):
         try:
@@ -431,9 +641,11 @@ def main() -> int:
         except OSError as exc:
             die(f"cannot fingerprint the source for the duration plan: {exc}", kind="input")
         STATE.measured_plan_inputs[source["path"]] = source
-    meta = probe(args.input)
+    meta = probe(args.input, advise_deinterlace=True)
     if not meta.get("video"):
         die("input has no video stream")
+    if args.zoom:
+        refuse_still(meta, args.input, "--zoom moves over the input's length, and a still has none")
     audio_streams = meta.get("audio_streams") or []
     if audio_streams and not (0 <= args.audio_stream < len(audio_streams)):
         die(f"--audio-stream {args.audio_stream}: input has {len(audio_streams)} audio stream(s), 0..{len(audio_streams) - 1}")
@@ -544,7 +756,7 @@ def main() -> int:
                 # an input seek straight to `start` can land on a keyframe whose picture comes
                 # after it (a B-frame HEVC source) and lose the frames before it, so the first
                 # picture would not be the one the start timecode below names
-                m = min(SEEK_MARGIN, round(start, 3))
+                m = seek_margin(meta, round(start, 3))
                 # a trim from the start seeks nowhere: no -ss, so the timeline stays where it is and
                 # a subtitle/data track is kept below (`-ss 0.000` dropped it, A158)
                 pre_input += ["-ss", f"{start - m:.3f}"] if round(start, 3) > 0 else []
@@ -576,7 +788,7 @@ def main() -> int:
     # last frame's start, so an fps filter after it lost the last frame (#512's placement).
     # A speed change without --fps has already been put on the delivered grid above
     if args.fps:
-        vf.append(f"fps={args.fps:g}")
+        vf.append(f"fps={rate_text(args.fps)}")
     elif meta["video"].get("variable_frame_rate_suspected"):
         # said whichever filter conforms it: a speed change's regrid above is that conform, and the
         # line was missing there (#527)
@@ -596,7 +808,30 @@ def main() -> int:
         post += enlarge_args(meta, out_w, out_h)
         if args.aspect and not (args.width or args.height) and out_w * out_h < sw * sh and out_w < (usual := (1080, 1920)[out_w > out_h]):
             note(f"the frame is {out_w}x{out_h}: --aspect alone keeps the source's size and never enlarges; --width {usual} gives the usual delivery frame of this shape (enlarged {usual / out_w:.2g}x)")
-        if args.fit == "crop" and sw and sh:
+        if args.crop_path:
+            ratio = parse_aspect(args.aspect)
+            cp = load_crop_path(args.crop_path, sw, sh)
+            ww, wh = cp["width"], cp["height"]
+            if abs(wh - ww / ratio) > 1 and abs(ww - wh * ratio) > 1:  # a side of an even window is up to 1 px off the aspect
+                refuse("input", "crop_path_window", f"--crop-path {args.crop_path}: the {ww}x{wh} window is not --aspect {args.aspect} "
+                       f"(a {ww}x{round(ww / ratio)} window is)", path=args.crop_path, width=ww, height=wh, aspect=args.aspect)
+            interp = args.crop_path_interp or "linear"
+            first, last = cp["points"][0], cp["points"][-1]
+            if first[0] > 1 / (frame_rate(meta) or 1000.0):
+                note(f"--crop-path: the first point is at {first[0]:g}s, so the window holds it from 0 to {first[0]:g}s")
+            if src_dur and last[0] < src_dur - 1 / (frame_rate(meta) or 1000.0):
+                note(f"--crop-path: the last point is at {last[0]:g}s, so the window holds it from {last[0]:g}s to the clip's end ({src_dur:.3f}s)")
+            cmd_fd, cmd_file = tempfile.mkstemp(prefix="ffskill_croppath_", suffix=".cmd")
+            atexit.register(lambda p=cmd_file: os.path.exists(p) and os.unlink(p))  # a refusal below or ffmpeg's failure leaves nothing
+            with os.fdopen(cmd_fd, "w", encoding="utf-8") as fh:
+                fh.write(crop_path_commands(cp["points"], interp))
+            vf.append(f"sendcmd=f={escape_filter_path(cmd_file, bind=False)}")
+            vf.append(f"crop={ww}:{wh}:{first[1]}:{first[2]}")
+            if (ww, wh) != (out_w, out_h):
+                vf.append(f"scale={out_w}:{out_h}")
+            extra["crop_path"] = {"source": args.crop_path, "schema": cp["schema"], "points": len(cp["points"]), "interpolation": interp,
+                                  "window": {"width": ww, "height": wh}, "first_t": first[0], "last_t": last[0], "clamped_points": 0}
+        elif args.fit == "crop" and sw and sh:
             warn_mostly_cropped(meta.get("video"), out_w, out_h)
             # The scaled frame's margin on each axis is a multiple of 4 and the offset is computed
             # here, to even: crop floors an odd offset to the chroma grid of a 4:2:0 frame, so
@@ -625,6 +860,12 @@ def main() -> int:
             # the kept window from the same numbers the crop filter above was built from (the
             # anchor's even offset included): fractions of the scaled frame, which is the displayed
             # frame's proportions on each axis. No margin on either axis: nothing is cut, no check
+            # the window as data (#581), from the same numbers: in the source's displayed pixels, and
+            # in the scaled frame the crop filter cuts it from
+            extra["crop"] = {"x": round(ox * kx), "y": round(oy * ky), "width": round(out_w * kx), "height": round(out_h * ky),
+                             "source_width": sw, "source_height": sh,
+                             "scaled": {"x": ox, "y": oy, "width": out_w, "height": out_h,
+                                        "frame_width": out_w + mx, "frame_height": out_h + my}}
             rel_x, rel_y = mx / (out_w + mx), my / (out_h + my)
             if rel_x > 0 or rel_y > 0:
                 crop_window = (("x", ox / (out_w + mx), (ox + out_w) / (out_w + mx)) if rel_x >= rel_y
@@ -649,6 +890,20 @@ def main() -> int:
         else:
             vf.append(pad_filters(out_w, out_h, args.pad_fill, args.pad_color, args.pad_blur, meta=meta))
             geometry = ([pad_filters(out_w, out_h, args.pad_fill, args.pad_color, args.pad_blur, meta=meta, blank=True)], None, None)
+        if args.fit != "crop" and sw and sh:
+            # where the picture lands (#581), from the rules of the filters above: scale's
+            # force_original_aspect_ratio=decrease rounds half away from zero; pad runs in the line
+            # written (4:2:0, ProRes 4:2:2) and floors the picture's size and offset to its chroma grid;
+            # the blur graph's overlay runs in the source's format and floors only the offset
+            over = args.fit == "blur" or args.pad_fill == "blur"
+            pf = meta["video"].get("pix_fmt") or "" if over else "yuv422" if STATE.codec == "prores" else "yuv420"
+            hs, vs = (int(any(k in pf for k in keys)) for keys in (("420", "422", "411", "nv", "p01"), ("420", "nv12", "nv21", "p01")))
+            pw, ph = min(out_w, (2 * out_h * sw + sh) // (2 * sh)), min(out_h, (2 * out_w * sh + sw) // (2 * sw))
+            if not over:
+                pw, ph = pw >> hs << hs, ph >> vs << vs
+            extra["placed"] = {"x": (out_w - pw) // 2 >> hs << hs, "y": (out_h - ph) // 2 >> vs << vs, "width": pw, "height": ph,
+                               "frame_width": out_w, "frame_height": out_h, "scale": round(pw / sw, 6),
+                               "source_width": sw, "source_height": sh}
         vf.append("setsar=1")
         # a non-square-pixel source is made square at its display aspect before anything else
         # (the size above is computed in that frame), so the fitted picture is not squashed
@@ -656,9 +911,36 @@ def main() -> int:
             vf.insert(0, square_pixels(meta["video"]))
             note(square_pixels_note(meta["video"]))
 
-    # ---- fades: last, so they are drawn on the frame that is delivered, over its final length
     total = min(target, src_dur) if args.duration and args.method == "trim" else target if args.duration else src_dur
-    for kind, secs, at in (("in", args.fade_in, 0.0), ("out", args.fade_out, total - args.fade_out)):
+    # ---- zoom: on the frame delivered (after the reframe, before the fades), in output seconds
+    if args.zoom:
+        amount = args.zoom_amount or 1.3
+        z_start = args.zoom_start or 0.0
+        z_len = args.zoom_duration if args.zoom_duration is not None else total - z_start
+        if total > 0 and z_start >= total:
+            die(f"--zoom-start {z_start:g} is at or past the output's end ({total:g}s)")
+        if total > 0 and z_start + z_len > total + 0.5 / (frame_rate(meta) or 1000.0):  # half a frame of slack
+            die(f"--zoom-start {z_start:g} --zoom-duration {z_len:g} ends at {z_start + z_len:g}s, past the output's "
+                f"end ({total:g}s)")
+        sized = bool(args.aspect or args.width or args.height)
+        zw, zh = (out_w, out_h) if sized else (sw, sh)
+        if not (zw and zh):  # a dry run's pending input has no size: the move cannot be planned in pixels
+            die("--zoom needs the input's frame size; the input is not there yet")
+        if max(zw, zh) * amount > 16384:  # the zoomed frame is scaled whole: bounded as --width is
+            die(f"--zoom-amount {amount:g} scales the {zw}x{zh} frame past 16384 px; at most {16384 / max(zw, zh):.2f} here")
+        if not sized and square_pixels(meta["video"]):
+            vf.insert(0, square_pixels(meta["video"]))
+            note(square_pixels_note(meta["video"]))
+        z0, z1 = (1.0, amount) if args.zoom == "in" else (amount, 1.0)
+        vf += zoom_filters(zw, zh, z0, z1, z_start, max(z_len, 1e-6), args.crop_x, args.crop_y, t0=out_seek)
+        extra["zoom"] = {"direction": args.zoom, "from": z0, "to": z1, "start": round(z_start, 6),
+                         "end": round(z_start + z_len, 6), "anchor": {"x": args.crop_x, "y": args.crop_y},
+                         "frame": {"width": zw, "height": zh}}
+
+    # ---- fades: last, so they are drawn on the frame that is delivered, over its final length, on
+    # the clock the output-side seek drops its margin from (as the zoom's t0): the fades ran inside
+    # the dropped margin, and a 10 s MPEG-TS margin left a --fade-out output black
+    for kind, secs, at in (("in", args.fade_in, out_seek), ("out", args.fade_out, out_seek + max(total - args.fade_out, 0))):
         if secs > 0 and total > 0:
             vf.append(f"fade=t={kind}:st={max(at, 0):.3f}:d={secs:g}")
             af += [f"afade=t={kind}:st={max(at, 0):.3f}:d={secs:g}"] if has_audio else []
@@ -674,6 +956,8 @@ def main() -> int:
         post += output_timecode_args(meta, tc_first or 0.0, out_rate)
 
     output = args.output or default_output(args.input, "fit")
+    if args.crop_path:
+        refuse_output_is_input(output, args.crop_path, why="the path would be replaced by the video")
     cmd = ffmpeg_base() + pre_input + ["-i", args.input]
     if vf:
         cmd += ["-vf", ",".join(vf)]
@@ -721,6 +1005,11 @@ def main() -> int:
         extra["crop_check"] = check_crop(
             args.input, orient, sw, sh, crop_window, k0, klen,
             speed=factor if abs(factor - 1.0) > 1e-4 else 1.0, output_video=result.get("video"))
+    if args.zoom and not STATE.dry_run:
+        # the source's frames are the output's only when nothing else in the run changes the timing
+        timed = retimed or kept or args.fps or meta["video"].get("variable_frame_rate_suspected")
+        extra["zoom"]["check"] = ({"measured": False, "reason": "the run also trims, retimes or regrids the picture"}
+                                  if timed else check_zoom(args.input, meta, output, result.get("video") or {}))
     emit(output, dropped_non_av_streams=dropped_streams, **extra)
     return 0
 
