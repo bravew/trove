@@ -31,6 +31,7 @@ sources:
         exclude:
           - README.md
           - AGENTS.md
+          - REFERENCE.md
           - metadata.json
         path_map:
           SKILL.md: SKILL.md.tmpl
