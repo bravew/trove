@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string",
+      "minLength": 1
+    },
+    "video": {
+      "type": "object"
+    },
+    "pts": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "fps": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "rotation": {
+      "enum": [
+        0,
+        90,
+        180,
+        270
+      ]
+    },
+    "depth": {
+      "enum": [
+        8,
+        10
+      ]
+    },
+    "chroma": {
+      "enum": [
+        "420",
+        "422",
+        "444"
+      ]
+    },
+    "duration": {
+      "type": "string",
+      "minLength": 1
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "smartReason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "sha256",
+    "video",
+    "pts",
+    "fps",
+    "width",
+    "height",
+    "rotation",
+    "depth",
+    "chroma",
+    "duration",
+    "keys",
+    "smartReason"
+  ],
+  "additionalProperties": true
+}

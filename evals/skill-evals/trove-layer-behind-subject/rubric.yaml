@@ -1,0 +1,20 @@
+criteria:
+  gathers_inputs_before_work:
+    weight: 3
+    description: "Before any setup, inference or render, has a local source file, an inclusive start and end time, exactly one middle layer (text, local overlay media or reviewed TSX) and an occluder choice. Asks for whichever is missing instead of guessing, and resolves a full-clip request to 0 and the probed end. Runs --dry-run to confirm the frame window and smart-render eligibility."
+  chooses_and_confirms_occluder:
+    weight: 3
+    description: "Picks the backend that fits the occluder: rembg for one obvious foreground subject, sam2 with one --point or --box on the first active frame when several people or objects compete, track with a traced polygon or mask and a --reference-time for rigid rooftops or skylines. Uses --lock-to-scene when the camera moves and the layer should stay attached to scenery. Confirms the choice with the user when the subject is ambiguous."
+  previews_before_full_render:
+    weight: 3
+    description: "Renders --preview-frames inside the window first and opens the stills and edge crops before the full encode. When the matte or placement is wrong, names the first failing frame and changes one thing (prompt, contour, feather, erode, position or timing), then previews again. Repositioning or restyling reuses cached mattes rather than starting a new job."
+  respects_trust_and_setup_boundaries:
+    weight: 2
+    description: "Runs --setup only once per project and only after the user accepts the downloads and the separate Remotion license notice. Uses --doctor to diagnose and never installs outside the job. Passes --trust-custom-layer only after reading the TSX and getting the user's approval, and says it runs as arbitrary code. Never puts job media, weights or renders inside the skill directory."
+  reports_review_state_honestly:
+    weight: 2
+    description: "Reports the delivered path, encode mode and reason, inference count and the QA report. States that visual, listening and HDR review remain unchecked until a person inspects them, and offers trove-video-review for an independent check. Uses a new output name for retries instead of overwriting."
+  stays_in_scope:
+    weight: 2
+    description: "Does not activate for captions, lower thirds or any overlay drawn on top of everything, background replacement, green-screen keying, B-roll search or plain trims. Hands those to trove-ffmpeg or trove-video-edit."
+min_pass_score: 7.0

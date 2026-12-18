@@ -1,0 +1,195 @@
+---
+name: trove-layer-behind-subject
+description: |
+  Place a title, logo, graphic, Lottie, B-roll clip or trusted React/GSAP/Three
+  animation behind a moving person, object or rigid scenery in a local video,
+  so the subject passes in front of it. Finds the occluder only inside the
+  requested time window (automatic foreground, a prompted subject, or a traced
+  roofline tracked through a camera pan), renders a transparent Remotion layer,
+  composites in the source's native bit depth and HDR transfer, and re-encodes
+  only the GOPs around the effect. Mixes an optional timed music bed with
+  speech ducking. Not for captions or overlays drawn on top of everything,
+  background replacement, green-screen keying or B-roll search.
+preamble-tier: 1
+user-invocable: true
+triggers:
+  - put text behind the speaker in my video
+  - make the title appear behind the person walking past
+  - place a logo or graphic behind a moving object
+  - put a title behind the buildings or skyline in a drone shot
+  - play b-roll behind the product so it stays in front
+benefits-from:
+  - trove-ffmpeg
+  - trove-video-review
+license: MIT
+compatibility: |
+  Requires Python 3.12, Node.js 24 with npm, and ffmpeg/ffprobe with libx264
+  and libx265 on PATH. A per-job setup downloads pinned models, Python wheels,
+  npm packages and a headless Chromium. Exercised on macOS arm64 only; Linux
+  and Windows paths are untested.
+---
+
+{{PREAMBLE}}
+
+# Layer behind subject
+
+A person, object or rigid piece of scenery in the source passes **in front of**
+an inserted layer. The skill finds the occluder only in the requested window,
+renders the layer as transparent frames with Remotion, blends it into the
+decoded source frames in their native format behind a holdout matte, and
+re-encodes only the GOP span around the effect when that verifies. Everything
+runs locally. Nothing is uploaded.
+
+`${CLAUDE_SKILL_DIR}` is this skill's directory (other hosts rewrite it to
+`[skill-dir]`). Every command below is:
+
+```sh
+python3.12 "${CLAUDE_SKILL_DIR}/scripts/run_sandwich.py" --project JOB ...
+```
+
+`JOB` is a private directory per shot, outside the skill directory, such as
+`./out/arrival`. It holds the environments, weights, mask cache, runs and
+deliveries. Never put footage, weights or renders inside the skill directory.
+
+Out of scope: captions, lower thirds and any graphic on top of the whole
+picture, background replacement, keying, B-roll search and plain trims. Hand
+those to `trove-ffmpeg` or `trove-video-edit`.
+
+## 1. Gather inputs
+
+Do not set up or render until all four are known. Ask for whatever is missing.
+
+1. A local source file (no URLs).
+2. An inclusive start and end time, in seconds or `HH:MM:SS.ms`. A full-clip
+   request means 0 to the probed duration.
+3. Exactly one layer: `--text`, `--overlay` (PNG, static SVG, Lottie JSON,
+   alpha MOV/WebM or opaque video) or `--custom-layer` TSX.
+4. The occluder. Choose and confirm it:
+
+| Occluder | Backend | What to pass |
+| --- | --- | --- |
+| One obvious foreground subject | `rembg` (default) | Nothing |
+| One of several people or objects | `sam2` | `--point X,Y` or `--box X1,Y1,X2,Y2` on the first active frame |
+| Rooftops, skyline, wall, sign | `track` | `--occluder roofline.json --reference-time T` |
+
+Coordinates are upright display pixels from the top left. For SAM, export the
+first active frame and confirm the point or box with the user. For scenery,
+trace the contour as in `references/scenery-occluders.md`. Add
+`--lock-to-scene` when the camera moves and the layer should stay attached to
+the scenery. Read `references/subject-selection.md` before picking a prompt.
+
+Then probe without writing anything:
+
+```sh
+... --project JOB --input clip.mp4 --start-time 2 --end-time 4 --text ARRIVE --dry-run
+```
+
+It reports the native format, the first and last window frames, whether smart
+render is eligible (`fullReason` is null when it is), and the space estimate.
+
+## Decision Gate: per-job setup
+
+Context: `--setup` downloads pinned BiRefNet weights (about 1 GB), SAM 2.1
+tiny and its PyTorch runtime when `--backend sam2` is selected, Silero VAD
+with `--duck-speech`, hash-locked Python wheels, npm packages and a headless
+Chromium, all into `JOB`. Remotion is not MIT: its free license covers
+individuals and companies of up to three people (https://www.remotion.dev/license).
+Model and package terms are listed in the repository's `THIRD_PARTY.md`.
+Question: May I prepare this job with these downloads, and does the Remotion
+license fit your use?
+Options:
+- A. Set up with the backends this shot needs.
+- B. Reuse an existing prepared job.
+- C. Stop.
+Default: C, because downloads and license eligibility are the user's call.
+
+```sh
+... --setup --project JOB [--backend sam2] [--duck-speech]
+... --doctor --project JOB [--backend sam2] [--duck-speech]
+```
+
+Setup is the only step that touches the network. `--doctor` only checks. A
+backend that was not set up fails when requested; it never falls back.
+
+## 2. Preview, then render
+
+Preview three to five frames inside the window, including where the subject
+crosses the layer (and the reference frame for scene lock):
+
+```sh
+... --project JOB --input clip.mp4 --start-time 2 --end-time 4 \
+  --text ARRIVE --animation rise-behind --x 960 --y 420 --preview-frames 66,90,114
+```
+
+Open every still and edge crop in the run's `qa/` folder at 100%. Fix one
+thing at a time and preview again. Title, style, position, animation and plate
+changes reuse cached mattes. Feather and erode re-refine the cached raw masks.
+Neither costs new inference. A new window, backend, prompt or occluder can.
+
+When the previews look right, render with a new `--output` name:
+
+```sh
+... --project JOB --input walk.mp4 --start-time 2 --end-time 00:00:04.000 \
+  --text ARRIVE --animation slide-up --x 960 --y 420 \
+  --feather 1.2 --erode 1 --output JOB/final.mp4
+
+... --project JOB --input market.mov --start-time 1.25 --end-time 5 \
+  --backend sam2 --box 320,120,760,980 \
+  --overlay neon.webm --x 540 --y 650 --scale 0.8 --rotation -6 \
+  --audio-path score.wav --audio-start 1 --audio-trim 8 \
+  --audio-volume 0.25 --fade-in 0.3 --fade-out 0.6 --duck-speech \
+  --output JOB/market.mp4
+
+... --project JOB --input skyline.mp4 --start-time 12 --end-time 15 \
+  --backend track --occluder roofline.json --reference-time 13.5 \
+  --lock-to-scene --text SKYLINE --animation rise-behind --x 1250 --y 700 \
+  --output JOB/skyline.mp4
+```
+
+Flags by group (`--help` lists all):
+
+| Group | Flags |
+| --- | --- |
+| Edge | `--feather` sigma (default 1), `--erode` radius (default 0), `--shadow` (occluder shadow on the layer) |
+| Placement | `--x --y` centre (default canvas centre; reference frame under scene lock), `--scale`, `--rotation` clockwise degrees |
+| Motion | `--animation pop\|slide-up\|tilt\|rise-behind\|none` (pop for text), `--style` JSON (`references/styles.md`) |
+| Plate | `--plate-match auto\|off`, `--grain`, `--layer-blur`, `--bloom`, `--shading`, `--seed` (`references/plate-matching.md`) |
+| Audio | `--audio-path`, `--audio-start` (timeline), `--audio-trim` (source in-point), `--audio-volume` 0–1, `--fade-in`, `--fade-out`, `--bed-gain-keys`, `--duck-speech` |
+| Encode | `--encode smart\|full`, `--normalize-fps NUM/DEN` (variable frame rate only; forces full), `--qa-frames 3\|4\|5` |
+
+Without `--audio-path` the source audio is stream-copied. Remotion never
+renders audio or the base picture.
+
+**Custom TSX** runs as arbitrary code in the render browser; it is not
+sandboxed. Read the file, tell the user what it does, and pass
+`--trust-custom-layer` only after they approve. Lottie JSON is data and is
+validated instead. See `references/custom-layers.md` and the GSAP and Three
+examples in `assets/remotion-template/examples/`.
+
+## 3. Review and report
+
+The final stdout line is JSON: `output`, `mode` (`smart` or `full`) and
+`reason`, `inferences`, `cacheHit`, `warnings`, `report` (path to
+`qa/report.json`), and `technical`, `visual`, `listening` and `hdr` states. A
+technical pass means timing, streams, packet identity and loudness checks
+passed. Visual, listening and HDR stay `unchecked` until a person inspects the
+evidence: say so plainly, follow `references/mask-review.md`, and offer
+`trove-video-review` for an independent check. Previews of HDR sources are
+tone-mapped proxies; never approve brightness from them.
+
+## Recovery
+
+Exit 2 is bad input, 3 a runtime or setup failure. The message names the fix
+and the run folder keeps diagnostics.
+
+| Symptom | Action |
+| --- | --- |
+| A hand or limb vanishes behind the layer | Switch to `sam2` with a point on the subject, or shorten the window to the frames that work |
+| Halo or dark fringe on the edge | Raise `--erode` by 1 or lower `--feather`; preview again |
+| Scene track failed at frame N | Split at N or retrace the contour (`references/scenery-occluders.md`) |
+| `fullReason` set | Accept the full encode, or re-export the source with closed GOPs |
+| busy job | Another render owns the job; wait for it or use a new `JOB` |
+| Missing tools or browser | Run `--doctor`; rerun `--setup` after approval |
+
+Contracts, exit codes and the full recovery table are in
+`references/runtime-spec.md` and `references/adapters.md`.

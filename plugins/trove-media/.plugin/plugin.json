@@ -30,6 +30,7 @@
     "./.copilot/skills/trove-video-edit",
     "./.copilot/skills/trove-video-mapview",
     "./.copilot/skills/trove-voice-dub",
-    "./.copilot/skills/trove-food-video"
+    "./.copilot/skills/trove-food-video",
+    "./.copilot/skills/trove-layer-behind-subject"
   ]
 }

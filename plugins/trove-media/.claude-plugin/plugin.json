@@ -16,6 +16,7 @@
     "./skills/trove-video-edit",
     "./skills/trove-video-mapview",
     "./skills/trove-voice-dub",
-    "./skills/trove-food-video"
+    "./skills/trove-food-video",
+    "./skills/trove-layer-behind-subject"
   ]
 }

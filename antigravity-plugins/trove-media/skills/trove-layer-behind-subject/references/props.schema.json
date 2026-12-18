@@ -1,0 +1,308 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fpsNum": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fpsDen": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "fpsNum",
+        "fpsDen"
+      ],
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "properties": {
+        "startFrame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "windowFrames": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "startFrame",
+        "windowFrames"
+      ],
+      "additionalProperties": false
+    },
+    "middle": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "text",
+            "image",
+            "video",
+            "lottie",
+            "custom"
+          ]
+        },
+        "animation": {
+          "enum": [
+            "pop",
+            "slide-up",
+            "tilt",
+            "rise-behind",
+            "none"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "rotation": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "src": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*[.][a-zA-Z0-9]+$"
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*[.][a-zA-Z0-9]+$"
+          }
+        },
+        "style": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "weight": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "strokeWidth": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "glow": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 512
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 80
+            },
+            "perspective": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "exitFrames": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "fill": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+            },
+            "stroke": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+            },
+            "shadow": {
+              "type": "string",
+              "pattern": "^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$"
+            },
+            "tracking": {
+              "type": "number"
+            },
+            "font": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*[.][a-zA-Z0-9]+$"
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "kind",
+        "animation",
+        "x",
+        "y",
+        "scale",
+        "rotation"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "text"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "src"
+                ]
+              },
+              {
+                "required": [
+                  "frames"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "image"
+            }
+          },
+          "required": [
+            "src"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "frames"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "video"
+            }
+          },
+          "required": [
+            "frames"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "src"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "lottie"
+            }
+          },
+          "required": [
+            "src"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "frames"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "custom"
+            }
+          },
+          "required": [],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "src"
+                ]
+              },
+              {
+                "required": [
+                  "frames"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "canvas",
+    "window",
+    "middle"
+  ],
+  "additionalProperties": false
+}

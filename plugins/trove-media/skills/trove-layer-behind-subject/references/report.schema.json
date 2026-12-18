@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "technical": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "unchecked"
+          ]
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reviewer",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "visual": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "unchecked"
+          ]
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reviewer",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "listening": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "unchecked"
+          ]
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reviewer",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "hdr": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "pass",
+            "fail",
+            "unchecked"
+          ]
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reviewer",
+        "evidence",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "technical",
+    "visual",
+    "listening",
+    "hdr"
+  ],
+  "additionalProperties": true
+}

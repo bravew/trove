@@ -57,6 +57,10 @@
     "trove-lambda": [
       "trove-principle-idempotency"
     ],
+    "trove-layer-behind-subject": [
+      "trove-ffmpeg",
+      "trove-video-review"
+    ],
     "trove-obsidian-bases": [
       "trove-obsidian-markdown"
     ],
@@ -202,6 +206,7 @@
       "trove-beat-sync",
       "trove-broll-ingest",
       "trove-food-video",
+      "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
       "trove-take-cut",
@@ -290,6 +295,7 @@
     "trove-video-review": [
       "trove-food-video",
       "trove-game-broadcast",
+      "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
       "trove-video-edit",

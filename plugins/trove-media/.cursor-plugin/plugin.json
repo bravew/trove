@@ -13,7 +13,8 @@
     "./.agents/skills/trove-video-edit",
     "./.agents/skills/trove-video-mapview",
     "./.agents/skills/trove-voice-dub",
-    "./.agents/skills/trove-food-video"
+    "./.agents/skills/trove-food-video",
+    "./.agents/skills/trove-layer-behind-subject"
   ],
   "logo": "assets/logo.svg"
 }

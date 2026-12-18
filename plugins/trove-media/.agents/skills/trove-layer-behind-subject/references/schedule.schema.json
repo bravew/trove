@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "first": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stop": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "fps": {
+      "type": "string",
+      "minLength": 1
+    },
+    "indices": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "pts": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "normalized": {
+      "type": "boolean"
+    },
+    "timeBase": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rounding": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dropped": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "repeated": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "first",
+    "stop",
+    "fps",
+    "indices",
+    "pts",
+    "normalized",
+    "timeBase",
+    "rounding",
+    "dropped",
+    "repeated"
+  ],
+  "additionalProperties": true
+}

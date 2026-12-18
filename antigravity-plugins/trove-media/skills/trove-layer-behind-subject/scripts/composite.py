@@ -1,0 +1,176 @@
+"""One indexed native decode path for masks, the working picture, encoding and QA."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from argparse import Namespace
+from collections.abc import Callable, Iterable, Iterator
+from fractions import Fraction as F
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from colorspace import blend, size, upright
+from probe import probe
+from timeline import Schedule
+
+
+def frames(path: Path, info: dict, clock: Schedule, slots: Iterable[int]) -> Iterator[tuple[int,bytes]]:
+    wanted = list(slots)
+    if not wanted:
+        return
+    if wanted != sorted(set(wanted)) or wanted[0]<0 or wanted[-1]>=len(clock.indices):
+        raise ValueError('invalid frame request')
+    start,end = clock.indices[wanted[0]],clock.indices[wanted[-1]]
+    video = info['video']
+    pts = info['pts']
+    filters = f'trim=start_pts={pts[start]}:end_pts={pts[end]+1},showinfo=checksum=0'
+    cmd = ['ffmpeg','-nostdin','-hide_banner','-nostats','-xerror','-copyts','-noautorotate',
+           '-protocol_whitelist','file','-i',str(path),'-map',f"0:{video['index']}",'-vf',filters,
+           '-fps_mode','passthrough','-pix_fmt','+'+video['pix_fmt'],'-f','rawvideo','pipe:1']
+    length = size(info)
+    with tempfile.TemporaryFile() as log, subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=log) as proc:
+        try:
+            j = 0
+            for src in range(start,end+1):
+                raw = proc.stdout.read(length)
+                if len(raw)!=length:
+                    raise RuntimeError(f'short native decode at source {src}')
+                while j<len(wanted) and clock.indices[wanted[j]]==src:
+                    yield wanted[j],raw
+                    j+=1
+            if proc.stdout.read(1) or proc.wait():
+                raise RuntimeError('unexpected native frame count or decoder failure')
+            log.seek(0)
+            actual = [int(m[1]) for line in log if (m:=re.search(rb'showinfo.*? n:\s*\d+\s+pts:\s*(-?\d+)',line))]
+            if actual!=pts[start:end+1] or j!=len(wanted):
+                raise RuntimeError('decoded PTS do not match the source map')
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def warp(rgba: np.ndarray, matrix: list) -> np.ndarray:
+    transform = np.asarray(matrix,dtype=np.float64)
+    if transform.shape!=(3,3) or not np.isfinite(transform).all() or abs(np.linalg.det(transform))<1e-9:
+        raise ValueError('invalid scene transform')
+    premult = rgba.astype(np.float32)
+    premult[:,:,:3] *= premult[:,:,3:]/255
+    image = cv2.warpPerspective(premult,transform,rgba.shape[:2][::-1])
+    image[:,:,:3] *= 255/np.maximum(image[:,:,3:],1e-6)
+    return np.rint(image).clip(0,255).astype(np.uint8)
+
+
+def compose(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[int], match: Callable) -> None:
+    transforms = json.loads((run/'track.json').read_text())['transforms'] if a.lock_to_scene else {}
+    out = run/'composite'
+    out.mkdir()
+    for i,raw in frames(a.input,info,clock,slots):
+        if i not in clock.active:
+            raise ValueError('compositing outside the active window')
+        name = f'{i-clock.first:06d}.png'
+        mask = cv2.imread(str(run/'matte'/name),cv2.IMREAD_UNCHANGED)
+        image = cv2.imread(str(run/'layer'/name),cv2.IMREAD_UNCHANGED)
+        if mask is None or mask.dtype!=np.uint16 or mask.ndim!=2 or image is None or image.shape!=(*mask.shape,4):
+            raise ValueError(f'bad matte or transparent frame at {i}')
+        matte = mask.astype(np.float32)/65535
+        rgba = cv2.cvtColor(image,cv2.COLOR_BGRA2RGBA)
+        if a.lock_to_scene:
+            rgba = warp(rgba,transforms[str(i)])
+        rgba = match(rgba,upright(raw,info),matte,a,i)
+        (out/f'{i:06d}.yuv').write_bytes(blend(raw,info,rgba,matte,a.shadow))
+    (run/'composite.json').write_text(json.dumps(dict(schemaVersion=2,slots=slots)))
+
+
+def hdr_params(info: dict) -> list[str]:
+    params = []
+    for side in info['hdr']:
+        if 'max_content' in side:
+            params.append(f"max-cll={side['max_content']},{side['max_average']}")
+        else:
+            xy = ''.join(f'{key[0].upper() if key!="white_point" else "WP"}('+','.join(
+                str(round(F(side[f'{key}_{axis}'])*50000)) for axis in 'xy')+')'
+                for key in ('green','blue','red','white_point'))
+            lum = ','.join(str(round(F(side[k+'_luminance'])*10000)) for k in ('max','min'))
+            params.append(f'master-display={xy}L({lum})')
+    return params
+
+
+def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> list[str]:
+    v = info['video']
+    hevc = v['codec_name']=='hevc'
+    codec = 'hevc' if hevc else 'h264'
+    profile = {'Constrained Baseline':'baseline','Baseline':'baseline','Main':'main','High':'high',
+               'Main 10':'main10','High 10':'high10','High 4:2:2':'high422','High 4:4:4 Predictive':'high444'}.get(v.get('profile'))
+    args = ['-color_range',v['color_range'],'-colorspace',v['color_space'],'-color_primaries',v['color_primaries'],
+            '-color_trc',v['color_transfer'],'-pix_fmt',v['pix_fmt']]
+    if v.get('chroma_location'):
+        args += ['-chroma_sample_location',v['chroma_location']]
+    if profile and v['codec_name'] in ('h264','hevc'):
+        args += ['-profile:v',profile]
+    if hardware:
+        bitrate = max(int(v.get('bit_rate',0)),round(v['width']*v['height']*float(clock.fps)*.25))
+        return args + ['-c:v',codec+'_videotoolbox','-b:v',str(bitrate),'-allow_sw','0']
+    lib = 'x265' if hevc else 'x264'
+    if smart and v.get('level',0)>0:
+        args += ['-level:v',str(v['level']/ (30 if hevc else 10))]
+    keys = info['keys']
+    gop = keys[1] if len(keys)>1 else len(info['pts'])
+    b = v.get('has_b_frames',0)
+    params = ['open-gop=0','scenecut=0',f'keyint={gop}',f'bframes={3 if b else 0}', 'b-adapt=0',
+              'colorprim='+v['color_primaries'],'transfer='+v['color_transfer'],'colormatrix='+v['color_space']]
+    if b==1:
+        params.append('b-pyramid=0')
+    if hevc:
+        params += ['log-level=error',*hdr_params(info)]
+    return args + ['-c:v','lib'+lib,'-preset','fast','-crf','15',f'-{lib}-params',':'.join(params)]
+
+
+def encode(a: Namespace, info: dict, clock: Schedule, run: Path, first: int, stop: int, path: Path, *, smart: bool=False) -> dict:
+    v = info['video']
+    use_hw = not smart and sys.platform=='darwin' and info['chroma']=='420' and not info['hdr']
+    fallback = 'parameter-matched software span' if smart else 'native format or hardware unavailable'
+    for hw in ([True,False] if use_hw else [False]):
+        with tempfile.TemporaryDirectory(dir=run) as tmp:
+            encoded = Path(tmp)/'encoded.mp4'
+            args = encoder_args(info,clock,hw,smart)
+            cmd = ['ffmpeg','-v','error','-nostdin','-n','-f','rawvideo','-video_size',f"{v['width']}x{v['height']}",
+                   '-pixel_format',v['pix_fmt'],'-framerate',str(clock.fps),'-i','pipe:0']
+            if v.get('sample_aspect_ratio'):
+                cmd += ['-vf','setsar='+v['sample_aspect_ratio'].replace(':','/')]
+            scale = clock.fps.numerator if clock.normalized else F(v['time_base']).denominator
+            cmd += args + ['-video_track_timescale',str(scale),str(encoded)]
+            try:
+                # Do not pipe the active window through another lossy intermediate.
+                with subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
+                    for i in range(first,stop):
+                        if i in clock.active:
+                            data = (run/'composite'/f'{i:06d}.yuv').read_bytes()
+                            if len(data)!=size(info):
+                                raise ValueError(f'incomplete native frame {i}')
+                            proc.stdin.write(data)
+                        elif i==first or i==clock.stop:
+                            end = min(stop,clock.first) if i<clock.first else stop
+                            for _,raw in frames(a.input,info,clock,range(i,end)):
+                                proc.stdin.write(raw)
+                    proc.stdin.close()
+                    if proc.wait():
+                        raise RuntimeError('video encoder failed')
+                if hw:
+                    actual = probe(encoded)['video']
+                    if any(actual.get(k)!=v.get(k) for k in ('pix_fmt','profile','color_range','color_transfer','color_space','color_primaries')):
+                        raise RuntimeError('hardware changed native format')
+                if info['rotation']:
+                    subprocess.run(['ffmpeg','-v','error','-nostdin','-n','-display_rotation',str(info['rotation']),'-i',str(encoded),'-c','copy',str(path)],check=True)
+                else:
+                    encoded.rename(path)
+                return dict(encoder=args[args.index('-c:v')+1],fallback=None if hw else fallback)
+            except (BrokenPipeError,RuntimeError,ValueError) as exc:
+                if not hw:
+                    raise
+                fallback = str(exc)
+    raise RuntimeError('no compatible encoder')

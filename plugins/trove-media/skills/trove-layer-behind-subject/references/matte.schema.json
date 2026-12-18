@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "calls": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "cacheHit": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "calls",
+    "warnings",
+    "cacheHit"
+  ],
+  "additionalProperties": true
+}

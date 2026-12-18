@@ -229,6 +229,45 @@ are gated behind Hugging Face terms the user accepts). edge-tts calls
 Microsoft's online speech service under Microsoft's terms. Trove redistributes
 none of these.
 
+## trove-layer-behind-subject runtime packages and models
+
+`trove-layer-behind-subject` is original Trove code. It bundles no third-party
+files, fonts, footage or weights; its npm lock and the GSAP and Three examples
+are written for the skill. `--setup` installs everything below into the user's
+job directory only, after the user accepts the downloads. Trove redistributes
+none of it. Versions are the pinned ones in `scripts/requirements.txt`,
+`scripts/tracking/requirements.txt`, `scripts/vad/uv.lock`,
+`scripts/mask_models.py` and `assets/remotion-template/package-lock.json`.
+
+- **Remotion** 4.0.542 (`remotion`, `@remotion/cli`, `@remotion/lottie`) is
+  under the Remotion License, not an open-source license. It is free for
+  individuals, non-profits and companies of up to three people; larger
+  companies need a company license (https://www.remotion.dev/license). The
+  launcher prints this notice before setup and before every render.
+  `@remotion/gsap` and `@remotion/three` are MIT.
+- **GSAP** 3.14.2 is under GSAP's Standard "no charge" license
+  (https://gsap.com/standard-license), not MIT. It is used only by the
+  optional GSAP example.
+- React and React DOM 19.2.3, three 0.182.0, @react-three/fiber 9.5.0 and
+  lottie-web 5.13.0 are MIT. TypeScript 5.9.3 is Apache-2.0. Remotion's
+  pinned headless Chromium is BSD-3-Clause with bundled third-party notices.
+- CPU environment: NumPy (BSD-3-Clause and others), Pillow (MIT-CMU),
+  opencv-python-headless 5.1 (Apache-2.0; the wheel carries its own
+  third-party notices), jsonschema (MIT), rembg 2.0.93 (MIT), ONNX Runtime
+  (MIT), and their dependencies SciPy, scikit-image, Numba, pooch (BSD),
+  PyMatting (MIT) and tqdm (MPL-2.0 AND MIT).
+- BiRefNet-general ONNX weights, fetched from the rembg release named in
+  `mask_models.py` and checked by SHA-256. BiRefNet is MIT-licensed by its
+  authors.
+- Optional `--backend sam2`: the SAM 2 source archive from GitHub and the
+  SAM 2.1 hiera-tiny checkpoint from Meta's Hugging Face repository, each at a
+  pinned revision and SHA-256 (Apache-2.0), with PyTorch and
+  torchvision (BSD-3-Clause), Hydra (MIT) and iopath (MIT).
+- Optional `--duck-speech`: Silero VAD 6.3 package and bundled model (MIT)
+  with PyTorch (BSD-3-Clause).
+
+Package licenses do not grant rights to the user's footage, fonts or media.
+
 ## Curated plugin records
 
 The Sentry and Figma curated records point to external repositories at the full
