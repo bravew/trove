@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "trove-workflow",
+  "version": "2026.12.18.1",
+  "description": "Workflow methodology skills and session bootstrap",
+  "logo": "assets/logo.svg"
+}

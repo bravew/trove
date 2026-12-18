@@ -32,6 +32,7 @@ plugins/*/output/
 #   - plugins/*/.plugin/plugin.json       ← Copilot native manifest
 #   - plugins/*/.copilot/                 ← Copilot component bundle
 #   - .github/plugin/marketplace.json     ← Copilot native marketplace
+#   - antigravity-plugins/<plugin>/       ← Antigravity packages, `agy plugin install <github tree url>`
 
 # OS
 .DS_Store

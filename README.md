@@ -40,7 +40,13 @@ agy plugin list --json
 # Alternative: ./setup --host gemini --role dev
 ```
 
-Trove is the catalog. Setup installs local plugin copies with `agy` or links local extensions with `gemini`. Neither client installs from this repository URL. See [single-package installs, access and migration](docs/getting-started.md#google-clients).
+Trove is the catalog. Setup installs local plugin copies with `agy` or links local extensions with `gemini`. Antigravity has no marketplace-add command, but it installs each committed package straight from GitHub, with no clone:
+
+```sh
+agy plugin install https://github.com/bravew/trove/tree/main/antigravity-plugins/trove-workflow
+```
+
+Gemini CLI cannot install from this repository URL. See [single-package installs, access and migration](docs/getting-started.md#google-clients).
 
 Repeat `--host` to select multiple clients. `--role dev|design|pm|devops|all` filters Google and Copilot packages. Use `--host agents` for generic `AGENTS.md` output. `./setup --uninstall` removes managed entries **across hosts** and leaves manual installations alone.
 

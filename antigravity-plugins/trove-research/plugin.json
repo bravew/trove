@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "trove-research",
+  "version": "2026.12.18.1",
+  "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+  "logo": "assets/logo.svg"
+}

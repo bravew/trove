@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+# Heavy ML backends (demucs, mlx-whisper, mlx-audio, faster-whisper, pyannote,
+# qwen-tts, f5-tts) are not dependencies here: voicedub/runners.py runs each in
+# an isolated `uv run --no-project --with ...` worker on first use.
+[project]
+name = "voicedub"
+version = "0.2.0"
+description = "Deterministic voice dubbing with stem separation, diarization, ASR, duration-budgeted translation, TTS or consented cloning, bounded alignment, and measured QA."
+requires-python = ">=3.11,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "pillow>=10.0.0",
+  "edge-tts>=7.0.0",
+]
+
+[project.scripts]
+voicedub = "voicedub.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["voicedub"]

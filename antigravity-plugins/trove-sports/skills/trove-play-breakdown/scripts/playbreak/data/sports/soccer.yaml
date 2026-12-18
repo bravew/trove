@@ -1,0 +1,7 @@
+name: soccer
+label: Football / soccer
+court: {length: 105, width: 68, divider: line, divider_at: 52.5}
+rects: [[0, 13.84, 16.5, 54.16], [88.5, 13.84, 105, 54.16], [0, 24.84, 5.5, 43.16], [99.5, 24.84, 105, 43.16]]
+arcs: [[52.5, 34, 9.15, 0, 360], [11, 34, 9.15, -53, 53], [94, 34, 9.15, 127, 233]]
+lines: []
+ball: {hsv_lo: [0, 0, 175], hsv_hi: [180, 60, 255], min_area: 8, max_area: 600, diff: 20}       # white ball; check seeds by eye
