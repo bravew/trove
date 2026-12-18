@@ -132,7 +132,7 @@ roles: [dev]                             # dev | design | pm | devops
 
 skills:
   - path: ./skills/trove-unit-test        # relative to plugin root
-    platforms: [claude, cursor, codex, copilot, agents, gemini]
+    platforms: [claude, cursor, codex, copilot, agents, antigravity, gemini]
     category: code                       # required browsing category id for this skill
     auto_attach:
       globs: ["**/*.test.ts"]            # mirrors the skill's own activation.globs
@@ -159,11 +159,13 @@ platforms:
   cursor: { rules_dir: ./rules/ }        # emitted only when rules are copied
 ```
 
-Supported skill `platforms:` keys are `claude`, `cursor`, `codex`, `agents`,
-`copilot`, `opencode`, and `gemini`. Most ordinary skills should target
-`[claude, cursor, codex, copilot, agents]`; add `opencode` when the skill should be
-available through the generated OpenCode plugin. `gemini` is currently used
-for workflow bootstrap context rather than general skill invocation.
+Omitting `platforms` keeps the historical targets `claude`, `cursor`, `codex`, `agents` and `copilot`. Add `opencode`, `antigravity` and `gemini` independently. The skill scaffold writes both Google targets explicitly. Remove any that cannot run the skill, including both for `activation.manual: true`. Strict projection cannot enforce manual-only invocation. `user-invocable: false` means model-only and does not imply manual activation.
+
+Both Google hosts bundle eligible strict skills and `references/`, `scripts/`, `assets/` under the package. Use relative links and quote helper paths such as `python3 "${CLAUDE_SKILL_DIR}/scripts/helper.py"`. The Google projections tell the agent to substitute the installed skill directory, not rely on shell expansion. Document prerequisites such as Python, uv or FFmpeg. Never bundle a virtual environment or local credentials.
+
+Both hosts use a registered plugin-local `SKILL.md.tmpl` when present. A `using-*` template becomes package context only. Its support files live under `bootstrap/`, and the build adjusts links relative to `GEMINI.md` or `rules/AGENTS.md`. Skills that link to `../../docs/orchestration.md` get a copy of the guide in the package. Keep other references inside the skill’s support directories.
+
+Run `bun run build && bun run validate && bun run test:acceptance:artifacts`. See the [host matrix](host-matrix.md#google-verification) for native checks.
 
 Claude slash commands are legacy-compatible, but first-party plugins should
 model repeatable workflows as skills. Use `user-invocable: true` and, for

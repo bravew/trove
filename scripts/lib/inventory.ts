@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import YAML from "yaml";
+import { DEFAULT_SKILL_PLATFORMS } from "./platforms";
 import { ALL_HOSTS } from "../../hosts/index";
 import type { MarketplaceYaml, PluginYaml } from "../../hosts/types";
 import { ROOT, findTemplates, loadPlugins } from "./skill-parser";
@@ -11,8 +12,6 @@ import { ROOT, findTemplates, loadPlugins } from "./skill-parser";
  * version no installed plugin has.
  */
 const SHIPPED_VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf-8").trim();
-
-const DEFAULT_SKILL_PLATFORMS = ["claude", "cursor", "codex", "agents", "copilot"];
 
 export interface SkillDeprecationWindow {
   until?: string;
@@ -134,7 +133,7 @@ export function collectSkillRegistrations(root: string = ROOT): SkillRegistratio
         skill: skillName,
         plugin: plugin.name,
         path: pluginRelPath(plugin.name, entry.path),
-        platforms: entry.platforms ?? DEFAULT_SKILL_PLATFORMS,
+        platforms: entry.platforms ?? [...DEFAULT_SKILL_PLATFORMS],
         deprecation: deprecationFrom(entry.deprecation),
       });
     }
@@ -271,7 +270,7 @@ function collectPlugins(
       path: `plugins/${plugin.name}`,
       version: SHIPPED_VERSION,
       roles: plugin.yaml.roles ?? [],
-      platforms: Object.keys(plugin.yaml.platforms ?? {}).sort(),
+      platforms: [...new Set(skills.flatMap((entry) => entry.platforms))].sort(),
       skills,
       commands: sorted(commands, (command) => command.name),
       hooks: sorted(hooks, (hook) => `${hook.event}:${hook.command}`),

@@ -187,23 +187,11 @@ case "$HOST" in
     echo "opencode bootstrap artifacts passed"
     check_manual_transcript_or_print "$HOST"
     ;;
-  gemini)
-    assert_file_contains "$ROOT/output/gemini/plugins/trove-workflow/gemini-extension.json" \
-      '"contextFileName": "GEMINI\.md"' \
-      "Gemini extension must point at GEMINI.md"
-    for field in name version description; do
-      assert_file_contains "$ROOT/output/gemini/plugins/trove-workflow/gemini-extension.json" \
-        "\"$field\": \".+\"" \
-        "Gemini extension manifest must declare a non-empty $field"
-    done
-    assert_file_contains "$ROOT/output/gemini/plugins/trove-workflow/skills/trove-brainstorm/SKILL.md" \
-      '^name: trove-brainstorm$' \
-      "Gemini extension must bundle the plugin's on-demand skills, not just GEMINI.md"
-    assert_file_contains "$ROOT/output/gemini/plugins/trove-workflow/GEMINI.md" \
-      '^# using-trove$' \
-      "Gemini context file must contain the using-trove body"
-    echo "gemini bootstrap artifacts passed"
-    check_manual_transcript_or_print "$HOST"
+  antigravity|gemini)
+    bun "$ROOT/tests/acceptance/check-google-artifacts.ts" "$HOST"
+    if [[ "$MANUAL_TRANSCRIPT" != "$ROOT/tests/acceptance/fixtures/manual-transcript.txt" ]]; then
+      check_manual_transcript_or_print "$HOST"
+    fi
     ;;
   *)
     echo "Unknown host: $HOST"

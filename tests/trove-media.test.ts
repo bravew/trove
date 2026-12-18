@@ -19,7 +19,9 @@ const BUNDLES = [
   "output/cursor/.agents/skills/trove-ffmpeg",
   "output/codex/.agents/skills/trove-ffmpeg",
   "output/opencode/.agents/skills/trove-ffmpeg",
+  "output/antigravity/.agents/skills/trove-ffmpeg",
   "output/gemini/.agents/skills/trove-ffmpeg",
+  "output/antigravity/plugins/trove-media/skills/trove-ffmpeg",
   "output/gemini/plugins/trove-media/skills/trove-ffmpeg",
   "output/copilot/.agents/skills/trove-ffmpeg",
 ];
@@ -39,7 +41,9 @@ const SHOTCRAFT_BUNDLES = [
   "output/cursor/.agents/skills",
   "output/codex/.agents/skills",
   "output/opencode/.agents/skills",
+  "output/antigravity/.agents/skills",
   "output/gemini/.agents/skills",
+  "output/antigravity/plugins/trove-media/skills",
   "output/gemini/plugins/trove-media/skills",
   "output/copilot/.agents/skills",
   "output/agents/plugins/trove-media/skills",
@@ -60,12 +64,12 @@ function frontmatter(file: string): Record<string, unknown> {
 }
 
 describe("shotcraft adaptations", () => {
-  test("all four skills are registered on all seven platforms", () => {
+  test("all four skills are registered on all eight platforms", () => {
     const plugin = YAML.parse(fs.readFileSync(path.join(ROOT, "plugins/trove-media/plugin.yaml"), "utf8"));
     for (const skill of SHOTCRAFT_SKILLS) {
       const entry = plugin.skills.find((item: { path: string }) => item.path === `./skills/${skill}`);
       expect(entry, `${skill} is not registered`).toBeDefined();
-      expect([...entry.platforms].sort()).toEqual(["agents", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
+      expect([...entry.platforms].sort()).toEqual(["agents", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
       const metadata = frontmatter(path.join(ROOT, "skills/media", skill, "SKILL.md.tmpl"));
       expect(metadata.activation).toBeUndefined();
       expect(metadata.auto_attach).toBeUndefined();

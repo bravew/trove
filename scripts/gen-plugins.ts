@@ -20,6 +20,8 @@ import { projectPluginLogo } from "./lib/plugin-logo";
 import { isUnownedSupportName } from "./lib/support-files";
 import { checkGeneratedFreshness } from "./lib/generated-freshness";
 import { SKILL_SUPPORT_DIRS } from "./lib/skill-support-dirs";
+import { DEFAULT_SKILL_PLATFORMS, GOOGLE_HOSTS } from "./lib/platforms";
+import { buildGooglePackages } from "./lib/google-packages";
 
 const ROOT = process.env.TROVE_GENERATOR_ROOT ?? path.resolve(import.meta.dir, "..");
 const PLUGINS_DIR = path.join(ROOT, "plugins");
@@ -43,9 +45,6 @@ const DRY_RUN = process.argv.includes("--dry-run");
  * clean upgrade for anyone who happens to have an old hand-bumped install.
  */
 const MARKETPLACE_VERSION = fs.readFileSync(path.join(ROOT, "VERSION"), "utf-8").trim();
-
-/** Platforms a skill targets when `plugin.yaml` does not say. */
-const DEFAULT_PLATFORMS = ["claude", "cursor", "codex", "agents", "copilot"];
 
 interface PluginGenerationContext {
   cursorRuleCount: number;
@@ -331,7 +330,7 @@ function generateCopilotPluginJson(plugin: PluginYaml): Record<string, unknown> 
   if (categoryLabel) json.category = categoryLabel;
 
   const skills = (plugin.skills ?? [])
-    .filter((skill) => (skill.platforms ?? DEFAULT_PLATFORMS).includes("copilot"))
+    .filter((skill) => (skill.platforms ?? DEFAULT_SKILL_PLATFORMS).includes("copilot"))
     .map((skill) => `./.copilot/skills/${path.basename(skill.path)}`);
   if (skills.length > 0) json.skills = skills;
 
@@ -475,81 +474,6 @@ function writeOpenCodeArtifacts(pluginName: string, plugin: PluginYaml): void {
   console.log(`  GENERATED: ${path.relative(ROOT, outputPath)}`);
 }
 
-function stripFrontmatter(content: string): string {
-  if (!content.startsWith("---\n")) return content.trimStart();
-  const end = content.indexOf("\n---", 4);
-  if (end === -1) return content.trimStart();
-  return content.slice(content.indexOf("\n", end + 1) + 1).trimStart();
-}
-
-/**
- * Emit a Gemini CLI extension for a plugin.
- *
- * `gemini-extension.json` requires `name`, `version`, and `description`; the
- * manifest previously carried only `contextFileName`, so nothing it declared
- * was loadable. Skills are bundled under the extension's `skills/`
- * subdirectory — the documented extension tier — while `GEMINI.md` keeps its
- * single job of persistent bootstrap context.
- *
- * Source: geminicli.com/docs/extensions/reference (see docs/host-matrix.md).
- */
-function writeGeminiArtifacts(pluginName: string, plugin: PluginYaml): void {
-  const skillNames = (plugin.skills ?? [])
-    .filter((skill) => (skill.platforms ?? DEFAULT_PLATFORMS).includes("gemini"))
-    .map((skill) => path.basename(skill.path));
-  if (skillNames.length === 0) return;
-
-  const outputDir = path.join(ROOT, "output", "gemini", "plugins", pluginName);
-  fs.rmSync(path.join(outputDir, "skills"), { recursive: true, force: true });
-  fs.mkdirSync(outputDir, { recursive: true });
-
-  const manifest: Record<string, unknown> = {
-    name: pluginName,
-    version: MARKETPLACE_VERSION,
-    description: plugin.description,
-  };
-
-  // The anchor is persistent context, not an on-demand skill: it is the one
-  // skill whose whole purpose is to be loaded before the model chooses.
-  const anchor = skillNames.find((name) => name.startsWith("using-"));
-  if (anchor) {
-    const anchorSource = findSkillSource(anchor, pluginName);
-    const anchorPath = anchorSource ? path.join(anchorSource, "SKILL.md") : "";
-    if (anchorPath && fs.existsSync(anchorPath)) {
-      manifest.contextFileName = "GEMINI.md";
-      fs.writeFileSync(
-        path.join(outputDir, "GEMINI.md"),
-        stripFrontmatter(fs.readFileSync(anchorPath, "utf-8")),
-      );
-      console.log(`  GENERATED: ${path.relative(ROOT, path.join(outputDir, "GEMINI.md"))}`);
-    }
-  }
-
-  fs.writeFileSync(
-    path.join(outputDir, "gemini-extension.json"),
-    JSON.stringify(manifest, null, 2) + "\n",
-  );
-  console.log(`  GENERATED: ${path.relative(ROOT, path.join(outputDir, "gemini-extension.json"))}`);
-
-  // Bundle the strict-projection skills built by gen-skills. Copying beats
-  // symlinking here: an extension is meant to be installable as a directory.
-  const stagedRoot = path.join(ROOT, "output", "gemini", ".agents", "skills");
-  let bundled = 0;
-  for (const skillName of skillNames) {
-    const source = path.join(stagedRoot, skillName);
-    if (!fs.existsSync(path.join(source, "SKILL.md"))) {
-      console.warn(`  WARNING: gemini skill output missing for ${skillName}. Run build:skills first.`);
-      continue;
-    }
-    fs.cpSync(source, path.join(outputDir, "skills", skillName), {
-      recursive: true,
-      filter: (candidate) => !isUnownedSupportName(path.basename(candidate)),
-    });
-    bundled++;
-  }
-  console.log(`  GENERATED: ${bundled} bundled skill(s) in ${path.relative(ROOT, path.join(outputDir, "skills"))}`);
-}
-
 // ─── Skill file copying ─────────────────────────────────────
 
 function copySkillsToPlugin(pluginName: string, plugin: PluginYaml): void {
@@ -567,9 +491,9 @@ function copySkillsToPlugin(pluginName: string, plugin: PluginYaml): void {
     }
 
     const destDir = path.join(PLUGINS_DIR, pluginName, "skills", skillName);
-    if (path.resolve(skillSourceDir) !== path.resolve(destDir)) {
-      fs.rmSync(destDir, { recursive: true, force: true });
-    }
+    // A plugin-local template and its resources are already in place.
+    if (path.resolve(skillSourceDir) === path.resolve(destDir)) continue;
+    fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
 
     // Copy the generated SKILL.md (from .tmpl if exists, otherwise direct)
@@ -661,7 +585,7 @@ function copyCopilotSkillsToPlugin(pluginName: string, plugin: PluginYaml): void
 
   let copied = 0;
   for (const skill of plugin.skills) {
-    if (!(skill.platforms ?? DEFAULT_PLATFORMS).includes("copilot")) continue;
+    if (!(skill.platforms ?? DEFAULT_SKILL_PLATFORMS).includes("copilot")) continue;
     const skillName = path.basename(skill.path);
     const source = path.join(generatedRoot, skillName);
     if (!fs.existsSync(path.join(source, "SKILL.md"))) continue;
@@ -841,12 +765,13 @@ if (DRY_RUN) {
     ...perPlugin.filter((entry) => !entry.endsWith("/skills") || entry.includes("/.agents/")),
     ...generatedSkillBundles,
   ];
+  const googlePackageRoots = GOOGLE_HOSTS.map((host) => `output/${host}/plugins`);
   const stale = checkGeneratedFreshness({
     root: ROOT,
     scriptPath: import.meta.path,
-    seedPaths: ["VERSION", "categories.yaml", "plugins", "skills", "commands", "output"],
-    managedPaths: [...perPlugin, "output/opencode/plugins", "output/gemini/plugins"],
-    cleanPaths: [...clean, "output/opencode/plugins", "output/gemini/plugins"],
+    seedPaths: ["VERSION", "categories.yaml", "docs/orchestration.md", "plugins", "skills", "commands", "output"],
+    managedPaths: [...perPlugin, "output/opencode/plugins", ...googlePackageRoots],
+    cleanPaths: [...clean, "output/opencode/plugins", ...googlePackageRoots],
   });
   for (const file of stale) console.error(`STALE: ${file}`);
   if (stale.length > 0) process.exit(1);
@@ -884,9 +809,17 @@ for (const pluginName of pluginNames) {
   }
 
   writeOpenCodeArtifacts(pluginName, plugin);
-  writeGeminiArtifacts(pluginName, plugin);
 
   console.log("");
 }
 
-console.log("✓ Plugin generation complete.");
+// Google packages are assembled per host, as one validated replacement tree,
+// so a removed or renamed plugin cannot leave a stale package behind.
+for (const host of GOOGLE_HOSTS) {
+  const plans = buildGooglePackages(ROOT, host);
+  const skills = plans.reduce((sum, plan) => sum + plan.skills.length, 0);
+  const anchors = plans.filter((plan) => plan.anchor).length;
+  console.log(`GENERATED: output/${host}/plugins (${plans.length} package(s), ${skills} skill(s), ${anchors} bootstrap context file(s))`);
+}
+
+console.log("\n✓ Plugin generation complete.");

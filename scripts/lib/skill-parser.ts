@@ -14,6 +14,7 @@ import type { HostConfig, PluginYaml } from "../../hosts/types";
 import { resolvers, makeBaseContext } from "../resolvers/index";
 import type { ResolverContext, SkillFrontmatterV2, SkillManifest } from "../resolvers/types";
 import { flattenDescription, toAuthoringSkill, type AuthoringSkill } from "./projection";
+import { DEFAULT_SKILL_PLATFORMS } from "./platforms";
 
 // Re-exported so callers have one import site for template parsing helpers.
 export { flattenDescription };
@@ -98,7 +99,7 @@ export function buildSkillToPlugins(plugins: PluginInfo[]): Map<string, PluginAt
   for (const plugin of plugins) {
     for (const skill of plugin.yaml.skills ?? []) {
       const skillName = path.basename(skill.path);
-      const platforms = skill.platforms ?? ["claude", "cursor", "codex", "agents", "copilot"];
+      const platforms = skill.platforms ?? [...DEFAULT_SKILL_PLATFORMS];
       const attachment: PluginAttachment = {
         pluginName: plugin.name,
         pluginDescription: plugin.description,
@@ -110,6 +111,26 @@ export function buildSkillToPlugins(plugins: PluginInfo[]): Map<string, PluginAt
     }
   }
   return map;
+}
+
+/** A generated SKILL.md in the bundle is never an authoring source. */
+export function pluginLocalTemplates(root: string, plugins: PluginInfo[]) {
+  const local: (TemplateFile & { owner: PluginAttachment })[] = [];
+  for (const [skillName, owners] of buildSkillToPlugins(plugins)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(skillName)) continue;
+    for (const owner of owners) {
+      const skills = path.join(root, "plugins", owner.pluginName, "skills");
+      const dir = path.join(skills, skillName);
+      const file = path.join(dir, "SKILL.md.tmpl");
+      for (const part of [skills, dir, file]) {
+        if (fs.lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          throw new Error(`Unsafe plugin-local skill path: ${part}`);
+        }
+      }
+      if (fs.existsSync(file)) local.push({ path: file, skillName, owner });
+    }
+  }
+  return local;
 }
 
 // ─── Placeholder resolution ─────────────────────────────────

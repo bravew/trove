@@ -15,7 +15,9 @@ const BUNDLES = [
   "output/cursor/.agents/skills",
   "output/codex/.agents/skills",
   "output/opencode/.agents/skills",
+  "output/antigravity/.agents/skills",
   "output/gemini/.agents/skills",
+  "output/antigravity/plugins/trove-sports/skills",
   "output/gemini/plugins/trove-sports/skills",
   "output/copilot/.agents/skills",
 ].map((directory) => path.join(ROOT, directory, SKILL));

@@ -77,6 +77,9 @@ jobs:
       - run: bun run build
         name: Restamp generated artifacts at the new version
 
+      - run: bun run validate && bun run test:acceptance:artifacts
+        name: Check release packages against the bumped VERSION
+
       - name: Update CHANGELOG.md
         # Prepend a new entry using the same auto-generated body GitHub
         # puts in the Release below, so CHANGELOG.md and the Releases

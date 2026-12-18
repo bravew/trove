@@ -147,7 +147,8 @@ if (!pluginYaml.skills) pluginYaml.skills = [];
 
 const skillEntry: Record<string, unknown> = {
   path: `./skills/${name}`,
-  platforms: ["claude", "cursor", "codex", "agents", "copilot"],
+  // Explicit targets: the Google hosts ship only skills that name them.
+  platforms: ["claude", "cursor", "codex", "agents", "antigravity", "gemini", "copilot"],
   category: discoveryCategory,
 };
 

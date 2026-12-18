@@ -26,7 +26,9 @@ test("doc skills retain their full MIT notice and references in installable bund
     "output/cursor/.agents/skills",
     "output/codex/.agents/skills",
     "output/opencode/.agents/skills",
+    "output/antigravity/.agents/skills",
     "output/gemini/.agents/skills",
+    "output/antigravity/plugins/trove-doc/skills",
     "output/gemini/plugins/trove-doc/skills",
   ];
   for (const skill of SKILLS) {

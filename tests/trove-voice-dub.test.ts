@@ -20,7 +20,9 @@ const SCRIPT_BUNDLES = [
   "output/cursor/.agents/skills",
   "output/codex/.agents/skills",
   "output/opencode/.agents/skills",
+  "output/antigravity/.agents/skills",
   "output/gemini/.agents/skills",
+  "output/antigravity/plugins/trove-media/skills",
   "output/gemini/plugins/trove-media/skills",
   "output/copilot/.agents/skills",
 ].map((root) => path.join(ROOT, root, SKILL));
@@ -46,11 +48,11 @@ function entries(directory: string): string[] {
 }
 
 describe("trove-voice-dub registration", () => {
-  test("is registered on all seven platforms with no auto-attach", () => {
+  test("is registered on all eight platforms with no auto-attach", () => {
     const plugin = YAML.parse(fs.readFileSync(path.join(ROOT, "plugins/trove-media/plugin.yaml"), "utf8"));
     const entry = plugin.skills.find((item: { path: string }) => item.path === `./skills/${SKILL}`);
     expect(entry).toBeDefined();
-    expect([...entry.platforms].sort()).toEqual(["agents", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
+    expect([...entry.platforms].sort()).toEqual(["agents", "antigravity", "claude", "codex", "copilot", "cursor", "gemini", "opencode"]);
     const metadata = frontmatter(path.join(SOURCE, "SKILL.md.tmpl"));
     expect(metadata.activation).toBeUndefined();
     expect(metadata.auto_attach).toBeUndefined();

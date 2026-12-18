@@ -13,15 +13,15 @@ roles: [pm]
 
 skills:
   - path: ./skills/trove-spec
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: product
 
   - path: ./skills/trove-user-story
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: product
 
   - path: ./skills/trove-release-notes
-    platforms: [claude, cursor, codex, agents, gemini, copilot]
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, copilot]
     category: writing
 
 mcp_servers:

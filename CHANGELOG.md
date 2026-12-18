@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.18] - 2026-12-18
+
+### What's Changed
+* feat: install Trove packages in Antigravity and Gemini CLI by @bravew in https://github.com/bravew/trove/pull/104
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.16.1...v2026.12.18
+
 ## [2026.12.16.1] - 2026-12-16
 
 ### What's Changed

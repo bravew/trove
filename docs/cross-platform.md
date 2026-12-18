@@ -2,15 +2,15 @@
 
 ## Platform Support Matrix
 
-| Feature | Claude Code | Cursor | Codex | Copilot CLI | OpenCode | Gemini CLI | AGENTS.md hosts |
-|---------|:-----------:|:------:|:-----:|:-----------:|:--------:|:----------:|:--------------:|
-| **Skills** | Full | Native Agent Skills + scoped rules | Full | Native plugin skills | Full | Bootstrap context | AGENTS.md |
-| **Bootstrap anchor** | SessionStart | `.mdc` fallback + hook manifest | Scoped `AGENTS.md` + skill | Installed skill; prompt hooks are interactive only | TS plugin system prompt | `GEMINI.md` extension context | Scoped `AGENTS.md` |
-| **Hooks / plugins** | Full | Partial | Native plugins | Native local plugins | TS plugin | Extension manifest | No |
-| **Agents** | Full | Subagents | No | Native | No | No | No |
-| **MCP servers** | Full | Full | Full | Native | No | Extension-supported | No |
-| **Marketplace** | Native | Native | Native | Native | Generated plugin | Generated extension | Manual |
-| **Auto-update** | Yes | Yes | Yes | Yes | Host-dependent | Host-dependent | No |
+| Feature | Claude Code | Cursor | Codex | Copilot CLI | OpenCode | Antigravity | Gemini CLI | AGENTS.md hosts |
+|---------|:-----------:|:------:|:-----:|:-----------:|:--------:| :--------: | :----------: |:--------------:|
+| **Skills** | Full | Native Agent Skills + scoped rules | Full | Native plugin skills | Full | Plugin skills | Extension skills | AGENTS.md |
+| **Bootstrap anchor** | SessionStart | `.mdc` fallback + hook manifest | Scoped `AGENTS.md` + skill | Installed skill; prompt hooks are interactive only | TS plugin system prompt | `rules/AGENTS.md` | `GEMINI.md` | Scoped `AGENTS.md` |
+| **Hooks / plugins** | Full | Partial | Native plugins | Native local plugins | TS plugin | Local plugin | Local extension | No |
+| **Agents** | Full | Subagents | No | Native | No | No | No | No |
+| **MCP servers** | Full | Full | Full | Native | No | No | No | No |
+| **Marketplace** | Native | Native | Native | Native | Generated plugin | No | No | Manual |
+| **Auto-update** | Yes | Yes | Yes | Yes | Host-dependent | No | No | No |
 
 > Discovery roots, honored frontmatter, the source consulted for each, and the
 > date it was verified live in [host-matrix.md](./host-matrix.md). Update that
@@ -28,6 +28,7 @@ kinds. Each host declares its projection kinds in `hosts/<name>.ts`:
 | Codex | `skill` | `output/codex/.agents/skills/<skill>/SKILL.md` |
 | GitHub Copilot CLI | `skill` | `plugins/<plugin>/.copilot/skills/<skill>/SKILL.md`, referenced by `.plugin/plugin.json` and `.github/plugin/marketplace.json` |
 | OpenCode | `skill` + plugin template | `output/opencode/.agents/skills/<skill>/SKILL.md` + `output/opencode/plugins/<plugin>/index.ts` |
+| Antigravity | `skill` + `antigravity-plugin` | `output/antigravity/.agents/skills/<skill>/SKILL.md`, bundled into `output/antigravity/plugins/<plugin>/` with `plugin.json` and optional `rules/AGENTS.md` |
 | Gemini CLI | `skill` + `gemini-extension` | `output/gemini/.agents/skills/<skill>/SKILL.md`, bundled into `output/gemini/plugins/<plugin>/skills/` alongside `gemini-extension.json` + `GEMINI.md` |
 | Generic (AGENTS.md) | `agents-section` | `output/agents/AGENTS.md` + `output/agents/plugins/<plugin>/AGENTS.md` |
 
@@ -102,6 +103,12 @@ That TypeScript plugin reads the generated anchor skill, prepends it through
 the host's system-prompt path, and exposes a `use_skill` tool for the plugin's
 skills.
 
+### Google packages
+
+Both writers select only explicitly targeted skills from their own strict staging trees. The build ships `routing.md` from current triggers, the skill directories with their resources, and at most one `using-*` anchor as context. Neither writer converts commands, custom agents, MCP, hooks or credentials. See [installation and migration](getting-started.md#google-clients).
+
+Antigravity uses a root [plugin.json](https://antigravity.google/schemas/v1/plugin.json) with `$schema`, `name`, `description`, `version`, and optional copied `logo`. The workflow rule lives in `rules/AGENTS.md`. Only Codex generates `.agents/plugins/marketplace.json`.
+
 ### Gemini extension context
 
 A Gemini extension carries two things: persistent bootstrap context, and the
@@ -165,6 +172,7 @@ SKILL.md.tmpl
        ├─ OpenAI Codex  → output/codex/.agents/skills/<skill>/SKILL.md
        ├─ Copilot CLI   → plugins/<plugin>/.copilot/skills/<skill>/SKILL.md
        ├─ OpenCode      → output/opencode/.agents/skills/<skill>/SKILL.md + plugin TS
+       ├─ Antigravity   → output/antigravity/plugins/<plugin>/{plugin.json,skills/,routing.md,rules/}
        ├─ Gemini CLI    → output/gemini/.agents/skills/<skill>/SKILL.md
        │                  + output/gemini/plugins/<plugin>/{skills/,GEMINI.md}
        └─ Generic       → output/agents/{AGENTS.md, plugins/<plugin>/AGENTS.md}
@@ -176,8 +184,8 @@ edit only the `.tmpl` file.
 ## Adding a new platform
 
 1. Create `hosts/<platform>.ts` implementing `HostConfig`. Declare its
-   `projections` array — pick from `skill`, `rule`, `agents-section`, or
-   `gemini-extension`. Add a new kind only if the platform truly does not fit
+   `projections` array — pick from `skill`, `rule`, `agents-section`,
+   `antigravity-plugin`, or `gemini-extension`. Add a new kind only if the platform truly does not fit
    an existing projection.
 2. Register in `hosts/index.ts`.
 3. If the platform consumes a marketplace catalog, add a generator in
