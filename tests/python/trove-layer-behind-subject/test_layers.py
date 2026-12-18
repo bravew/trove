@@ -1,10 +1,12 @@
 """Default: offline media validation. Set LAYER_BROWSER_PROJECT to a prepared job for Chrome."""
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction as F
 from pathlib import Path
 
@@ -109,3 +111,21 @@ class Layers(unittest.TestCase):
                     self.assertTrue(first[:,:,3].any())
                     if name!='lottie':
                         self.assertFalse(np.array_equal(first,start),'motion should change between frames 0 and 20')
+
+    @unittest.skipUnless(PROJECT,'set LAYER_BROWSER_PROJECT to a prepared job')
+    def test_concurrent_renders_stay_isolated(self) -> None:
+        # Two renders sharing one Remotion root must not see each other's code or assets, or touch the template.
+        def tree() -> dict[str,str]:
+            root=Path(render_layer.TEMPLATE)
+            return {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*'))
+                    if p.is_file() and 'node_modules' not in p.parts}
+        before=tree()
+        cases=[['--custom-layer',str(Path(render_layer.TEMPLATE)/'examples/GsapLayer.tsx'),'--trust-custom-layer','--animation','none'],
+               ['--text','ISOLATED','--animation','none']]
+        serial=[rendered(args,20) for args in cases]
+        with ThreadPoolExecutor(2) as pool:
+            parallel=list(pool.map(lambda args: rendered(args,20),cases))
+        for alone,together in zip(serial,parallel):
+            np.testing.assert_array_equal(alone,together)
+        self.assertFalse(np.array_equal(*serial))
+        self.assertEqual(tree(),before)
