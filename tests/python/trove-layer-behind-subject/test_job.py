@@ -1,12 +1,15 @@
+import contextlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -20,9 +23,25 @@ import options
 import runtime
 
 
-def launch(*args: str, cwd: str, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, '-I', '-B', str(LAUNCHER), *args], cwd=cwd,
+def launch(*args: str, cwd: str, timeout: int = 120, launcher: Path = LAUNCHER) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, '-I', '-B', str(launcher), *args], cwd=cwd,
                           capture_output=True, text=True, timeout=timeout)
+
+
+@contextlib.contextmanager
+def read_only_skill() -> Iterator[Path]:
+    """Yield the launcher of a copy of the skill whose files and folders are all read-only."""
+    with tempfile.TemporaryDirectory(prefix='ro skill ') as tmp:
+        root = Path(tmp)/'trove-layer-behind-subject'
+        shutil.copytree(SKILL, root, ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
+        paths = sorted(root.rglob('*'), key=lambda p: len(p.parts), reverse=True) + [root]
+        for path in paths:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        try:
+            yield root/'scripts/run_sandwich.py'
+        finally:
+            for path in reversed(paths):
+                path.chmod(0o755 if path.is_dir() else 0o644)
 
 
 def md5s(path: Path) -> list[str]:
@@ -67,9 +86,14 @@ class Launcher(unittest.TestCase):
             with self.subTest(example[:60]):
                 args = [arg for arg in shlex.split(example) if arg not in ('[--backend', 'sam2]', '[--duck-speech]')]
                 options.parse(args)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
+    def test_dry_run_from_read_only_tree(self) -> None:
         project = self.root/'dry job'
-        result = launch('--project', str(project), '--input', str(self.source), '--start-time', '1',
-                        '--end-time', '00:00:02.000', '--text', 'ÅRRIVE ✓', '--dry-run', cwd='/')
+        with read_only_skill() as launcher:
+            result = launch('--project', str(project), '--input', str(self.source), '--start-time', '1',
+                            '--end-time', '00:00:02.000', '--text', 'ÅRRIVE ✓', '--dry-run', cwd='/',
+                            launcher=launcher)
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = json.loads(result.stdout)
         self.assertEqual((summary['first'], summary['stop'], summary['frames']), (30, 61, 90))
@@ -133,7 +157,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_cold_then_warm(self) -> None:
         job = Path(os.environ['LAYER_JOB'])
-        with tempfile.TemporaryDirectory(prefix='e2e ') as tmp:
+        with tempfile.TemporaryDirectory(prefix='e2e ') as tmp, read_only_skill() as launcher:
             # Masks are cached by source SHA-256; a unique container tag keeps this run cold on a reused job.
             plain, source = fixtures.make(Path(tmp)/'plain.mp4'), Path(tmp)/'walk.mp4'
             subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-i', str(plain), '-map', '0', '-c', 'copy',
@@ -143,7 +167,7 @@ class EndToEnd(unittest.TestCase):
                 out = Path(tmp)/name
                 result = launch('--project', str(job), '--input', str(source), '--start-time', '2', '--end-time', '4',
                                 '--text', 'ARRIVE', '--animation', 'slide-up', '--x', str(x), '--y', '90',
-                                '--output', str(out), cwd='/', timeout=1800)
+                                '--output', str(out), cwd='/', timeout=1800, launcher=launcher)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 outputs.append(json.loads(result.stdout.splitlines()[-1]))
             # Cold run infers exactly the 61 window frames (60-120); the warm rerun reuses the cache.
