@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gamecast"
+version = "0.1.0"
+description = "Broadcast-style game videos from a recording: event ledger and score, two-host commentary, logo transitions, cached long-form rendering and measured QA."
+requires-python = ">=3.11,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "playbreak",
+  "numpy>=1.26",
+  "pillow>=10.1",
+  "pyyaml>=6.0",
+]
+
+[project.scripts]
+gamecast = "gamecast.cli:main"
+
+# The rendering engine ships beside this skill as trove-play-breakdown.
+[tool.uv.sources]
+playbreak = { path = "../../trove-play-breakdown/scripts", editable = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["gamecast"]

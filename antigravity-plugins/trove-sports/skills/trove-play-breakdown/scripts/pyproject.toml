@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "playbreak"
+version = "0.1.0"
+description = "Broadcast-style play breakdown videos for ball games: probing, ball and player tracking, fitted ball flights, themed telestration, commentary voiceover, GPU-first rendering, and measured QA."
+requires-python = ">=3.11,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=1.26",
+  "opencv-contrib-python-headless>=4.10,<5",
+  "pillow>=10.1",
+  "pyyaml>=6.0",
+  "edge-tts>=7.0.0",
+]
+
+[project.scripts]
+playbreak = "playbreak.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["playbreak"]

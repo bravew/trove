@@ -1,0 +1,64 @@
+# On-screen strings and default commentary voices for English.
+ui:
+  analysis: ANALYSIS
+  vs: vs
+  live: LIVE
+  replay: REPLAY
+  slomo: REPLAY  ·  SLO-MO
+  super_slomo: SUPER SLO-MO
+  freeze: FREEZE  ·  CONTACT
+  tactical_view: TACTICAL VIEW
+  side_view: SIDE VIEW
+  illustrative: (illustrative)
+  play_breakdown: PLAY BREAKDOWN
+  keys_title: KEYS TO THE PLAY
+  rally: RALLY
+  clock: CLOCK
+  point: POINT
+  ball_up: "BALL  ^"
+  net: NET
+  diagram_note: "Positions approximate, read from the broadcast angle."
+  # Portrait coaching views.
+  flight_view: "ESTIMATED FLIGHT"
+  detail_view: "SAME INSTANT, CLOSE-UP"
+  drill_view: "DRILL"
+  estimated: "ESTIMATE"
+  observed: "tracked position"
+  ball_estimate: "ball, estimated"
+  suggested: "SUGGESTED"
+  suggested_route: "suggested route"
+  recommendation: "ADVICE"
+  practice: "PRACTICE IDEA"
+  earlier: "EARLIER PLAY"
+  hold: "PAUSED"
+  current: "THIS PLAY"
+  not_visible: "NOT VISIBLE"
+  no_depth: "NO DEPTH DATA"
+  unconfirmed: "PLAYER NOT CONFIRMED"
+  peak: "peak"
+  checklist_title: "NEXT GAME"
+  roster: "ROSTER"
+  featured_player: "FEATURED PLAYER"
+  key_touches: "KEY TOUCHES · CLIP TIME"
+  estimates_note: "Positions, heights and distances are single-camera estimates."
+  illustrative_note: "Suggested movements and drills are illustrative."
+  beat_team: "TEAM"
+  beat_player: "PLAYER"
+  beat_drill: "DRILL"
+  beat_cue: "NEXT GAME"
+  drill_target: "{target} good out of {reps}"
+  clip: "CLIP"
+  ai_voice: "AI VOICE"
+  axis_across: "ACROSS"
+  axis_net: "FROM NET"
+  axis_height: "HEIGHT"
+  single_camera: "SINGLE-CAMERA ESTIMATE"
+  net_clear: "OVER NET ≈ {d} m"
+  net_short: "BELOW TAPE ≈ {d} m"
+  coach: "COACH"
+  partner: "PARTNER"
+voice:
+  provider: edge            # edge (online) | offline (macOS/Windows) | mlx | kokoro | file
+  roles:
+    pbp:      {voice: en-US-GuyNeural,   rate: "+16%", pitch: "+5Hz", say_voice: Alex}
+    analyst:  {voice: en-US-RogerNeural, rate: "+10%", pitch: "+2Hz", say_voice: Daniel}

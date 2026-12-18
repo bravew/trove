@@ -13,8 +13,9 @@ import { googleRewrites, SKILL_DIR_NOTE } from "./skill-dir-note";
  *     `routing.md`, and for trove-workflow the anchor as `rules/AGENTS.md`.
  *
  * There is no registered marketplace. Packages install from a local
- * directory with `agy plugin install <dir>`, so `features.marketplace` is
- * false and the host never writes Codex's `.agents/plugins/marketplace.json`.
+ * directory with `agy plugin install <dir>`, or from the committed mirror
+ * `antigravity-plugins/<name>` by GitHub tree URL, so `features.marketplace`
+ * is false and the host never writes Codex's `.agents/plugins/marketplace.json`.
  *
  * Verified against antigravity.google/docs/plugins, /docs/build-plugins,
  * /docs/skills, and schemas/v1/plugin.json — see docs/host-matrix.md.

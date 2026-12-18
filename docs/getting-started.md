@@ -40,6 +40,17 @@ Compare names with `./bin/trove list --role=dev --platform=antigravity` or subst
 
 `./setup --uninstall` acts on **all managed hosts**, including tracked symlinks and Copilot registrations. It does not uninstall manual packages. Enable disabled Gemini extensions first if you want setup to remove them. If a CLI is missing or ownership cannot be verified, inspect the reported path, restore the original client or checkout and retry. See [installer state](user-config.md#google-installer-state).
 
+#### Install from GitHub (no clone)
+
+The validated Antigravity packages are committed under [`antigravity-plugins/`](../antigravity-plugins). Install one by its GitHub subfolder URL:
+
+```sh
+agy plugin validate --strict https://github.com/bravew/trove/tree/main/antigravity-plugins/trove-workflow
+agy plugin install https://github.com/bravew/trove/tree/main/antigravity-plugins/trove-workflow
+```
+
+`agy` has no `marketplace add`, so install each package you want. `bun run build` regenerates the folder and `bun run verify:generated` fails if it is stale.
+
 #### Manual single package
 
 Run `bun run build` first. Choose one block. Run its last command only when you want to remove the package.
@@ -68,7 +79,7 @@ Rebuild and reinstall to refresh a manual Antigravity copy. Check the existing p
 - Both clients use `~/.gemini`. Antigravity plugins live in `~/.gemini/config/plugins/`; Gemini CLI links have metadata under `~/.gemini/extensions/`. Never clear the shared directory. Check inventories for prior [imports](https://antigravity.google/docs/cli/gcli-migration/), manual installs or untracked links. Setup will not adopt them. Remove an entry through its original client only after verifying ownership. Setup migrates matching old Trove symlinks recorded in `installed-links.tsv`.
 - Without `agy`, the [App and IDE plugin docs](https://antigravity.google/docs/plugins/) describe placing a complete generated package under `.agents/plugins/` in one workspace or `~/.gemini/config/plugins/` globally. [Loose skills](https://antigravity.google/docs/skills/) under `.agents/skills/` have no plugin bootstrap. Test these separately in a clean workspace. Don't copy the staging tree alongside a package. Shared discovery roots can shadow or duplicate skills. Desktop behavior remains [unverified](host-matrix.md#google-verification).
 - For a missing helper, check the loaded skill location, rebuild, refresh the package and check the skill's runtime prerequisites. Resolve relative paths beside the installed `SKILL.md`, not in the working directory. Quote paths with spaces.
-- Trove generates local directories under ignored `output/`. A repository URL, the Claude marketplace and Codex's `.agents/plugins/marketplace.json` cannot deliver them. [Antigravity partner review](https://antigravity.google/docs/build-plugins/) and [Gemini gallery distribution](https://github.com/google-gemini/gemini-cli/blob/v0.74.0/docs/extensions/releasing.md) are separate work. Gemini gallery discovery requires a public repository with the `gemini-cli-extension` topic and a manifest at the repository or release archive root.
+- Trove generates local directories under ignored `output/`. The Claude marketplace and Codex's `.agents/plugins/marketplace.json` cannot deliver them, so the validated Antigravity packages are also committed under `antigravity-plugins/` for GitHub URL installs (see above). Gemini has no equivalent. [Antigravity partner review](https://antigravity.google/docs/build-plugins/) and [Gemini gallery distribution](https://github.com/google-gemini/gemini-cli/blob/v0.74.0/docs/extensions/releasing.md) are separate work. Gemini gallery discovery requires a public repository with the `gemini-cli-extension` topic and a manifest at the repository or release archive root.
 
 ### Claude Code
 

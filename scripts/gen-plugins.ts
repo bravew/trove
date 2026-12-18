@@ -28,6 +28,14 @@ const PLUGINS_DIR = path.join(ROOT, "plugins");
 const DRY_RUN = process.argv.includes("--dry-run");
 
 /**
+ * Tracked mirror of `output/antigravity/plugins`. `agy plugin install` takes a
+ * GitHub subfolder URL but needs a `plugin.json` at the package root, and
+ * `output/` is git-ignored, so the validated packages are also committed here:
+ *   agy plugin install https://github.com/bravew/trove/tree/main/antigravity-plugins/<plugin>
+ */
+const ANTIGRAVITY_PUBLISHED_DIR = "antigravity-plugins";
+
+/**
  * Per-plugin manifest `version` is derived from the marketplace's `VERSION`
  * file rather than the per-plugin `version:` field in `plugin.yaml`. Reasoning:
  *
@@ -765,7 +773,10 @@ if (DRY_RUN) {
     ...perPlugin.filter((entry) => !entry.endsWith("/skills") || entry.includes("/.agents/")),
     ...generatedSkillBundles,
   ];
-  const googlePackageRoots = GOOGLE_HOSTS.map((host) => `output/${host}/plugins`);
+  const googlePackageRoots = [
+    ...GOOGLE_HOSTS.map((host) => `output/${host}/plugins`),
+    ANTIGRAVITY_PUBLISHED_DIR,
+  ];
   const stale = checkGeneratedFreshness({
     root: ROOT,
     scriptPath: import.meta.path,
@@ -820,6 +831,12 @@ for (const host of GOOGLE_HOSTS) {
   const skills = plans.reduce((sum, plan) => sum + plan.skills.length, 0);
   const anchors = plans.filter((plan) => plan.anchor).length;
   console.log(`GENERATED: output/${host}/plugins (${plans.length} package(s), ${skills} skill(s), ${anchors} bootstrap context file(s))`);
+  if (host === "antigravity") {
+    const published = path.join(ROOT, ANTIGRAVITY_PUBLISHED_DIR);
+    fs.rmSync(published, { recursive: true, force: true });
+    fs.cpSync(path.join(ROOT, "output", host, "plugins"), published, { recursive: true });
+    console.log(`PUBLISHED: ${ANTIGRAVITY_PUBLISHED_DIR}/ (install by GitHub URL)`);
+  }
 }
 
 console.log("\n✓ Plugin generation complete.");

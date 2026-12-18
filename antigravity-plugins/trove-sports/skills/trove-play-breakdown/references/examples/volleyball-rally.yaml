@@ -1,0 +1,146 @@
+# Independently invented rally for presentation and timing demonstrations only.
+# This is not an account of a recorded match. Replace every time, position and claim
+# after inspecting the user's footage. No measured tracking data ships with this example.
+# Create and fit ball_recovery, ball_attack and ball_finish before rendering.
+source: match.mp4
+sport: volleyball
+language: en
+theme: broadcast-pro
+delivery: {narration: true, fitted_trails: true}
+voice:
+  provider: edge # On an offline Mac, use say with suitable installed voices.
+  roles:
+    pbp: {voice: en-US-GuyNeural, rate: '+16%', pitch: '+5Hz'}
+    analyst: {voice: en-US-RogerNeural, rate: '+10%', pitch: '+2Hz'}
+teams:
+  home: {name: Pine Falcons, color: '#24583B'}
+  away: {name: Summit Comets, color: '#7045A0'}
+enhance: {upscale: lanczos, interpolate: flow, sharpen: 0.35}
+segments:
+  - id: intro
+    type: title
+    duration: 3
+    title: PLAY BREAKDOWN
+    subtitle: Pine Falcons vs Summit Comets
+  - id: live
+    type: live
+    duration: 39
+    time: [[0, 0], [36, 36], [39, 36]]
+    tag: live
+    calls:
+      - {at: 0.2, role: pbp, text: 'Five serves!'}
+      - {at: 3.5, role: pbp, text: 'Comets return!'}
+      - {at: 6.8, role: pbp, text: 'The pass drifts wide!'}
+      - {at: 9.0, role: pbp, text: 'Eight chases it down!'}
+      - {at: 11.6, role: pbp, text: 'Fourteen sends the free ball.'}
+      - {at: 20.0, role: pbp, text: 'Another exchange! Still going!'}
+      - {at: 28.8, role: pbp, text: 'Falcons pass!'}
+      - {at: 30.1, role: pbp, text: 'Eight sets the pin!'}
+      - {at: 32.4, role: pbp, text: 'Fourteen swings!'}
+      - {at: 34.2, role: pbp, text: 'Long! Point Comets.'}
+
+  - id: early
+    type: breakdown
+    chapter: {title: THE EARLIER RECOVERY}
+    tag: freeze
+    freeze: 6.8
+    view: [[0, [1250, 690, 1.8]], [end, [1300, 700, 2.0]]]
+    vo: {role: analyst, text: 'Begin with the earlier pass. It drifts toward the sideline, and number eight has to chase. That creates pressure, but the point is not over.'}
+    overlays:
+      - {type: ring, at: 0.3, target: [1290, 770], radii: [36, 14], color: highlight}
+      - {type: callout, at: '@sideline', target: [1380, 620], box: [80, 190], text: PASS DRIFTS WIDE, sub: RECOVERABLE, color: secondary}
+  - id: early_flight
+    type: breakdown
+    tag: slomo
+    time: [[0, 8.8], [end, 12.8]]
+    view: [[0, [1330, 670, 1.8]], [end, [960, 540, 1.0]]]
+    vo: {role: analyst, text: 'Eight lifts it back inside. Fourteen uses the third touch to send a free ball across. The recovery succeeds. The rally continues, so this earlier pass does not explain the final loss by itself.'}
+    overlays:
+      - {type: trail, target: ball_recovery, head: false, trail_seconds: 1.0, color: accent}
+      - {type: ring, target: ball_recovery, radii: [28, 28], fill: false, color: highlight}
+      - {type: label, at: '@continues', box: [80, 880], text: RECOVERED - RALLY CONTINUES, color: positive}
+
+  - id: dig
+    type: breakdown
+    chapter: {title: THE FINAL ATTACK}
+    tag: slomo
+    time: [[0, 28.4], [end, 29.5]]
+    view: [[0, [1060, 740, 1.7]]]
+    vo: {role: analyst, text: 'Now the last possession. The first touch reaches the setter in a playable area. This sequence must be judged separately from the earlier recovery.'}
+    overlays:
+      - {type: trail, target: ball_attack, head: false, trail_seconds: 0.6, color: accent}
+      - {type: callout, at: '@first', target: [1110, 660], box: [90, 190], text: TOUCH 1 - PASS, sub: PLAYABLE AREA, color: positive}
+  - id: second
+    type: breakdown
+    tag: freeze
+    freeze: 30.1
+    view: [[0, [820, 580, 1.8]]]
+    vo: {role: analyst, text: 'Second touch, number eight sets toward the outside pin. The ball travels close to the antenna. That leaves the hitter less room to choose a safe direction.'}
+    overlays:
+      - {type: ring, at: 0.2, target: [820, 710], color: secondary}
+      - {type: callout, at: '@Second', target: [810, 470], box: [1200, 180], text: TOUCH 2 - SET, sub: TOWARD THE PIN, color: secondary}
+      - {type: arrow, at: '@antenna', from: [810, 470], to: [580, 410], arc: 100, dashed: true, color: negative}
+  - id: approach
+    type: breakdown
+    tag: slomo
+    time: [[0, 31.0], [end, 32.2]]
+    view: [[0, [650, 630, 1.7]], [end, [610, 570, 2.2]]]
+    vo: {role: analyst, text: 'Fourteen approaches while the set keeps moving toward the sideline. Watch the final steps and the space beside the antenna. The approach offers less margin for an error in direction.'}
+    overlays:
+      - {type: ring, at: '@Fourteen', target: [650, 760], color: highlight}
+      - {type: callout, at: '@space', target: [580, 500], box: [1190, 200], text: LIMITED ROOM AT THE PIN, color: negative}
+  - id: contact
+    type: breakdown
+    chapter: {title: THE THIRD TOUCH}
+    tag: freeze
+    freeze: 32.4
+    enhance: {interpolate: nearest}
+    view: [[0, [610, 500, 2.2]], [end, [610, 490, 2.4]]]
+    vo: {role: analyst, text: 'This is the decisive third touch, the attack. Fourteen contacts above the net near the antenna. Keep the actual contact visible; a drawing cannot prove the exact wrist angle.'}
+    overlays:
+      - {type: ring, at: 0.3, target: ball_finish, radii: [28, 28], fill: false, color: highlight}
+      - {type: callout, at: '@attack', target: [590, 350], box: [1200, 180], text: TOUCH 3 - ATTACK, sub: NEAR THE ANTENNA, color: highlight}
+      - {type: label, at: '@visible', box: [80, 880], text: CONTACT VISIBLE - WRIST ANGLE UNCERTAIN, color: secondary}
+  - id: body
+    type: breakdown
+    tag: slomo
+    time: [[0, 32.0], [end, 32.8]]
+    enhance: {interpolate: nearest}
+    view: [[0, [620, 570, 2.2]], [end, [600, 540, 2.4]]]
+    vo: {role: analyst, text: 'The body carries toward the sideline through the hit. That may make control harder, but this angle alone cannot establish why the hand sent the ball long.'}
+    overlays:
+      - {type: callout, at: '@sideline', target: [620, 600], box: [1200, 690], text: MOMENTUM TOWARD SIDELINE, sub: POSSIBLE CONTRIBUTOR, color: negative}
+  - id: result
+    type: breakdown
+    tag: slomo
+    time: [[0, 32.4], [end, 35.0]]
+    view: [[0, [960, 540, 1.0]], [end, [1170, 380, 1.4]]]
+    vo: {role: analyst, text: 'Follow the flight all the way to the landing. It passes beyond the end line without a visible block touch. The long attack ends this invented point. The earlier wide pass was recovered.'}
+    overlays:
+      - {type: trail, target: ball_finish, head: false, trail_seconds: 1.5, color: accent}
+      - {type: callout, at: '@landing', target: [1240, 460], box: [100, 190], text: BEYOND THE END LINE, color: negative}
+      - {type: label, at: '@ends', box: [80, 880], text: ATTACK LONG - POINT COMETS, color: negative}
+
+  - id: alternative
+    type: diagram
+    chapter: {title: CREATE MORE MARGIN}
+    tag: tactical_view
+    diagram:
+      note: Invented positions and illustrative alternatives, not measured trajectories
+      players:
+        - {label: '8', at: [6.5, 4.3], color: secondary}
+        - {label: '14', at: [8.2, 0.9], color: highlight}
+    vo: {role: analyst, text: 'Two illustrative options. Set a little farther inside the antenna to create hitting space. If the set still drifts wide, use a controlled shot into the court rather than forcing the full swing. Test those choices against the real footage.'}
+    overlays:
+      - {type: arrow, at: '@inside', from: [6.5, 4.3], to: [8.0, 2.0], arc: 100, dashed: true, color: positive}
+      - {type: label, at: '@space', box: [100, 810], text: SET INSIDE THE ANTENNA, color: positive}
+      - {type: arrow, at: '@controlled', from: [8.2, 0.9], to: [13.0, 3.5], arc: 150, dashed: true, color: positive}
+      - {type: label, at: '@court', box: [1120, 760], text: CONTROLLED SHOT INTO COURT, color: positive}
+  - id: keys
+    type: keys
+    title: KEYS TO THE PLAY
+    items:
+      - {title: SEPARATE RECOVERY FROM RESULT, text: Review through the final landing.}
+      - {title: GIVE THE HITTER SPACE, text: Keep the set inside the antenna.}
+      - {title: CHOOSE A SHOT WITH MARGIN, text: Control a difficult ball into the court.}
+    vo: 'Three cues. Separate the earlier recovery from the final result. Give the hitter space. Choose a shot with margin.'
