@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.18.2] - 2026-12-18
+
+### What's Changed
+* feat(antigravity): install packages from a GitHub URL by @bravew in https://github.com/bravew/trove/pull/105
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.18.1...v2026.12.18.2
+
 ## [2026.12.18.1] - 2026-12-18
 
 ### What's Changed
