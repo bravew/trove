@@ -110,12 +110,14 @@ test("bootstrap resources resolve from each context without exposing a second sk
   }
 });
 
-test("executable helpers retain all execute bits under umask 077", () => {
+test("package files retain their recorded permissions under umask 077", () => {
   const previous = process.umask(0o077);
   try {
     for (const host of GOOGLE_HOSTS) {
       buildGooglePackages(root, host);
-      expect(fs.statSync(join(root, `output/${host}/plugins/trove-demo/skills/trove-demo`, helper)).mode & 0o111).toBe(0o111);
+      const dir = join(root, `output/${host}/plugins/trove-demo`);
+      expect(fs.statSync(join(dir, "skills/trove-demo", helper)).mode & 0o777).toBe(0o755);
+      expect(fs.statSync(join(dir, "routing.md")).mode & 0o777).toBe(0o644);
     }
   } finally {
     process.umask(previous);

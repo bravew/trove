@@ -240,7 +240,7 @@ export function buildGooglePackages(root: string, host: GoogleHost): PackagePlan
       const dest = path.join(next, file);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, bytes, { mode });
-      if (mode & 0o111) fs.chmodSync(dest, mode);
+      fs.chmodSync(dest, mode);
     }
     checkTree(next, files);
     if (fs.existsSync(packages)) {
