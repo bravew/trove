@@ -1,0 +1,17 @@
+[project]
+name = "layer-speech-detector"
+version = "1.0.0"
+requires-python = "==3.12.*"
+dependencies = ["silero-vad==6.3", "torch==2.11.0", "numpy==2.5.5"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'", "sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[tool.uv.sources]
+torch = [{ index = "torch-cpu", marker = "sys_platform != 'darwin'" }]
+
+[[tool.uv.index]]
+name = "torch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

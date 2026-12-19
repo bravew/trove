@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "heightRatio": 0.075,
+  "weight": 800,
+  "fill": "#fff7d8",
+  "tracking": 4,
+  "perspective": 1100,
+  "turn": -16,
+  "stagger": 0.45,
+  "sheen": true,
+  "exitFrames": 10,
+  "badge": {
+    "fill": "#160f05d9",
+    "edge": "#ffc861",
+    "edgeWidth": 3,
+    "glow": 34,
+    "radius": 0.32,
+    "padding": 0.42
+  }
+}

@@ -402,7 +402,8 @@
         "trove-video-edit",
         "trove-video-mapview",
         "trove-voice-dub",
-        "trove-food-video"
+        "trove-food-video",
+        "trove-layer-behind-subject"
       ],
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media"
@@ -470,6 +471,7 @@
         "trove-diagram-design",
         "trove-ffmpeg",
         "trove-json-canvas",
+        "trove-layer-behind-subject",
         "trove-product-video",
         "trove-shot-recipes",
         "trove-take-cut",
@@ -993,6 +995,23 @@
         "agents",
         "antigravity",
         "gemini",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-layer-behind-subject",
+      "plugin": "trove-media",
+      "categoryId": "designs-media",
+      "categoryLabel": "Designs & media",
+      "description": "Place a title, logo, graphic, Lottie, B-roll clip or trusted React/GSAP/Three animation behind a moving person, object or rigid scenery in a local video, so the subject passes in front of it. Finds the occluder only inside the requested time window (automatic foreground, a prompted subject, or a traced roofline tracked through a camera pan), renders a transparent Remotion layer, composites in the source's native bit depth and HDR transfer, and re-encodes only the GOPs around the effect. Mixes an optional timed music bed or synthesized whoosh and impact cues with speech ducking. Not for captions or overlays drawn on top of everything, background replacement, green-screen keying or B-roll search.",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "antigravity",
+        "gemini",
+        "opencode",
         "copilot"
       ]
     },

@@ -44,6 +44,9 @@ skills:
   - path: ./skills/trove-food-video
     platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: food
+  - path: ./skills/trove-layer-behind-subject
+    platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
+    category: designs-media
 
 platforms:
   claude:

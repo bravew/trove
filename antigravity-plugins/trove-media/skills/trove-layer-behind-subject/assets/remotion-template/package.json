@@ -1,0 +1,26 @@
+{
+  "name": "transparent-layer",
+  "private": true,
+  "version": "0.0.0",
+  "engines": {"node": "24.x"},
+  "dependencies": {
+    "@react-three/fiber": "9.5.0",
+    "@remotion/cli": "4.0.542",
+    "@remotion/fonts": "4.0.542",
+    "@remotion/gsap": "4.0.542",
+    "@remotion/lottie": "4.0.542",
+    "@remotion/three": "4.0.542",
+    "gsap": "3.14.2",
+    "lottie-web": "5.13.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "remotion": "4.0.542",
+    "three": "0.182.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@types/three": "0.182.0",
+    "typescript": "5.9.3"
+  }
+}

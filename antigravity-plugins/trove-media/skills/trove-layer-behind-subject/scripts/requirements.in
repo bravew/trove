@@ -1,0 +1,7 @@
+# CPython 3.12: uv pip compile --python-version 3.12 --universal --generate-hashes --no-header requirements.in -o requirements.txt
+numpy==2.5.5
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+jsonschema==4.26.0
+rembg[cpu]==2.0.93
+onnxruntime==1.32.0

@@ -86,6 +86,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 | trove-diagram-design | trove-design |
 | trove-ffmpeg | trove-media |
 | trove-json-canvas | trove-doc |
+| trove-layer-behind-subject | trove-media |
 | trove-product-video | trove-media |
 | trove-shot-recipes | trove-media |
 | trove-take-cut | trove-media |
