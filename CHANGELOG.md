@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.19] - 2026-12-19
+
+### What's Changed
+* feat(media): add trove-layer-behind-subject by @bravew in https://github.com/bravew/trove/pull/123
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.18.2...v2026.12.19
+
 ## [2026.12.18.2] - 2026-12-18
 
 ### What's Changed

@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-dev",
-  "version": "2026.12.18.2",
+  "version": "2026.12.19",
   "description": "Developer skills: coding patterns, code review, git workflow, debugging",
   "logo": "assets/logo.svg"
 }

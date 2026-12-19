@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-doc",
-  "version": "2026.12.18.2",
+  "version": "2026.12.19",
   "description": "Obsidian notes, Bases, JSON Canvas, vault operations, and web clipping",
   "logo": "assets/logo.svg"
 }
