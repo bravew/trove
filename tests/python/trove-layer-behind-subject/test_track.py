@@ -42,7 +42,7 @@ class SceneTrackTest(unittest.TestCase):
         self.contour.write_text(json.dumps(dict(vertices=POLYGON,side='inside')))
         self.clock = Schedule(Fraction(30),60,91,tuple(range(240)),False)
         self.a = Namespace(occluder=self.contour,reference_time=None,homography=False,project=self.path,
-                           backend='track',lock_to_scene=False,point=None,box=None,erode=0,feather=0.)
+                           backend='track',lock_to_scene=False,point=None,box=None,erode=0,feather=0.,fill_below=False)
 
     def stage(self, name: str) -> Path:
         folder = self.path/name
@@ -133,5 +133,14 @@ class SceneTrackTest(unittest.TestCase):
         self.assertTrue(second['cacheHit'])
         self.assertEqual(sorted(p.name for p in (runs[1]/'matte').iterdir()),['000012.png','000015.png','000018.png'])
         self.assertIn('transforms',json.loads((runs[1]/'track.json').read_text()))
+        # Filling below the roofline is an edge refinement: no new tracking, a new refined entry.
+        self.a.fill_below = True
+        filled = fg.extract(self.a,info,self.clock,self.stage('fill'),slots,reader())
+        self.assertTrue(filled['cacheHit'])
+        self.assertFalse(filled['refinedHit'])
+        matte = cache.read(self.path/'fill'/'matte'/'000015.png')
+        self.assertEqual(matte[fixtures.H-1,150],1.0)
+        self.assertEqual(matte[20,150],0.0)
+        self.a.fill_below = False
         self.contour.write_text(json.dumps(dict(vertices=POLYGON[:-1],side='inside')))
         self.assertFalse(fg.extract(self.a,info,self.clock,self.stage('r2'),slots,reader())['cacheHit'])

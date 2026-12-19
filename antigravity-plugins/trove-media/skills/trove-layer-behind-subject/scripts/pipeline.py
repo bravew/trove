@@ -56,8 +56,11 @@ def execute(a: Namespace, run: Path) -> dict:
     with stage(run,'render'):
         warnings=render_layer.render(a,info,clock,run,slots)
     with stage(run,'composite'):
-        composite.compose(a,info,clock,run,slots,plate.match)
+        warnings+=composite.compose(a,info,clock,run,slots,plate.match)
     summary=dict(inferences=len(matte['calls']),cacheHit=matte['cacheHit'],warnings=matte['warnings']+warnings)
+    tracking=qa.tracking(run)
+    if tracking:
+        summary['tracking']=tracking
     if a.preview_frames:
         with stage(run,'preview'):
             preview=qa.preview(info,clock,run,slots)
@@ -89,7 +92,8 @@ def execute(a: Namespace, run: Path) -> dict:
             raise RuntimeError('input changed during render; retry with an immutable source')
         deliver(a,run,candidate,report)
     return dict(summary,output=str(a.output),report=str(run/'qa/report.json'),mode=encoding['mode'],
-                reason=encoding['reason'],technical='pass',visual='unchecked',listening='unchecked',hdr='unchecked')
+                reason=encoding['reason'],sampleEntry=report['video']['codec_tag_string'],
+                lufs=sound['lufs'],peak=sound['peak'],technical='pass',visual='unchecked',listening='unchecked',hdr='unchecked')
 
 
 if __name__=='__main__':

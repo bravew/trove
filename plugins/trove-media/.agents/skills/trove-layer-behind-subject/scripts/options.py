@@ -7,7 +7,7 @@ import re
 from fractions import Fraction as F
 from pathlib import Path
 
-from timeline import Schedule, seconds
+from timeline import Schedule, preview_points, seconds
 
 
 def number(value: str) -> float:
@@ -34,6 +34,10 @@ def rate(value: str) -> F:
     return F(value)
 
 
+def frame_list(value: str) -> tuple[int, ...] | str:
+    return value if value == 'auto' else tuple(map(int, value.split(',')))
+
+
 def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Namespace:
     p = argparse.ArgumentParser(allow_abbrev=False, description='Place one local layer behind a moving subject. Times are inclusive.')
     mode = p.add_mutually_exclusive_group()
@@ -42,6 +46,8 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
     p.add_argument('--project', type=local, required=True)
     for name in ('input', 'output', 'style', 'occluder', 'audio-path', 'bed-gain-keys'):
         p.add_argument('--'+name, type=local)
+    p.add_argument('--holdout', type=local, help='extra foreground: polygon JSON or mask PNG (follows a scene track) or a folder of per-frame PNGs')
+    p.add_argument('--fill-below', action='store_true', help='track only: everything under the traced roofline is foreground')
     for name in ('start-time', 'end-time', 'reference-time', 'audio-start', 'audio-trim', 'fade-in', 'fade-out'):
         p.add_argument('--'+name, type=seconds)
     p.add_argument('--normalize-fps', type=rate)
@@ -68,7 +74,7 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--encode', choices=['smart', 'full'], default='smart')
     p.add_argument('--qa-frames', type=int, choices=(3, 4, 5), default=5)
-    p.add_argument('--preview-frames', type=lambda v: tuple(map(int, v.split(','))))
+    p.add_argument('--preview-frames', type=frame_list, help="comma-separated absolute frames, or 'auto' for entrance, settle and exit")
     a = p.parse_args(argv)
     root = Path(__file__).resolve().parents[1]
     if a.project.is_relative_to(root) or (a.project.exists() and not a.project.is_dir()):
@@ -89,6 +95,8 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
         p.error('expected X,Y or ordered X1,Y1,X2,Y2')
     if (a.backend == 'track') != bool(a.occluder):
         p.error('only track requires --occluder')
+    if a.fill_below and a.backend != 'track':
+        p.error('--fill-below applies to a traced --occluder (track backend)')
     if (a.homography or a.reference_time is not None) and not (a.lock_to_scene or a.backend == 'track'):
         p.error('reference and homography require scene tracking')
     if a.reference_time is not None and not a.start_time <= a.reference_time <= a.end_time:
@@ -111,6 +119,8 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
 
 
 def validate(a: argparse.Namespace, info: dict, clock: Schedule) -> None:
+    if a.preview_frames == 'auto':
+        a.preview_frames = tuple(preview_points(clock, a.reference_time))
     if a.preview_frames and (len(set(a.preview_frames)) != len(a.preview_frames) or not set(a.preview_frames).issubset(clock.active)):
         raise ValueError('preview frames must be distinct absolute frames inside the window')
     if any(not 0 <= n < (info['width'], info['height'])[i % 2] for i,n in enumerate(a.point or a.box or ())):

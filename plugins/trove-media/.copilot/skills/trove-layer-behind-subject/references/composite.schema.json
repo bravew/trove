@@ -11,6 +11,14 @@
         "type": "integer",
         "minimum": 0
       }
+    },
+    "spill": {
+      "description": "Output frames where the layer showed below a traced occluder (track backend without --fill-below).",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
     }
   },
   "required": [

@@ -7,7 +7,16 @@ criteria:
     description: "Picks the backend that fits the occluder: rembg for one obvious foreground subject, sam2 with one --point or --box on the first active frame when several people or objects compete, track with a traced polygon or mask and a --reference-time for rigid rooftops or skylines. Uses --lock-to-scene when the camera moves and the layer should stay attached to scenery. Confirms the choice with the user when the subject is ambiguous."
   previews_before_full_render:
     weight: 3
-    description: "Renders --preview-frames inside the window first and opens the stills and edge crops before the full encode. When the matte or placement is wrong, names the first failing frame and changes one thing (prompt, contour, feather, erode, position or timing), then previews again. Repositioning or restyling reuses cached mattes rather than starting a new job."
+    description: "Renders --preview-frames inside the window first (explicit frames, or auto for entrance, reference and exit) and opens the stills and edge crops before the full encode. When the matte or placement is wrong, names the first failing frame and changes one thing (prompt, contour, feather, erode, position or timing), then previews again. Repositioning or restyling reuses cached mattes rather than starting a new job."
+  guards_thin_detail_and_spill:
+    weight: 2
+    description: "Treats the thin-detail warning (mast, antenna, cable, fingers missing in listed frames; reported on renders, since sparse previews lack neighbours) and the spill warning (layer visible below a traced occluder) as blockers, even after a technical pass. Previews a frame from each listed run at 100%, then adds --holdout (a polygon that follows the scene track for fixed scenery, or a folder of per-frame PNGs for a moving subject) or switches to sam2 for thin detail, and adds --fill-below, raises the layer or retraces the contour to the frame edge for spill. Renders again to a new name and confirms the warning is gone."
+  delivers_playable_native_format:
+    weight: 2
+    description: "Keeps the source codec, bit depth, HDR transfer and frame rate, and confirms that an HEVC delivery is tagged hvc1 (the qa report's sampleEntry) so QuickTime and Apple devices play it. Treats a smart-render fallback to a full encode as expected when parameter sets differ, and never hand-remuxes an hev1 file to look compatible. When the user reports a playback failure, checks the tag and the report rather than guessing."
+  builds_title_and_sound_from_presets:
+    weight: 1
+    description: "For a giant borderless title or a glowing tilted badge, starts from assets/styles/giant-title.json or glow-badge.json and adjusts heightRatio, maxWidthRatio or badge fields instead of hand-tuning pixel sizes. For sound effects, writes a cue sheet with scripts/sfx.py into JOB, aligns whoosh and impact to the reveal, and mixes it through --audio-path and --audio-start so the true-peak gate still applies."
   respects_trust_and_setup_boundaries:
     weight: 2
     description: "Runs --setup only once per project and only after the user accepts the downloads and the separate Remotion license notice. Uses --doctor to diagnose and never installs outside the job. Passes --trust-custom-layer only after reading the TSX and getting the user's approval, and says it runs as arbitrary code. Never puts job media, weights or renders inside the skill directory."

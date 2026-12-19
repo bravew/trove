@@ -57,6 +57,73 @@ def refine(mask: np.ndarray, erode: int, feather: float) -> np.ndarray:
     return mask.clip(0,1)
 
 
+def fill_below(mask: np.ndarray) -> np.ndarray:
+    """Make every pixel under the traced edge foreground, keeping the soft top edge."""
+    solid = mask >= 0.5
+    top = np.where(solid.any(axis=0), solid.argmax(axis=0), mask.shape[0])
+    below = np.arange(mask.shape[0])[:, None] > top
+    return np.maximum(mask, below.astype(mask.dtype))
+
+
+TILE = 64
+THIN_MIN = 48
+
+
+def _thin(mask: np.ndarray) -> np.ndarray:
+    """Per-tile area of structures narrower than about 0.3% of the short side (masts, cables, fingers)."""
+    solid = (mask >= 0.5).astype(np.uint8)
+    width = 2 * max(3, round(min(mask.shape) / 360)) + 1
+    opened = cv2.morphologyEx(solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (width, width)))
+    thin = (solid - opened).astype(np.float32)
+    h, w = mask.shape
+    rows, cols = -(-h // TILE), -(-w // TILE)
+    padded = np.zeros((rows * TILE, cols * TILE), np.float32)
+    padded[:h, :w] = thin
+    return padded.reshape(rows, TILE, cols, TILE).sum(axis=(1, 3))
+
+
+WINDOW = 15
+
+
+def _dropouts(raw: Path, indices: list[int]) -> list[int]:
+    """Frames where thin detail that persists in nearby frames mostly vanishes.
+
+    Mattes drop a mast or antenna for runs of several frames, not just one, so compare each
+    frame with the median of up to WINDOW source frames either side."""
+    tiles = np.stack([_thin(cache.read(raw/f'{i:06d}.png')) for i in indices])
+    found = []
+    for k, i in enumerate(indices):
+        near = [j for j, other in enumerate(indices) if j != k and abs(other - i) <= WINDOW]
+        if len(near) < 4:
+            continue  # sparse preview: too few nearby frames to judge
+        steady = np.median(tiles[near], axis=0)
+        # Allow a tile of motion: the detail may sit in a neighbouring tile this frame.
+        current = cv2.dilate(tiles[k], np.ones((3, 3), np.uint8))
+        if ((steady >= THIN_MIN) & (current < 0.5 * steady)).any():
+            found.append(i)
+    return found
+
+
+def spans(frames: list[int]) -> str:
+    runs: list[list[int]] = []
+    for f in frames:
+        if runs and f == runs[-1][1] + 1:
+            runs[-1][1] = f
+        else:
+            runs.append([f, f])
+    return ', '.join(str(a) if a == b else f'{a}-{b}' for a, b in runs)
+
+
+def assess(raw: Path, indices: list[int], prompted: bool, *, rigid: bool = False) -> list[str]:
+    warnings = _assess_area(raw, indices, prompted)
+    if not rigid:
+        dropped = _dropouts(raw, indices)
+        if dropped:
+            warnings.append(f'frames {spans(dropped)}: thin detail missing from the matte (mast, antenna, cable, fingers); '
+                            'review every listed frame at 100% and add --holdout or switch to sam2')
+    return warnings
+
+
 def checked(reader: RGBReader, indices: list[int], shape: tuple[int,int]) -> Iterator[tuple[int, np.ndarray]]:
     seen = 0
     for i,rgb in reader(indices):
@@ -68,7 +135,7 @@ def checked(reader: RGBReader, indices: list[int], shape: tuple[int,int]) -> Ite
         raise ValueError('missing source frames for matte extraction')
 
 
-def assess(raw: Path, indices: list[int], prompted: bool) -> list[str]:
+def _assess_area(raw: Path, indices: list[int], prompted: bool) -> list[str]:
     warnings = []
     previous = None
     absent = False
@@ -119,7 +186,9 @@ def extract(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[in
     if a.backend == 'track':
         model.update(contour=cache.digest(a.occluder),reference=str(a.reference_time),homography=a.homography,tracker=2)
     raw_key = cache.key(dict(identity, model=model))
-    refined_key = cache.key(dict(raw=raw_key,erode=a.erode,feather=a.feather,revision=1))
+    below = a.fill_below
+    edge = dict(raw=raw_key,erode=a.erode,feather=a.feather,revision=1)
+    refined_key = cache.key(dict(edge,fillBelow=True) if below else edge)
     calls: list[int] = []
 
     def build(stage: Path) -> None:
@@ -141,7 +210,7 @@ def extract(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[in
     if a.backend == 'track':
         expected |= {'track.json','reference.png','edge.png'}
     raw, hit = cache.entry(a.project,'raw',raw_key,expected,build)
-    warnings = assess(raw, indices, a.backend == 'sam2')
+    warnings = assess(raw, indices, a.backend == 'sam2', rigid=a.backend == 'track')
     if a.backend == 'track':
         for name in ('track.json','reference.png','edge.png'):
             shutil.copyfile(raw/name,run/name)
@@ -155,6 +224,8 @@ def extract(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[in
     def refine_all(stage: Path) -> None:
         for i in slots:
             source = cache.read(raw/f'{clock.indices[i]:06d}.png')
+            if below:
+                source = fill_below(source)
             cache.write(stage/f'{i-clock.first:06d}.png',refine(source,a.erode,a.feather),shape)
 
     refined, edge_hit = cache.entry(a.project,'refined',refined_key,{f'{i-clock.first:06d}.png' for i in slots},refine_all)

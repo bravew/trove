@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]/'skills/media/trove-layer-behind-subj
 sys.path.insert(0,str(ROOT/'scripts'))
 import options
 from probe import cadence, native, probe, select
-from timeline import schedule, seconds
+from timeline import preview_points, reference, schedule, seconds
 
 try:
     from jsonschema import Draft202012Validator
@@ -57,6 +57,32 @@ class Timing(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 options.parse(args+extra)
 
+    def test_auto_preview_covers_entrance_settle_and_exit(self) -> None:
+        clock = schedule(info(),F(2),F(6))
+        points = preview_points(clock,None)
+        self.assertEqual(points,sorted(set(points)))
+        self.assertTrue(set(points).issubset(clock.active))
+        self.assertEqual(len(points),5)
+        # The settled frame is the scene-lock reference, so the preview can track from it.
+        self.assertIn(reference(clock,None),points)
+        locked = preview_points(clock,F(5))
+        self.assertIn(reference(clock,F(5)),locked)
+        self.assertEqual(reference(clock,F(5)),150)
+        short = schedule(info(),F(2),F(2.04))
+        self.assertEqual(preview_points(short,None),list(short.active))
+
+    def test_skyline_flags(self) -> None:
+        base = ['--project','job','--input','file.mov','--start-time','0','--end-time','2','--text','Hi']
+        track = base+['--backend','track','--occluder','roofs.json']
+        a = options.parse(track+['--fill-below','--holdout','mast.json','--preview-frames','auto'])
+        self.assertTrue(a.fill_below)
+        self.assertEqual(a.preview_frames,'auto')
+        self.assertEqual(a.holdout.name,'mast.json')
+        self.assertFalse(options.parse(base).fill_below)
+        for extra in [['--fill-below'],['--preview-frames','auto,3']]:
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                options.parse(base+extra)
+
     def test_real_probe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source=fixtures.make(Path(tmp)/'source.mp4','30000/1001')
@@ -71,13 +97,18 @@ class Timing(unittest.TestCase):
     def test_contracts(self) -> None:
         state=dict(state='unchecked',reason=None,evidence=[],reviewer=None)
         props=dict(canvas=dict(width=1920,height=1080,fpsNum=30,fpsDen=1),window=dict(startFrame=60,windowFrames=61),middle=dict(kind='text',text='ARRIVE',animation='slide-up',x=960,y=420,scale=1,rotation=0))
-        samples=dict(probe=dict(info(),width=320,height=180,sha256='a'*64,rotation=0,depth=8,chroma='420',keys=[0],smartReason=None),schedule=schedule(info(),F(2),F(4)).manifest(info()),props=props,style={},track=dict(transforms={}),matte=dict(calls=[],warnings=[],cacheHit=True),composite=dict(slots=[0]),encode=dict(mode='full',first=0,stop=2,reason=None),audio=dict(mode='none',offset=None,peak=None,lufs=None),report=dict.fromkeys(['technical','visual','listening','hdr'],state))
+        samples=dict(probe=dict(info(),width=320,height=180,sha256='a'*64,rotation=0,depth=8,chroma='420',keys=[0],smartReason=None),schedule=schedule(info(),F(2),F(4)).manifest(info()),props=props,style={},track=dict(transforms={}),matte=dict(calls=[],warnings=[],cacheHit=True),composite=dict(slots=[0],spill=[12]),encode=dict(mode='full',first=0,stop=2,reason=None),audio=dict(mode='none',offset=None,peak=None,lufs=None),report=dict(dict.fromkeys(['technical','visual','listening','hdr'],state),tracking=dict(reference=90,frames=61,worstMeanErrorPx=0.412,worstMaxLocalPx=1.9,minInliers=140,budgetPx=dict(meanError=2.0,maxLocal=4.0))))
         for name,sample in samples.items():
             schema=json.loads((ROOT/'references'/f'{name}.schema.json').read_text())
             Draft202012Validator.check_schema(schema)
             validator=Draft202012Validator(schema)
             validator.validate(dict(sample,schemaVersion=2))
             self.assertFalse(validator.is_valid(dict(sample,schemaVersion=3)))
+            if name=='report':
+                partial={k:v for k,v in sample['tracking'].items() if k!='budgetPx'}
+                self.assertFalse(validator.is_valid(dict(sample,schemaVersion=2,tracking=partial)))
+            if name=='composite':
+                self.assertFalse(validator.is_valid(dict(sample,schemaVersion=2,spill=[-1])))
             if name=='props':
                 for path in ('../a.png','/file.png','https://bad/a.png','C:\\a.png'):
                     self.assertFalse(validator.is_valid(dict(sample,schemaVersion=2,middle=dict(props['middle'],kind='image',src=path))))

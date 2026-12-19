@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import track
 from colorspace import blend, size, upright
 from probe import probe
 from timeline import Schedule
@@ -66,8 +67,41 @@ def warp(rgba: np.ndarray, matrix: list) -> np.ndarray:
     return np.rint(image).clip(0,255).astype(np.uint8)
 
 
-def compose(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[int], match: Callable) -> None:
-    transforms = json.loads((run/'track.json').read_text())['transforms'] if a.lock_to_scene else {}
+def spill(alpha: np.ndarray, matte: np.ndarray) -> int:
+    """Visible layer pixels under the top edge of a traced occluder (over river, street or lower floors)."""
+    solid = matte >= 0.5
+    top = np.where(solid.any(axis=0), solid.argmax(axis=0), matte.shape[0])
+    below = np.arange(matte.shape[0])[:,None] > top
+    return int(np.count_nonzero(below & (alpha*(1-matte) > 0.5)))
+
+
+class Holdout:
+    """Extra foreground for detail the matte misses. A polygon or mask is drawn on the reference
+    frame and follows the scene track; a folder holds one upright PNG per absolute frame."""
+
+    def __init__(self, path: Path, shape: tuple[int,int]) -> None:
+        self.path, self.shape = path, shape
+        self.reference = None if path.is_dir() else track.reference_mask(path,shape)
+
+    def at(self, frame: int, transform: list | None = None) -> np.ndarray:
+        if self.reference is not None:
+            if transform is None:
+                return self.reference
+            matrix = np.asarray(transform,dtype=np.float64)
+            return cv2.warpPerspective(self.reference,matrix,self.shape[::-1],flags=cv2.INTER_LINEAR)
+        file = self.path/f'{frame:06d}.png'
+        image = cv2.imread(str(file),cv2.IMREAD_UNCHANGED) if file.is_file() else None
+        if image is None or image.shape!=self.shape or image.dtype not in (np.uint8,np.uint16):
+            raise ValueError(f'missing or invalid holdout frame {frame}: expected an upright 8/16-bit grayscale PNG')
+        return image.astype(np.float32)/np.iinfo(image.dtype).max
+
+
+def compose(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[int], match: Callable) -> list[str]:
+    scene = run/'track.json'
+    transforms = json.loads(scene.read_text())['transforms'] if scene.exists() else {}
+    hold = Holdout(a.holdout,(info['height'],info['width'])) if a.holdout else None
+    check_spill = a.backend=='track' and not a.fill_below
+    spilled = []
     out = run/'composite'
     out.mkdir()
     for i,raw in frames(a.input,info,clock,slots):
@@ -79,12 +113,24 @@ def compose(a: Namespace, info: dict, clock: Schedule, run: Path, slots: list[in
         if mask is None or mask.dtype!=np.uint16 or mask.ndim!=2 or image is None or image.shape!=(*mask.shape,4):
             raise ValueError(f'bad matte or transparent frame at {i}')
         matte = mask.astype(np.float32)/65535
+        if hold is not None:
+            matte = np.maximum(matte,hold.at(i,transforms.get(str(i))))
         rgba = cv2.cvtColor(image,cv2.COLOR_BGRA2RGBA)
         if a.lock_to_scene:
             rgba = warp(rgba,transforms[str(i)])
+        if check_spill:
+            alpha = rgba[:,:,3].astype(np.float32)/255
+            leaked = spill(alpha,matte)
+            if leaked >= max(64,0.002*np.count_nonzero(alpha>0.5)):
+                spilled.append(i)
         rgba = match(rgba,upright(raw,info),matte,a,i)
         (out/f'{i:06d}.yuv').write_bytes(blend(raw,info,rgba,matte,a.shadow))
-    (run/'composite.json').write_text(json.dumps(dict(schemaVersion=2,slots=slots)))
+    (run/'composite.json').write_text(json.dumps(dict(schemaVersion=2,slots=slots,spill=spilled)))
+    if not spilled:
+        return []
+    listed = ', '.join(map(str,spilled[:10]))+(' …' if len(spilled)>10 else '')
+    return [f'frame {listed}: layer shows below the traced occluder; add --fill-below, raise the layer, '
+            'or retrace the contour down to the frame edge']
 
 
 def hdr_params(info: dict) -> list[str]:
@@ -109,6 +155,9 @@ def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> li
                'Main 10':'main10','High 10':'high10','High 4:2:2':'high422','High 4:4:4 Predictive':'high444'}.get(v.get('profile'))
     args = ['-color_range',v['color_range'],'-colorspace',v['color_space'],'-color_primaries',v['color_primaries'],
             '-color_trc',v['color_transfer'],'-pix_fmt',v['pix_fmt']]
+    if hevc:
+        # A fresh encode has one decoder configuration; never just retag a mixed splice.
+        args += ['-tag:v', 'hvc1']
     if v.get('chroma_location'):
         args += ['-chroma_sample_location',v['chroma_location']]
     if profile and v['codec_name'] in ('h264','hevc'):
@@ -178,7 +227,10 @@ def encode(a: Namespace, info: dict, clock: Schedule, run: Path, first: int, sto
                     subprocess.run(['ffmpeg','-v','error','-nostdin','-n','-display_rotation',str(info['rotation']),'-i',str(encoded),'-c','copy',str(path)],check=True)
                 else:
                     encoded.rename(path)
-                return dict(encoder=args[args.index('-c:v')+1],fallback=None if hw else fallback)
+                details = dict(encoder=args[args.index('-c:v')+1], fallback=None if hw else fallback)
+                if v['codec_name'] == 'hevc':
+                    details['sampleEntry'] = 'hvc1'
+                return details
             except (BrokenPipeError,RuntimeError,ValueError) as exc:
                 if not hw:
                     raise

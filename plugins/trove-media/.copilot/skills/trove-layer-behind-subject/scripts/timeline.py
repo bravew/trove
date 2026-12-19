@@ -43,6 +43,21 @@ class Schedule:
                     repeated=[i for i in range(1, len(self.indices)) if self.indices[i-1] == self.indices[i]])
 
 
+def reference(clock: Schedule, time: F | None) -> int:
+    """The scene-lock reference slot: the requested time, else the middle of the window."""
+    if time is None:
+        return (clock.first + clock.stop) // 2
+    return min(clock.active, key=lambda i: abs(F(i) / clock.fps - time))
+
+
+def preview_points(clock: Schedule, time: F | None) -> list[int]:
+    """Mid-entrance, entrance settled, the reference, exit start and mid-exit."""
+    last = clock.stop - 1
+    span = last - clock.first
+    points = {clock.first + round(span * f) for f in (0.08, 0.25, 0.75, 0.92)} | {reference(clock, time)}
+    return sorted(points)
+
+
 def schedule(probe: dict, start: F, end: F, target: F | None = None) -> Schedule:
     duration = F(probe['duration'])
     if not 0 <= start <= end <= duration:

@@ -5,7 +5,6 @@ import json
 import tempfile
 from argparse import Namespace
 from collections.abc import Callable, Iterable
-from fractions import Fraction
 from pathlib import Path
 
 import cv2
@@ -13,6 +12,7 @@ import numpy as np
 
 import mask_cache as cache
 from timeline import Schedule
+from timeline import reference as reference_slot
 
 MIN_INLIERS = 10
 MAX_LOCAL = 4.0
@@ -144,10 +144,7 @@ def warp(mask: np.ndarray, matrix: np.ndarray, offsets: np.ndarray) -> np.ndarra
 def render(a: Namespace, clock: Schedule, slots: list[int], shape: tuple[int,int],
            get_rgb: Callable[[list[int]],Iterable[tuple[int,np.ndarray]]], stage: Path,
            foreground: Path | None = None) -> None:
-    if a.reference_time is None:
-        ref = (clock.first+clock.stop)//2
-    else:
-        ref = min(clock.active,key=lambda i:abs(Fraction(i,1)/clock.fps-a.reference_time))
+    ref = reference_slot(clock,a.reference_time)
     if foreground is not None and ref not in slots:
         raise ValueError(f'include reference frame {ref} in the scene-lock preview')
     ref_id = clock.indices[ref]

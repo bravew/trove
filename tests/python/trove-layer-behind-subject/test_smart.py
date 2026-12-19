@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from unittest.mock import patch
 import fixtures
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'skills/media/trove-layer-behind-subject/scripts'))
+import audio
 import composite
 import smart_render as smart
 from probe import inspect, probe
@@ -96,7 +98,31 @@ class Splice(unittest.TestCase):
         self.check_splice()
         self.args.encode = 'full'
         self.assertEqual(self.render('full')['mode'], 'full')
-        self.assertEqual(probe(self.root/'full/video.mp4')['video']['color_transfer'], 'arib-std-b67')
+        video = probe(self.root/'full/video.mp4')['video']
+        self.assertEqual(video['color_transfer'], 'arib-std-b67')
+        self.assertEqual(video['codec_tag_string'], 'hvc1')
+
+    def test_hevc_incompatible_parameters_fall_back_before_mux(self) -> None:
+        self.prepare(fixtures.make(self.root/'source.mp4', hdr='arib-std-b67'))
+        with patch.object(smart, '_parameters', side_effect=[b'camera', b'encoder']):
+            report = self.render('fallback')
+        self.assertEqual(report['mode'], 'full')
+        self.assertIn('hvc1', report['reason'])
+        self.assertEqual(report['sampleEntry'], 'hvc1')
+        self.assertFalse((self.root/'fallback/prefix.ts').exists())
+        self.assertEqual(probe(self.root/'fallback/video.mp4')['video']['codec_tag_string'], 'hvc1')
+
+    @unittest.skipUnless(sys.platform == 'darwin' and os.getenv('LAYER_APPLE') == '1', 'opt-in AVFoundation')
+    def test_apple_decodes_final_mux(self) -> None:
+        self.prepare(fixtures.make(self.root/'camera.mp4', hdr='arib-std-b67'))
+        self.args.audio_path = None
+        for mode in ('smart', 'full'):
+            self.args.encode = mode
+            self.assertEqual(self.render(mode)['mode'], mode)
+            run = self.root/mode
+            movie = run/'delivery.mp4'
+            audio.mux(self.args, self.info, self.clock, run, run/'video.mp4', movie)
+            subprocess.run(['swift', str(Path(__file__).with_name('playback.swift')), str(movie), '240'], check=True)
 
     def test_hevc_main(self) -> None:
         self.check_hevc_main('')

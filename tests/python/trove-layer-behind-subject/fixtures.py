@@ -59,6 +59,7 @@ def make(path: Path, fps: str = '30', *, hdr: str | None = None, opened: bool = 
         cmd += ['-f','lavfi','-i',f'aevalsrc=0.1*sin(2*PI*440*t)*lt(mod(t\\,1)\\,0.1):s=48000:d={float(count/Fraction(fps))}', '-c:a','aac']
     params = f'keyint=30:min-keyint=30:scenecut=0:open-gop={int(opened)}:bframes=3:b-adapt=0'
     if hdr:
+        cmd += ['-tag:v', 'hvc1']
         params += f':log-level=error:pools=1:frame-threads=1:colorprim=9:transfer={18 if hdr=="arib-std-b67" else 16}:colormatrix=9'
     else:
         params += ':colorprim=bt709:transfer=bt709:colormatrix=bt709'

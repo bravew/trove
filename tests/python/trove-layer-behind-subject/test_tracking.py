@@ -45,7 +45,7 @@ class PromptTest(unittest.TestCase):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path=Path(temp.name)
-        self.a=Namespace(project=self.path,point=(1,1),box=None,backend='sam2',lock_to_scene=False,feather=0,erode=0)
+        self.a=Namespace(project=self.path,point=(1,1),box=None,backend='sam2',lock_to_scene=False,feather=0,erode=0,fill_below=False)
         self.clock=Schedule(Fraction(30),3,6,tuple(range(9)),False)
         self.info=dict(width=2,height=2,rotation=0,video={'index':0,'time_base':'1/30'},sha256='abc',pts=list(range(9)),duration='3/10')
 

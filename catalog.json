@@ -1003,7 +1003,7 @@
       "plugin": "trove-media",
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media",
-      "description": "Place a title, logo, graphic, Lottie, B-roll clip or trusted React/GSAP/Three animation behind a moving person, object or rigid scenery in a local video, so the subject passes in front of it. Finds the occluder only inside the requested time window (automatic foreground, a prompted subject, or a traced roofline tracked through a camera pan), renders a transparent Remotion layer, composites in the source's native bit depth and HDR transfer, and re-encodes only the GOPs around the effect. Mixes an optional timed music bed with speech ducking. Not for captions or overlays drawn on top of everything, background replacement, green-screen keying or B-roll search.",
+      "description": "Place a title, logo, graphic, Lottie, B-roll clip or trusted React/GSAP/Three animation behind a moving person, object or rigid scenery in a local video, so the subject passes in front of it. Finds the occluder only inside the requested time window (automatic foreground, a prompted subject, or a traced roofline tracked through a camera pan), renders a transparent Remotion layer, composites in the source's native bit depth and HDR transfer, and re-encodes only the GOPs around the effect. Mixes an optional timed music bed or synthesized whoosh and impact cues with speech ducking. Not for captions or overlays drawn on top of everything, background replacement, green-screen keying or B-roll search.",
       "platforms": [
         "claude",
         "cursor",

@@ -1,8 +1,7 @@
 """Verified GOP splice, adapted from trove-ffmpeg/scripts/_smartcut.py.
 
-Prefer a single decoder configuration (avc1/hvc1) when the parameter NALs
-match. Otherwise carry parameter changes in-band (avc3/hev1, ISO/IEC
-14496-15). Neither a successful mux nor a keyframe flag proves a safe join.
+Keep HEVC single-configuration (hvc1) for Apple playback. Only AVC may
+carry changes in-band (avc3). A successful mux alone does not prove a safe join.
 """
 from __future__ import annotations
 
@@ -153,7 +152,9 @@ def _join(source: Path, run: Path, info: dict, clock: Schedule, first: int, stop
     # hvcC can include encoder SEI unrelated to decoding. Compare VPS/SPS/PPS,
     # not the entire extradata blob, and verify the decoded result independently.
     in_band = _parameters(source, v) != _parameters(span, part['video'])
-    tag = ('hev1' if hevc else 'avc3') if in_band else ('hvc1' if hevc else 'avc1')
+    if hevc and in_band:
+        raise ValueError('HEVC parameter sets differ; hvc1 requires a single decoder configuration')
+    tag = 'hvc1' if hevc else ('avc3' if in_band else 'avc1')
     lines = []
     count = len(clock.indices)
     for name, lo, hi in [('prefix', 0, first), ('span', first, stop), ('suffix', stop, count)]:

@@ -5,6 +5,57 @@
     "schemaVersion": {
       "const": 2
     },
+    "tracking": {
+      "description": "Worst-case scene-track accuracy against the tracker's budget; present only when the run tracked the scene.",
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "worstMeanErrorPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "worstMaxLocalPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minInliers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "budgetPx": {
+          "type": "object",
+          "properties": {
+            "meanError": {
+              "type": "number"
+            },
+            "maxLocal": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "meanError",
+            "maxLocal"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "reference",
+        "frames",
+        "worstMeanErrorPx",
+        "worstMaxLocalPx",
+        "minInliers",
+        "budgetPx"
+      ],
+      "additionalProperties": false
+    },
     "technical": {
       "type": "object",
       "properties": {

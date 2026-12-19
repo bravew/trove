@@ -20,6 +20,7 @@ from audio import measure
 from colorspace import planes, upright
 from probe import inspect, probe
 from timeline import Schedule
+from track import MAX_ERROR, MAX_LOCAL
 
 try:
     import smart_render
@@ -39,6 +40,23 @@ def samples(clock: Schedule, requested: int) -> list[int]:
         ([clock.first - 1] if clock.first else [])
         + points
         + ([clock.stop] if clock.stop < len(clock.indices) else [])
+    )
+
+
+def tracking(run: Path) -> dict | None:
+    """Worst-case scene-track accuracy, so a reviewer can see how close it came to the budget."""
+    path = run / "track.json"
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    stats = list(data["statistics"].values())
+    return dict(
+        reference=data["reference"],
+        frames=len(stats),
+        worstMeanErrorPx=round(max(s["meanError"] for s in stats), 3),
+        worstMaxLocalPx=round(max(s["maxLocal"] for s in stats), 3),
+        minInliers=min(s["inliers"] for s in stats),
+        budgetPx=dict(meanError=MAX_ERROR, maxLocal=MAX_LOCAL),
     )
 
 
@@ -340,6 +358,9 @@ def review(
     folder = run / "qa"
     folder.mkdir(exist_ok=True)
     report = dict(schemaVersion=2, frames=[], warnings=list(matte["warnings"]))
+    scene = tracking(run)
+    if scene:
+        report["tracking"] = scene
     for key, reason in [
         ("technical", "incomplete"),
         ("visual", "inspect masks and motion"),
@@ -361,6 +382,8 @@ def review(
             for key in (
                 "index",
                 "codec_name",
+                "codec_tag_string",
+                "profile",
                 "width",
                 "height",
                 "pix_fmt",
@@ -372,7 +395,10 @@ def review(
                 "chroma_location",
             )
         }
-        report["video"].update(rotation=data["rotation"], staticHDR=data["hdr"], mode=encoding["mode"])
+        report["video"].update(rotation=data["rotation"], staticHDR=data["hdr"], mode=encoding["mode"],
+                               reason=encoding.get("reason"), sourceTag=info["video"].get("codec_tag_string"))
+        if data["video"]["codec_name"] == "hevc" and data["video"].get("codec_tag_string") != "hvc1":
+            raise ValueError("HEVC delivery requires hvc1 for Apple playback; do not retag an in-band splice")
         report["audio"] = _streams(candidate, data, info, clock, audio)
         report["audio"].update(lufs=audio.get("lufs"), peak=audio.get("peak"))
         if audio["mode"] == "copy":

@@ -21,6 +21,7 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[3] / "skills/media/trove-layer-behind-subject/scripts")
 )
 import composite
+import media
 import qa
 from probe import probe
 from timeline import Schedule, schedule
@@ -100,6 +101,32 @@ class QA(unittest.TestCase):
         self.assertEqual(report["technical"]["state"], "pass")
         preview = qa.preview(info, clock, self.run_dir, [239])
         self.assertEqual(preview["frames"][0]["ptsSeconds"], str(239 / clock.fps))
+
+    def test_reject_hev1_even_if_ffmpeg_decodes_it(self) -> None:
+        src = fixtures.make(self.run_dir / 'hlg.mp4', audio=False, hdr='arib-std-b67', count=16)
+        info = probe(src)
+        clock = schedule(info, F(0), F('0.4'))
+        self.references(src, info, clock)
+        wrong = self.run_dir / 'wrong.mp4'
+        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(src), '-c', 'copy', '-tag:v', 'hev1', str(wrong)], check=True)
+        with self.assertRaisesRegex(ValueError, 'hvc1'):
+            self.review(wrong, src, info, clock)
+
+    def test_tracking_accuracy_summary(self) -> None:
+        self.assertIsNone(qa.tracking(self.run_dir))
+        stats = {"60": dict(inliers=400, meanError=0.0, maxLocal=0.0),
+                 "61": dict(inliers=380, meanError=0.37, maxLocal=1.56),
+                 "62": dict(inliers=350, meanError=0.21, maxLocal=0.9)}
+        (self.run_dir / "track.json").write_text(json.dumps(dict(reference=60, statistics=stats, transforms={})))
+        summary = qa.tracking(self.run_dir)
+        self.assertEqual(
+            summary,
+            dict(reference=60, frames=3, worstMeanErrorPx=0.37, worstMaxLocalPx=1.56, minInliers=350,
+                 budgetPx=dict(meanError=2.0, maxLocal=4.0)),
+        )
+        state = dict(state="unchecked", reviewer=None, evidence=[], reason=None)
+        media.validate("report", dict(dict.fromkeys(["technical", "visual", "listening", "hdr"], state),
+                                      schemaVersion=2, tracking=summary))
 
     def test_sampling_boundaries(self) -> None:
         for n in range(1, 25):
