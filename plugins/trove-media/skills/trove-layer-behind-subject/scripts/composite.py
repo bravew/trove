@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -127,6 +128,15 @@ def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> li
         params.append('b-pyramid=0')
     if hevc:
         params += ['log-level=error',*hdr_params(info)]
+        # FFmpeg 8 can drop explicit left siting on raw input. Signal it to x265 directly.
+        if info['chroma']=='420' and v.get('chroma_location')=='left':
+            params.append('chromaloc=0')
+        if smart and 'wpp' in info:
+            params.append(f"wpp={int(info['wpp'])}")
+            if info['wpp']:
+                # x265 silently disables wavefronts when it cannot autodetect a NUMA pool.
+                workers = min(os.cpu_count() or 1, (v['height']+63)//64)
+                params.append(f'pools={workers}')
     return args + ['-c:v','lib'+lib,'-preset','fast','-crf','15',f'-{lib}-params',':'.join(params)]
 
 

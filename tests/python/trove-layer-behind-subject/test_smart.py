@@ -99,10 +99,17 @@ class Splice(unittest.TestCase):
         self.assertEqual(probe(self.root/'full/video.mp4')['video']['color_transfer'], 'arib-std-b67')
 
     def test_hevc_main(self) -> None:
+        self.check_hevc_main('')
+
+    def test_hevc_explicit_left_without_wavefronts(self) -> None:
+        # Force both flags instead of relying on the host's FFmpeg and NUMA defaults.
+        self.check_hevc_main(':chromaloc=0:wpp=0')
+
+    def check_hevc_main(self, extra: str) -> None:
         src = fixtures.make(self.root/'src.mp4', audio=False)
         path = self.root/'main.mp4'
         params = ('keyint=30:scenecut=0:open-gop=0:bframes=3:b-adapt=0:log-level=error:'
-                  'colorprim=bt709:transfer=bt709:colormatrix=bt709')
+                  'colorprim=bt709:transfer=bt709:colormatrix=bt709' + extra)
         subprocess.run(['ffmpeg','-v','error','-i',str(src),'-c:v','libx265','-preset','fast',
                         '-x265-params',params,str(path)],check=True)
         self.prepare(path)

@@ -124,16 +124,24 @@ def _parameters(path: Path, video: dict) -> bytes:
     return result
 
 
-def _implicit_left(source: Path, video: dict) -> bool:
-    """ffprobe reports left for both implicit and explicit HEVC chroma location."""
-    if video['codec_name'] != 'hevc' or video.get('chroma_location') != 'left':
-        return False
+def _span_info(source: Path, info: dict) -> dict:
+    """Match HEVC SPS and PPS flags that ordinary stream metadata cannot distinguish."""
+    video = info['video']
+    if video['codec_name'] != 'hevc':
+        return info
     trace = subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-protocol_whitelist', 'file',
                             '-i', str(source), '-map', f"0:{video['index']}", '-c:v', 'copy',
                             '-frames:v', '1', '-bsf:v', 'trace_headers', '-f', 'null', '-'],
                            capture_output=True, check=True)
-    return any(b'chroma_loc_info_present_flag' in line and line.endswith(b'= 0')
-               for line in trace.stderr.splitlines())
+    span = info.copy()
+    for line in trace.stderr.splitlines():
+        # ffprobe reports left even when the SPS omits the default location.
+        if (b'chroma_loc_info_present_flag' in line and line.endswith(b'= 0')
+                and video.get('chroma_location') == 'left'):
+            span['video'] = {k: x for k, x in video.items() if k != 'chroma_location'}
+        if b'entropy_coding_sync_enabled_flag' in line:
+            span['wpp'] = line.endswith(b'= 1')
+    return span
 
 
 def _join(source: Path, run: Path, info: dict, clock: Schedule, first: int, stop: int) -> str:
@@ -189,11 +197,7 @@ def encode_video(a: Namespace, info: dict, clock: Schedule, run: Path) -> dict:
         end = bisect_left(keys, clock.stop)
         stop = keys[end] if end < len(keys) else len(clock.indices)
         try:
-            # With x265, explicitly setting the default left chroma position changes
-            # the SPS even for sources which use implicit left. Check it after encoding.
-            span_info = info
-            if _implicit_left(a.input, v):
-                span_info = dict(info, video={k: x for k, x in v.items() if k != 'chroma_location'})
+            span_info = _span_info(a.input, info)
             details = composite.encode(a, span_info, clock, run, first, stop, run/'span.mp4', smart=True)
             tag = _join(a.input, run, info, clock, first, stop)
             checks = verify(a.input, run/'splice.mp4', info, first, stop, run/'span.mp4')
