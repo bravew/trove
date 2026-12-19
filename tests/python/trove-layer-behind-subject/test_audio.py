@@ -195,7 +195,7 @@ class Audio(unittest.TestCase):
             path = self.run_dir / f"{name}.mp4"
             video_offset = "0.25" if name == "early" else "0"
             audio_offset = "0.25" if name == "late" else "0"
-            filters = ["-af", "aselect='not(between(t,0.7,1.2))'"] if name == "gap" else []
+            encoded = self.run_dir / f"{name}-encoded.mp4" if name == "gap" else path
             ffmpeg(
                 "-itsoffset",
                 video_offset,
@@ -213,9 +213,12 @@ class Audio(unittest.TestCase):
                 "copy",
                 "-c:a",
                 "aac",
-                *filters,
-                path,
+                encoded,
             )
+            if name == "gap":
+                # Drop whole packets so the timestamps jump. Filtering before the encoder is not enough:
+                # FFmpeg 8 renumbers AAC packets contiguously and closes the gap.
+                ffmpeg("-i", encoded, "-map", "0", "-c", "copy", "-bsf:a", "noise=drop=between(pts*tb\\,0.7\\,1.2)", path)
             self.a.input = path
             info = probe(path)
             pcm, _ = audio.mix(self.a, info, self.clock)
