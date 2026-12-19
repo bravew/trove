@@ -17,6 +17,7 @@ import fixtures
 
 ROOT = Path(__file__).resolve().parents[3] / "skills/media/trove-layer-behind-subject/scripts"
 sys.path.insert(0, str(ROOT))
+import sfx  # noqa: E402
 from probe import inspect, probe  # noqa: E402
 from timeline import schedule  # noqa: E402
 
@@ -238,6 +239,18 @@ class Audio(unittest.TestCase):
                 float(F(probe(result)["audioOffset"])), float(max(0, F(info["audioOffset"]))), delta=0.001
             )
             self.a.audio_path = self.bed
+
+    def test_synthesized_cues_mix_on_time_with_headroom(self) -> None:
+        self.a.audio_path = self.run_dir / "sfx.wav"
+        sfx.write(self.a.audio_path, *sfx.render([sfx.cue("impact:0.2")], 1, RATE), RATE)
+        self.a.audio_start, self.a.audio_trim, self.a.audio_volume = F(1, 2), F(0), 1
+        result = audio.mux(self.a, self.silent, self.clock, self.run_dir, self.video, self.candidate)
+        self.assertEqual(result["mode"], "mix")
+        self.assertLessEqual(result["peak"], -1)
+        track = probe(self.candidate)["audio"]
+        decoded = audio._decode(self.candidate, track, RATE, 1, 0, 2 * RATE)
+        onset = np.flatnonzero(abs(decoded[:, 0]) > 0.01)[0]
+        self.assertLess(abs(onset - 0.7 * RATE), RATE / 30)
 
     def test_clipping_is_not_normalized(self) -> None:
         self.a.audio_path = self.run_dir / "loud.wav"

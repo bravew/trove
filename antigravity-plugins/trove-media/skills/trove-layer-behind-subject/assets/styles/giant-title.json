@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "heightRatio": 0.3,
+  "maxWidthRatio": 0.86,
+  "weight": 900,
+  "fill": "#fff1d6",
+  "tracking": 4,
+  "strokeWidth": 0,
+  "stroke": "#a16433",
+  "depth": 10,
+  "glow": 28,
+  "stagger": 0.32,
+  "exitFrames": 18
+}

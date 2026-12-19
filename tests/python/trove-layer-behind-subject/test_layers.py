@@ -37,10 +37,25 @@ def rendered(args: list[str], index: int, count: int=31) -> np.ndarray:
 
 
 class Layers(unittest.TestCase):
+    def test_presets_validate(self) -> None:
+        presets = sorted((Path(render_layer.TEMPLATE).parent/'styles').glob('*.json'))
+        self.assertEqual([p.name for p in presets],['giant-title.json','glow-badge.json'])
+        with tempfile.TemporaryDirectory() as d:
+            giant = media.style(presets[0],Path(d))
+            badge = media.style(presets[1],Path(d))
+        # Giant type has no outline; the badge carries the 3D tilt, glow and sheen.
+        self.assertEqual(giant.get('strokeWidth',0),0)
+        self.assertGreaterEqual(giant['heightRatio'],0.25)
+        self.assertTrue(badge['sheen'])
+        self.assertGreater(badge['perspective'],0)
+        self.assertIn('edge',badge['badge'])
+
     def test_bad_style(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/'style.json'
-            for data in ({'size':0},{'fill':'url(http://bad)'},{'font':'../a.ttf'},{'other':True},{'glow':float('nan')}):
+            for data in ({'size':0},{'fill':'url(http://bad)'},{'font':'../a.ttf'},{'other':True},{'glow':float('nan')},
+                         {'heightRatio':0},{'heightRatio':1.5},{'maxWidthRatio':0},{'size':90,'heightRatio':0.2},{'stagger':1},
+                         {'sheen':True},{'badge':{'fill':'#000000','border':2}},{'badge':{'edge':'red'}}):
                 path.write_text(json.dumps(dict(schemaVersion=2,**data)))
                 with self.assertRaises(ValueError):
                     media.style(path,path.parent)
@@ -91,6 +106,40 @@ class Layers(unittest.TestCase):
             composite=planes(blend(plate,INFO,cv2.cvtColor(first,cv2.COLOR_BGRA2RGBA),mask),INFO)[0]
             self.assertTrue((composite[mask>0]==16).all())
             self.assertGreater(composite[mask==0].max(),200)
+
+    @unittest.skipUnless(PROJECT,'set LAYER_BROWSER_PROJECT to a prepared job')
+    def test_presets_render(self) -> None:
+        styles = Path(render_layer.TEMPLATE).parent/'styles'
+        giant = ['--text','CITY','--style',str(styles/'giant-title.json'),'--animation','none']
+        plain = rendered(['--text','CITY','--animation','none'],20)
+        big = rendered(giant,20)
+        # heightRatio scales with the canvas, not with a fixed pixel size.
+        self.assertGreater(cv2.boundingRect(big[:,:,3])[3],1.8*cv2.boundingRect(plain[:,:,3])[3])
+        # maxWidthRatio shrinks a long word to fit instead of running off the canvas.
+        long = rendered(['--text','METROPOLITAN',*giant[2:]],20)
+        x,_,w,_ = cv2.boundingRect((long[:,:,3]>128).astype(np.uint8))
+        self.assertGreater(x,0)
+        self.assertLessEqual(w,0.9*320)
+        self.assertEqual(long.tobytes(),rendered(['--text','METROPOLITAN',*giant[2:]],20).tobytes())
+        badge = ['--text','CITY','--style',str(styles/'glow-badge.json'),'--animation','tilt']
+        early,mid,late,repeat = [rendered(badge,i) for i in (3,16,26,16)]
+        np.testing.assert_array_equal(mid,repeat)
+        # The plate is wider than its letters and has a soft glowing edge.
+        x,y,w,h = cv2.boundingRect((mid[:,:,3]>8).astype(np.uint8))
+        self.assertGreater(w,h)
+        self.assertTrue(((mid[:,:,3]>0)&(mid[:,:,3]<200)).any())
+        # The sheen keeps moving after the entrance settles.
+        self.assertFalse(np.array_equal(mid,late))
+        self.assertFalse(np.array_equal(early,mid))
+        with tempfile.TemporaryDirectory() as d:
+            style = Path(d)/'stagger.json'
+            style.write_text(json.dumps(dict(schemaVersion=2,stagger=0.6)))
+            args = ['--text','WWWWWW','--style',str(style),'--animation','slide-up']
+            start,settled = rendered(args,4),rendered(args,20)
+        # Staggered letters: early in the entrance the left half is further along than the right.
+        x,_,w,_ = cv2.boundingRect((settled[:,:,3]>0).astype(np.uint8))
+        left,right = start[:,:x+w//2,3].astype(int).sum(),start[:,x+w//2:,3].astype(int).sum()
+        self.assertGreater(left,1.5*right)
 
     @unittest.skipUnless(PROJECT,'set LAYER_BROWSER_PROJECT to a prepared job')
     def test_motion_kinds(self) -> None:
