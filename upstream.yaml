@@ -529,6 +529,50 @@ sources:
           - SKILL.md.tmpl
           - references/LICENSE.md
         status: active
+  # Cinetic v3. The studio folder changes often, so, like trove-ffmpeg, drift is
+  # accepted at most weekly in its own sync PR. LICENSE.txt repeats the root
+  # LICENSE, and agents/ holds a Codex display-name file.
+  - id: cinetic
+    repository: https://github.com/Leonxlnx/cinetic.git
+    ref: main
+    license:
+      expression: MIT
+      evidence: LICENSE
+    artifacts:
+      - id: trove-cinetic-studio
+        upstream_path: skills/cinetic-studio
+        local_path: skills/media/trove-cinetic-studio
+        base_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
+        base_tree_digest: sha256:7a856c38b451c0a210de6a06cd33d623da912c0275ed15b4c4642c0b0b6305d5
+        local_tree_digest: sha256:6fd26da6a2896ea423b355d4474e7622574ae7f27f4f78bc3843997eb225acd4
+        patch_digest: sha256:78cea07d83cd0c8400b7cb6ce49f6553ec2ba8b0131e906e2588596faf8c0b30
+        checked_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
+        checked_at: 2026-12-19T21:40:49Z
+        candidate_sha: null
+        imported_at: 2026-12-19T21:40:49Z
+        include:
+          - "**"
+        exclude:
+          - agents/**
+          - LICENSE.txt
+          - .claude/**
+          - .github/**
+          - hooks/**
+          - mcp/**
+          - AGENTS.md
+          - CLAUDE.md
+        path_map:
+          SKILL.md: references/runtime-spec.md
+        transforms: []
+        # Upstream always encodes with libx264 on the CPU. The patch makes stage.render ask
+        # Trove's scripts/picture_encoder.py, which prefers hardware on macOS and Windows.
+        patches:
+          - upstream-patches/trove-cinetic-studio/local.patch
+        local_only:
+          - SKILL.md.tmpl
+          - references/LICENSE.md
+          - scripts/picture_encoder.py
+        status: active
 
 skills:
   - { local_path: skills/coding/trove-architect, origin: original }
@@ -753,6 +797,11 @@ skills:
     source_id: diagram-design
     upstream_path: skills/diagram-design
     evidence_sha: f2496acbde9f45ccb55c24d4f75210c8a1355df8
+  - local_path: skills/media/trove-cinetic-studio
+    origin: adapted
+    source_id: cinetic
+    upstream_path: skills/cinetic-studio
+    evidence_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
 
 external_records:
   - local_path: curated/sentry.json
@@ -789,6 +838,15 @@ not_vendored:
     # exclude list and THIRD_PARTY.md.
     - mcp-server
     - issue-reporter
+  # `remotion-kit` is skills/cinetic, the older v2 Remotion project. Three of its
+  # files hold raw zero-width characters that the import scan rejects, and
+  # upstream points new films at Cinetic v3.
+  cinetic:
+    - agents
+    - docs
+    - evals
+    - examples
+    - remotion-kit
   awesome-copilot:
     # Reviewed and declined for the pilot. github-actions-hardening declares no
     # `license:` in its SKILL.md frontmatter at the pinned revision, and this

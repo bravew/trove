@@ -83,6 +83,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 | --- | --- |
 | trove-beat-sync | trove-media |
 | trove-broll-ingest | trove-media |
+| trove-cinetic-studio | trove-media |
 | trove-diagram-design | trove-design |
 | trove-ffmpeg | trove-media |
 | trove-json-canvas | trove-doc |

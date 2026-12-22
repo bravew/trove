@@ -1,0 +1,71 @@
+diff --git a/scripts/stage.py b/scripts/stage.py
+index 97458c1..3ef8a49 100644
+--- a/scripts/stage.py
++++ b/scripts/stage.py
+@@ -18,6 +18,11 @@ from pathlib import Path
+ 
+ import numpy as np
+ 
++if __package__:
++    from . import picture_encoder
++else:
++    import picture_encoder
++
+ 
+ def frame(beat, bpm, fps=60, offset=0):
+     """Absolute placement prevents the drift of adding rounded beat lengths."""
+@@ -421,11 +426,14 @@ def render(
+     inputs=(),
+     revision="",
+     chunk=240,
++    encoder="auto",
+ ):
+     """H.264 picture. Start/stop are absolute frames, stop exclusive.
+     cuts is an iterable of frames that begin a new shot. check(frame) can enforce a memory budget.
+     For a resumable render set cache and supply all input files, including the scene code.
+     Use revision to distinguish in-memory settings. chunk is the number of frames per part.
++    encoder="auto" uses hardware that passes a test encode, or libx264 with a warning.
++    Name an encoder such as "libx264" to require it.
+     """
+     if (
+         min(width, height, fps, seconds, threads) <= 0
+@@ -445,6 +453,7 @@ def render(
+     if out.exists():
+         raise FileExistsError(out)
+     out.parent.mkdir(exist_ok=True, parents=True)
++    codec = picture_encoder.options(encoder, width, height, fps, crf, threads)
+     if cache is not None:
+         settings = {
+             "seconds": seconds,
+@@ -456,6 +465,7 @@ def render(
+             "cuts": sorted(cuts),
+             "threads": threads,
+             "linear": linear,
++            "encoder": codec,
+         }
+         return _parts(
+             scene, out, start, stop, settings, samples, check, Path(cache), inputs, revision, chunk
+@@ -492,14 +502,7 @@ def render(
+                 "bt709",
+                 "-color_trc",
+                 "bt709",
+-                "-c:v",
+-                "libx264",
+-                "-threads",
+-                str(threads),
+-                "-preset",
+-                "fast",
+-                "-crf",
+-                str(crf),
++                *codec,
+                 "-movflags",
+                 "+faststart",
+                 str(tmpfile),
+@@ -607,6 +610,7 @@ def _parts(scene, out, start, stop, settings, samples, check, cache, inputs, rev
+ 
+ def _assemble(parts, folder, out, fps, total):
+     """Keep encoded packets, preserve PTS and verify both presentation and decode clocks."""
++    picture_encoder.one_header(path for path, _ in parts)
+     # A one- or two-frame final part can have less reordering delay than
+     # the preceding x264 streams. Give all packets the first stream's lead.
+     rate = Fraction(str(fps))
