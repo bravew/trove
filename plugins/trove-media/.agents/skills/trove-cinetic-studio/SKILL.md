@@ -21,16 +21,17 @@ A thin front over the Cinetic Studio skill, synced from `Leonxlnx/cinetic` at
 the revision recorded in `upstream.yaml`. Trove redistributes the upstream
 Python scripts and HTML pages; `references/LICENSE.md` carries the upstream MIT
 notice. Two scripts have a local patch. `stage.py` asks Trove's own
-`picture_encoder.py` which H.264 encoder to use. `lettering.py` keeps letters in
-place after a space on macOS.
+`picture_encoder.py` which H.264 encoder to use, and it sets the final sound
+level with one constant change. `lettering.py` keeps letters in place after a
+space on macOS.
 
 ## Read the manual first
 
 Load `references/runtime-spec.md` before the first film in a session. It is the
 operating manual: the treatments, the rules for words, motion, and sound, the
 build steps, and the final review. It names the reference to open for each kind
-of film. This front adds setup, encoding, and safety rules only, so the
-direction cannot drift from the vendored spec.
+of film. This front adds setup, encoding, sound level, and safety rules only, so
+the direction cannot drift from the vendored spec.
 
 The spec was written as the skill's top-level `SKILL.md`. **Every path in it is
 relative to the skill directory, not to `references/`.** A link such as
@@ -121,6 +122,18 @@ report, read it from the finished file:
 ```bash
 ffprobe -v error -select_streams v:0 -show_entries stream_tags=encoder -of csv=p=0 film.mp4
 ```
+
+## Final sound level
+
+`stage.finish`, which the manual calls `st.finish`, raises or lowers the whole
+mix by one constant amount, so quiet and loud passages keep their balance. The
+target is −14.5 LUFS unless you pass `lufs`, and no peak may pass −1.8 dBTP
+before encoding.
+
+A single loud hit can therefore keep the whole film quiet. If the film will end
+more than 0.5 LU below the target, a Python warning gives the level it will reach
+and the time of the loudest peak. Lower that sound in the mix and finish again to
+a new path. If you keep the quieter film, tell the user its level.
 
 ## What Trove does not bundle
 

@@ -11,6 +11,7 @@ import shutil
 import subprocess as sp
 import tempfile
 import uuid
+import warnings
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import lru_cache
@@ -1182,8 +1183,9 @@ def _check_picture(picture, seconds, fps):
 def finish(
     picture, output, seconds, fps, bed, cues=(), ducks=(), fade=0.7, lufs=-14.5, *, log=None
 ):
-    """Mux stereo, using a measured two-pass normalization. Cues can be Cue objects or tuples.
+    """Mux stereo, using one measured gain for the whole mix. Cues can be Cue objects or tuples.
     Ducks are (frame, lead s, recovery s, dip dB). Optional log records contacts for review.py.
+    Warns if a peak keeps the film more than half a decibel below the requested loudness.
     """
     if Path(picture).resolve() == Path(output).resolve():
         raise ValueError("Use a new delivery path.")
@@ -1202,22 +1204,17 @@ def finish(
     output.parent.mkdir(exist_ok=True, parents=True)
     cues = [x if isinstance(x, Cue) else Cue(*x) for x in cues]
     bus = mix_audio(seconds, fps, bed, cues, ducks, fade)
-    loud = f"loudnorm=I={lufs}:TP=-1.8:LRA=10"
-    v, pcm, audio = _meter(bus, loud)
-    filt = (
-        loud
-        + ":linear=true"
-        + "".join(
-            ":" + a + "=" + v[b]
-            for a, b in (
-                ("measured_I", "input_i"),
-                ("measured_TP", "input_tp"),
-                ("measured_LRA", "input_lra"),
-                ("measured_thresh", "input_thresh"),
-                ("offset", "target_offset"),
-            )
+    v, pcm, audio = _meter(bus, f"loudnorm=I={lufs}")
+    level, peak = float(v["input_i"]), float(v["input_tp"])
+    # loudnorm's own second pass can switch to a gain that moves, and it does not report that.
+    gain = min(lufs - level, -1.8 - peak)
+    if level + gain < lufs - 0.5:
+        loudest = np.abs(bus).max(axis=1).argmax() / RATE
+        warnings.warn(
+            f"The film will be at {level + gain:.1f} LUFS, not {lufs}. A peak near {loudest:.1f} s "
+            "leaves no room to raise it. Lower that sound in the mix and finish again.",
+            stacklevel=2,
         )
-    )
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         pending = Path(tmp) / output.name
         sp.run(
@@ -1237,7 +1234,7 @@ def finish(
                 "-map",
                 "1:a:0",
                 "-af",
-                filt,
+                f"volume={gain:.2f}dB",
                 "-c:v",
                 "copy",
                 "-ar",

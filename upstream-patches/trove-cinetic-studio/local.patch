@@ -13,10 +13,18 @@ index 64ab2d8..ef9242e 100644
      indices = sorted({g.cluster for g in buf.glyph_infos}) + [len(text)]
      ends = dict(pairwise(indices))
 diff --git a/scripts/stage.py b/scripts/stage.py
-index 97458c1..3ef8a49 100644
+index 97458c1..e3d5cb7 100644
 --- a/scripts/stage.py
 +++ b/scripts/stage.py
-@@ -18,6 +18,11 @@ from pathlib import Path
+@@ -11,6 +11,7 @@ import shutil
+ import subprocess as sp
+ import tempfile
+ import uuid
++import warnings
+ from dataclasses import dataclass, replace
+ from fractions import Fraction
+ from functools import lru_cache
+@@ -18,6 +19,11 @@ from pathlib import Path
  
  import numpy as np
  
@@ -28,7 +36,7 @@ index 97458c1..3ef8a49 100644
  
  def frame(beat, bpm, fps=60, offset=0):
      """Absolute placement prevents the drift of adding rounded beat lengths."""
-@@ -421,11 +426,14 @@ def render(
+@@ -421,11 +427,14 @@ def render(
      inputs=(),
      revision="",
      chunk=240,
@@ -43,7 +51,7 @@ index 97458c1..3ef8a49 100644
      """
      if (
          min(width, height, fps, seconds, threads) <= 0
-@@ -445,6 +453,7 @@ def render(
+@@ -445,6 +454,7 @@ def render(
      if out.exists():
          raise FileExistsError(out)
      out.parent.mkdir(exist_ok=True, parents=True)
@@ -51,7 +59,7 @@ index 97458c1..3ef8a49 100644
      if cache is not None:
          settings = {
              "seconds": seconds,
-@@ -456,6 +465,7 @@ def render(
+@@ -456,6 +466,7 @@ def render(
              "cuts": sorted(cuts),
              "threads": threads,
              "linear": linear,
@@ -59,7 +67,7 @@ index 97458c1..3ef8a49 100644
          }
          return _parts(
              scene, out, start, stop, settings, samples, check, Path(cache), inputs, revision, chunk
-@@ -492,14 +502,7 @@ def render(
+@@ -492,14 +503,7 @@ def render(
                  "bt709",
                  "-color_trc",
                  "bt709",
@@ -75,7 +83,7 @@ index 97458c1..3ef8a49 100644
                  "-movflags",
                  "+faststart",
                  str(tmpfile),
-@@ -607,6 +610,7 @@ def _parts(scene, out, start, stop, settings, samples, check, cache, inputs, rev
+@@ -607,6 +611,7 @@ def _parts(scene, out, start, stop, settings, samples, check, cache, inputs, rev
  
  def _assemble(parts, folder, out, fps, total):
      """Keep encoded packets, preserve PTS and verify both presentation and decode clocks."""
@@ -83,3 +91,56 @@ index 97458c1..3ef8a49 100644
      # A one- or two-frame final part can have less reordering delay than
      # the preceding x264 streams. Give all packets the first stream's lead.
      rate = Fraction(str(fps))
+@@ -1178,8 +1183,9 @@ def _check_picture(picture, seconds, fps):
+ def finish(
+     picture, output, seconds, fps, bed, cues=(), ducks=(), fade=0.7, lufs=-14.5, *, log=None
+ ):
+-    """Mux stereo, using a measured two-pass normalization. Cues can be Cue objects or tuples.
++    """Mux stereo, using one measured gain for the whole mix. Cues can be Cue objects or tuples.
+     Ducks are (frame, lead s, recovery s, dip dB). Optional log records contacts for review.py.
++    Warns if a peak keeps the film more than half a decibel below the requested loudness.
+     """
+     if Path(picture).resolve() == Path(output).resolve():
+         raise ValueError("Use a new delivery path.")
+@@ -1198,22 +1204,17 @@ def finish(
+     output.parent.mkdir(exist_ok=True, parents=True)
+     cues = [x if isinstance(x, Cue) else Cue(*x) for x in cues]
+     bus = mix_audio(seconds, fps, bed, cues, ducks, fade)
+-    loud = f"loudnorm=I={lufs}:TP=-1.8:LRA=10"
+-    v, pcm, audio = _meter(bus, loud)
+-    filt = (
+-        loud
+-        + ":linear=true"
+-        + "".join(
+-            ":" + a + "=" + v[b]
+-            for a, b in (
+-                ("measured_I", "input_i"),
+-                ("measured_TP", "input_tp"),
+-                ("measured_LRA", "input_lra"),
+-                ("measured_thresh", "input_thresh"),
+-                ("offset", "target_offset"),
+-            )
++    v, pcm, audio = _meter(bus, f"loudnorm=I={lufs}")
++    level, peak = float(v["input_i"]), float(v["input_tp"])
++    # loudnorm's own second pass can switch to a gain that moves, and it does not report that.
++    gain = min(lufs - level, -1.8 - peak)
++    if level + gain < lufs - 0.5:
++        loudest = np.abs(bus).max(axis=1).argmax() / RATE
++        warnings.warn(
++            f"The film will be at {level + gain:.1f} LUFS, not {lufs}. A peak near {loudest:.1f} s "
++            "leaves no room to raise it. Lower that sound in the mix and finish again.",
++            stacklevel=2,
+         )
+-    )
+     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+         pending = Path(tmp) / output.name
+         sp.run(
+@@ -1233,7 +1234,7 @@ def finish(
+                 "-map",
+                 "1:a:0",
+                 "-af",
+-                filt,
++                f"volume={gain:.2f}dB",
+                 "-c:v",
+                 "copy",
+                 "-ar",

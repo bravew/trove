@@ -544,8 +544,8 @@ sources:
         local_path: skills/media/trove-cinetic-studio
         base_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
         base_tree_digest: sha256:7a856c38b451c0a210de6a06cd33d623da912c0275ed15b4c4642c0b0b6305d5
-        local_tree_digest: sha256:a9c1f0317a626a497fb67b1ad72a1486ea0007f97aa9cbcdc2e75509f99a3b02
-        patch_digest: sha256:d4ff5710fe3a6f1044c58d720e0fd3dc5b499b05fbcbcfa50e19771473bda38f
+        local_tree_digest: sha256:b61a60d4c04c5ddb8873bc78506dbfaf1ea958f07b31a36c278cf95e4a773705
+        patch_digest: sha256:c292180721f4900f75984f5a6cef495bc5fef2fec2f0b9628a6acbb0db75fc91
         checked_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
         checked_at: 2026-12-19T21:40:49Z
         candidate_sha: null
@@ -568,6 +568,8 @@ sources:
         # Trove's scripts/picture_encoder.py, which prefers hardware on macOS and Windows.
         # It also makes lettering.py ask for outlines one at a time. On a Mac, skia-python 144.1
         # leaves spaces out of getPaths, which moved every later letter into the wrong place.
+        # And it makes stage.finish apply one constant gain. Upstream's second loudnorm pass can
+        # switch to a moving gain without reporting it, for a mix with a wide range or high peaks.
         patches:
           - upstream-patches/trove-cinetic-studio/local.patch
         local_only:
