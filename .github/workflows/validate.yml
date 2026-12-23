@@ -66,9 +66,10 @@ jobs:
         name: Validate marketplace structure
 
       # trove-voice-dub's Python suite runs real ffmpeg through uv; without
-      # these the bun test skips it with a warning.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-        name: Install ffmpeg for media script tests
+      # these the bun test skips it with a warning. trove-cinetic-studio's
+      # lettering test loads skia-python, which needs libEGL and libGL.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libegl1 libgl1
+        name: Install ffmpeg and graphics libraries for media script tests
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

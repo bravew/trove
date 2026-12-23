@@ -15,8 +15,9 @@ This skill ships Trove conventions. Prefer existing project patterns over generi
 A thin front over the Cinetic Studio skill, synced from `Leonxlnx/cinetic` at
 the revision recorded in `upstream.yaml`. Trove redistributes the upstream
 Python scripts and HTML pages; `references/LICENSE.md` carries the upstream MIT
-notice. One script has a local patch. `stage.py` asks Trove's own
-`picture_encoder.py` which H.264 encoder to use.
+notice. Two scripts have a local patch. `stage.py` asks Trove's own
+`picture_encoder.py` which H.264 encoder to use. `lettering.py` keeps letters in
+place after a space on macOS.
 
 ## Read the manual first
 

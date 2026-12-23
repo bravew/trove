@@ -544,8 +544,8 @@ sources:
         local_path: skills/media/trove-cinetic-studio
         base_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
         base_tree_digest: sha256:7a856c38b451c0a210de6a06cd33d623da912c0275ed15b4c4642c0b0b6305d5
-        local_tree_digest: sha256:6fd26da6a2896ea423b355d4474e7622574ae7f27f4f78bc3843997eb225acd4
-        patch_digest: sha256:78cea07d83cd0c8400b7cb6ce49f6553ec2ba8b0131e906e2588596faf8c0b30
+        local_tree_digest: sha256:a9c1f0317a626a497fb67b1ad72a1486ea0007f97aa9cbcdc2e75509f99a3b02
+        patch_digest: sha256:d4ff5710fe3a6f1044c58d720e0fd3dc5b499b05fbcbcfa50e19771473bda38f
         checked_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
         checked_at: 2026-12-19T21:40:49Z
         candidate_sha: null
@@ -566,6 +566,8 @@ sources:
         transforms: []
         # Upstream always encodes with libx264 on the CPU. The patch makes stage.render ask
         # Trove's scripts/picture_encoder.py, which prefers hardware on macOS and Windows.
+        # It also makes lettering.py ask for outlines one at a time. On a Mac, skia-python 144.1
+        # leaves spaces out of getPaths, which moved every later letter into the wrong place.
         patches:
           - upstream-patches/trove-cinetic-studio/local.patch
         local_only:

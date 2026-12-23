@@ -91,14 +91,15 @@ selection is upstream's `skills/cinetic-studio` folder.
 
 **Trove redistributes upstream code, not only adapted prose.** The selection
 carries upstream's twelve Python `scripts/`, the four HTML pages in `assets/`,
-and `references/`, byte-for-byte except for one local patch to
-`scripts/stage.py`. The patch lets `stage.render` use a hardware H.264 encoder.
+and `references/`, byte-for-byte except for one local patch to two scripts. In
+`scripts/stage.py` it lets `stage.render` use a hardware H.264 encoder. In
+`scripts/lettering.py` it keeps letters in place after a space on macOS.
 `references/LICENSE.md` carries the upstream MIT notice, so the notice
 obligation travels with every host bundle.
 
 Upstream's own `SKILL.md` is byte-synced to `references/runtime-spec.md`, and a
 Trove-authored `SKILL.md.tmpl` front points at it. Trove also wrote
-`scripts/picture_encoder.py`, which chooses the encoder for the patched script.
+`scripts/picture_encoder.py`, which chooses the encoder for `stage.py`.
 Both files are kept outside the sync lock.
 
 No audio, fonts, or Python packages ship with the skill.
