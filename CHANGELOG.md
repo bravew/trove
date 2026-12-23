@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.23] - 2026-12-23
+
+### What's Changed
+* feat(media): add trove-cinetic-studio with hardware encoding by @bravew in https://github.com/bravew/trove/pull/124
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.19...v2026.12.23
+
 ## [2026.12.19] - 2026-12-19
 
 ### What's Changed
