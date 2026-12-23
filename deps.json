@@ -26,6 +26,7 @@
     "trove-cdk": [
       "trove-principle-idempotency"
     ],
+    "trove-cinetic-studio": [],
     "trove-commit": [
       "trove-unslop"
     ],

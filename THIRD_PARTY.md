@@ -82,6 +82,38 @@ helper list and replaces the issue-filing procedure, including an environment
 switch that let the agent submit without asking, with an instruction to describe
 the failure and give the user the upstream issues link.
 
+## cinetic
+
+`trove-cinetic-studio` in `trove-media` is vendored from
+[Leonxlnx/cinetic](https://github.com/Leonxlnx/cinetic) at
+`3f7836b6b7b49f09c4b9768d8930b1ca8004164b` (3.0.0), under the MIT license. The
+selection is upstream's `skills/cinetic-studio` folder.
+
+**Trove redistributes upstream code, not only adapted prose.** The selection
+carries upstream's twelve Python `scripts/`, the four HTML pages in `assets/`,
+and `references/`, byte-for-byte except for one local patch to two scripts. In
+`scripts/stage.py` it lets `stage.render` use a hardware H.264 encoder, and it
+makes `stage.finish` set the sound level with one constant change. In
+`scripts/lettering.py` it keeps letters in place after a space on macOS.
+`references/LICENSE.md` carries the upstream MIT notice, so the notice
+obligation travels with every host bundle.
+
+Upstream's own `SKILL.md` is byte-synced to `references/runtime-spec.md`, and a
+Trove-authored `SKILL.md.tmpl` front points at it. Trove also wrote
+`scripts/picture_encoder.py`, which chooses the encoder for `stage.py`.
+Both files are kept outside the sync lock.
+
+No audio, fonts, or Python packages ship with the skill.
+`references/catalog.json` links to 70 music selections and 57 sound sources on
+public pages. Each keeps its own terms, and no bundled script downloads them.
+The scripts call `ffmpeg` and `ffprobe`, and some import NumPy, OpenCV,
+skia-python, uharfbuzz, or SciPy. The user provides all of these.
+
+Deliberately not vendored: `agents`, which holds a Codex display-name file; the
+older Cinetic 2 Remotion kit in `skills/cinetic`; and the repository's `docs`,
+`evals`, and `examples`. `upstream.yaml`'s `not_vendored` list records them. The
+skill's own `LICENSE.txt` is left out because it repeats the root license.
+
 ## pstack principles
 
 `trove-why` is original Trove work and is not byte-pinned. It was inspired by Lauren Tan's pstack why skill, and Trove deliberately narrowed its scope.

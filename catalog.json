@@ -403,7 +403,8 @@
         "trove-video-mapview",
         "trove-voice-dub",
         "trove-food-video",
-        "trove-layer-behind-subject"
+        "trove-layer-behind-subject",
+        "trove-cinetic-studio"
       ],
       "categoryId": "designs-media",
       "categoryLabel": "Designs & media"
@@ -468,6 +469,7 @@
       "skills": [
         "trove-beat-sync",
         "trove-broll-ingest",
+        "trove-cinetic-studio",
         "trove-diagram-design",
         "trove-ffmpeg",
         "trove-json-canvas",
@@ -748,6 +750,23 @@
         "agents",
         "antigravity",
         "gemini",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-cinetic-studio",
+      "plugin": "trove-media",
+      "categoryId": "designs-media",
+      "categoryLabel": "Designs & media",
+      "description": "Direct and build an original motion-graphics film from a brief: launch ads, product updates, feature spotlights, visual articles, animated UI, kinetic typography, and custom effects, with a score and frame-by-frame checks. Also studies a reference film's pacing, compares two cuts, and rehearses a script's timing before anything is rendered. Use when the user asks for a launch film or motion design built from scratch, or names Cinetic. Do not use it for a promo made from a frontend project's own screens or a video-shotcraft template (trove-product-video), an independent review of a finished product video (trove-video-review), or cutting, captioning, and transcoding existing footage (trove-ffmpeg).",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "antigravity",
+        "gemini",
+        "opencode",
         "copilot"
       ]
     },
