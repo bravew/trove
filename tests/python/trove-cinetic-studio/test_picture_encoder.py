@@ -170,6 +170,18 @@ class TestEncode(unittest.TestCase):
     def test_reports_what_ffmpeg_said(self):
         self.assertRegex(self.fault("-nope", "1"), r"^[^\[].*nope")
 
+    def test_a_failed_encode_is_a_fault_even_when_its_first_line_is_blank(self):
+        # An empty answer would mean that the encoder works.
+        for said, reason in (
+            (b"\n[h264_nvenc @ 0x1] No capable devices found\n", "No capable devices found"),
+            (b"[h264_nvenc @ 0x1] \nOut of memory\n", "Out of memory"),
+            (b"\n", "no message"),
+        ):
+            failed = subprocess.CompletedProcess("ffmpeg", 1, b"", said)
+            run = mock.patch.object(picture_encoder.sp, "run", return_value=failed)
+            with self.subTest(said), run:
+                self.assertEqual(self.fault("-metadata", f"case={said}"), reason)
+
     def test_a_hung_driver_is_a_fault(self):
         hang = subprocess.TimeoutExpired("ffmpeg", 60)
         with mock.patch.object(picture_encoder.sp, "run", side_effect=hang):

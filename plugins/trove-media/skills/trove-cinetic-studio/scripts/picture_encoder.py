@@ -145,8 +145,10 @@ def _fault(test, width, height, fps):
                 timeout=60,
             )
             if made.returncode:
-                lines = made.stderr.decode("utf8", "replace").splitlines() or ["no message"]
-                return re.sub(r"^(\[[^\]]*\]\s*)+", "", lines[0])
+                lines = made.stderr.decode("utf8", "replace").splitlines()
+                said = (re.sub(r"^(\[[^\]]*\]\s*)+", "", line).strip() for line in lines)
+                # Never "", which would mean that the encoder works.
+                return next(filter(None, said), "no message")
             back = sp.run(
                 [*start, "-i", movie, *raw, "pipe:1"],
                 stdin=sp.DEVNULL,
