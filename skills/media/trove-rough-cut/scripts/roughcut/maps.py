@@ -1,0 +1,1034 @@
+"""Optional map pins and map transition clips.
+
+Map pins are off until the user turns them on.  Readings stay in
+``media.json`` and ``places.json``; everything that leaves the job -- the
+storyboard, ``trip.json``, map renders, exports and command output -- goes
+through :func:`public_position`, which keeps a hidden stop out and rounds an
+area stop.  A rendered map clip becomes a normal ``map`` timeline item.
+"""
+from __future__ import annotations
+
+import copy
+import shutil
+from collections import Counter
+from pathlib import Path
+from typing import Any, Optional
+
+from .common import (
+    Job,
+    RoughCutError,
+    display_path,
+    frac_str,
+    frames_to_seconds,
+    job_from_args,
+    parse_rate,
+    read_json,
+    round_frames,
+    sibling_skill_dir,
+    utc_now,
+    write_json,
+)
+from .layout import leave_out, relay
+from .places import (
+    AREA_DECIMALS,
+    NEARBY_KM,
+    build_places,
+    effective_visibility,
+    haversine_km,
+    origin_text,
+    public_position,
+)
+from .timeline import (
+    all_ids,
+    load_media,
+    load_timeline,
+    main_track,
+    media_index,
+    new_id,
+    validate_media_doc,
+    validate_places,
+    validate_timeline,
+)
+
+MIN_CHANGE_KM = 1.0
+MAP_MODES = ("car", "train", "plane")
+OTHER_MODES = ("walk", "cycle", "ferry", "bus", "boat")
+ENGINES = ("offline", "maplibre", "google")
+STYLES = ("3d-terrain", "classic-terrain", "satellite", "dark")
+PROJECT_FILES = ("trip.json", "route.json", "index.html", "out.mp4", "map.mp4", "preview-1080p.mp4")
+
+CREDIT_MAPLIBRE = (
+    "map data",
+    "Map data © OpenStreetMap contributors (openstreetmap.org/copyright). Map tiles: OpenFreeMap © OpenMapTiles.",
+    "OpenStreetMap contributors (ODbL 1.0); OpenMapTiles / OpenFreeMap",
+)
+CREDIT_TERRAIN = (
+    "map terrain",
+    "Terrain: Terrain Tiles by Mapzen on AWS Open Data; sources: github.com/tilezen/joerd/blob/master/docs/attribution.md",
+    "Mapzen / AWS Open Data, attribution required",
+)
+CREDIT_SATELLITE = (
+    "map imagery",
+    "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)",
+    "CC BY-NC-SA 4.0",
+)
+CREDIT_SATELLITE_WARNING = (
+    "warning",
+    "The satellite map style is licensed for non-commercial use only (CC BY-NC-SA 4.0). Ask before using it in a commercial video.",
+    "EOX Sentinel-2 cloudless licence",
+)
+CREDIT_GOOGLE = (
+    "map",
+    "Keep Google's on-screen logo and attribution visible. Do not crop, cover or blur them.",
+    "Google Maps Platform Terms",
+)
+CREDIT_ROUTING = (
+    "routing",
+    "Routing and geocoding data © OpenStreetMap contributors",
+    "ODbL 1.0",
+)
+CREDIT_OFFLINE = (
+    "map",
+    "Map: built-in offline globe and relief from trove-video-mapview (no map tiles or online service used)",
+    "trove-video-mapview, MIT",
+)
+CREDIT_SOUNDS = {
+    "car": ("sound", '"SB-I-55-Stevenson@68MPH" by Illinois_Roadbuff, CC BY 4.0, via Wikimedia Commons', "CC BY 4.0"),
+    "plane": ("sound", '"Airplane, Boeing, Flyby, Right to Left, A" by InspectorJ (www.jshaw.co.uk), CC BY 4.0, via Wikimedia Commons', "CC BY 4.0"),
+    "train": ("sound", '"Northern Trains 323239" by TheFrog001, CC0', "CC0 1.0"),
+}
+CREDIT_GEONAMES = (
+    "place names",
+    "Place names: GeoNames cities500 (geonames.org), CC BY 4.0",
+    "GeoNames cities500, CC BY 4.0",
+)
+
+
+# ── places and public views ──────────────────────────────────────────────────
+
+def _places_for(job: Job, media_doc: dict, *, create: bool = True) -> dict:
+    if job.places_file.is_file():
+        return validate_places(read_json(job.places_file))
+    if not create:
+        return {"schema": 1, "enabled": False, "places": []}
+    doc = validate_places(build_places(media_doc, enabled=False))
+    write_json(job.places_file, doc)
+    return doc
+
+
+def _write_places(job: Job, places: dict) -> dict:
+    doc = validate_places(places)
+    write_json(job.places_file, doc)
+    return doc
+
+
+def public_pin_view(pin: dict, pins: list[dict]) -> dict:
+    """What may appear in command output: no hidden stop, no exact area position."""
+    visibility = effective_visibility(pin, pins)
+    view: dict[str, Any] = {"id": pin["id"], "visibility": visibility}
+    if visibility == "hidden":
+        return view
+    lat, lng = public_position(pin, pins)
+    view.update({
+        "name": pin["name"], "lat": lat, "lng": lng, "origin": origin_text(pin),
+        "estimated": bool(pin.get("estimated")),
+    })
+    if visibility == "exact":
+        for key in ("accuracy_m", "altitude_m", "heading_deg", "fix_utc"):
+            if pin.get(key) is not None:
+                view[key] = pin[key]
+    if pin.get("airport"):
+        view["airport"] = {"lat": pin["airport"]["lat"], "lng": pin["airport"]["lng"]}
+    return view
+
+
+def _day_questions(media_doc: dict, pins: list[dict]) -> list[dict]:
+    """Ask about the first and last stop of each day."""
+    media = media_index(media_doc)
+    by_id = {p["id"]: p for p in pins}
+    days: dict[str, dict[str, str]] = {}
+    for pin in pins:
+        for media_id in pin.get("media") or []:
+            entry = media.get(media_id)
+            if not entry:
+                continue
+            captured = entry.get("captured") or {}
+            local = captured.get("local") or captured.get("utc")
+            if not local:
+                continue
+            day = str(local)[:10]
+            when = str(captured.get("utc") or local)
+            slot = days.setdefault(day, {})
+            if pin["id"] not in slot or when < slot[pin["id"]]:
+                slot[pin["id"]] = when
+    questions: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for day in sorted(days):
+        ordered = sorted(days[day].items(), key=lambda pair: (pair[1], pair[0]))
+        if not ordered:
+            continue
+        picks = [("first", ordered[0][0])]
+        if len(ordered) == 1:
+            picks = [("first and last", ordered[0][0])]
+        elif ordered[-1][0] != ordered[0][0]:
+            picks.append(("last", ordered[-1][0]))
+        for position, pin_id in picks:
+            if (day, pin_id) in seen:
+                continue
+            seen.add((day, pin_id))
+            pin = by_id[pin_id]
+            visibility = effective_visibility(pin, pins)
+            label = pin["name"] if visibility != "hidden" else f"pin {pin_id}"
+            questions.append({
+                "day": day, "position": position, "place": pin_id, "visibility": visibility,
+                "question": f"Day {day}: {label} is the {position} stop. Should its position be exact, shown only as an area, or hidden?",
+            })
+    return questions
+
+
+def _hidden_name_warnings(timeline: Optional[dict], places: dict) -> list[str]:
+    pins = places.get("places", [])
+    hidden = [p for p in pins if effective_visibility(p, pins) == "hidden"]
+    if not hidden or not timeline:
+        return []
+    texts: list[tuple[str, str]] = []
+    for scene in timeline.get("scenes", []):
+        texts.append((f"scene {scene['id']} title", scene.get("title") or ""))
+    for track in timeline.get("tracks", []):
+        for item in track.get("items", []):
+            for key in ("text", "why", "notes"):
+                if item.get(key):
+                    texts.append((f"item {item['id']} {key}", str(item[key])))
+    warnings = []
+    for pin in hidden:
+        name = pin["name"].strip().lower()
+        if len(name) < 4:
+            continue
+        for where, text in texts:
+            if name in text.lower():
+                warnings.append(f"the {where} names a hidden stop; change it before export")
+    return warnings
+
+
+def _assign_scene_places(timeline: dict, places: dict) -> bool:
+    """Give scenes without a place the pin that most of their media belong to."""
+    owner = {m: pin["id"] for pin in places.get("places", []) for m in pin.get("media", [])}
+    changed = False
+    for scene in timeline.get("scenes", []):
+        if scene.get("place") or scene.get("place_name"):
+            continue
+        votes: Counter = Counter()
+        for track in timeline.get("tracks", []):
+            if track.get("role") not in ("main", "overlay"):
+                continue
+            for item in track.get("items", []):
+                if item.get("scene") == scene["id"] and item.get("media") in owner:
+                    votes[owner[item["media"]]] += 1
+        if votes:
+            scene["place"] = votes.most_common(1)[0][0]
+            changed = True
+    return changed
+
+
+def _scrub_projects(job: Job, changed: set[str]) -> list[str]:
+    """Remove coordinates of a changed pin from map projects that used it."""
+    removed: list[str] = []
+    if not changed or not job.maps_dir.is_dir():
+        return removed
+    for plan_file in sorted(job.maps_dir.glob("*/plan.json")):
+        try:
+            plan = read_json(plan_file)
+        except (OSError, ValueError):
+            continue
+        if plan.get("from") not in changed and plan.get("to") not in changed:
+            continue
+        folder = plan_file.parent
+        for name in PROJECT_FILES:
+            path = folder / name
+            if path.is_file():
+                path.unlink()
+                removed.append(display_path(path, job.directory))
+        for pattern in ("preview*.mp4", "qa/*.json", "qa/*.png", "qa/frames/*.png", "audio/*"):
+            for path in folder.glob(pattern):
+                if path.is_file():
+                    path.unlink()
+                    removed.append(display_path(path, job.directory))
+    return removed
+
+
+def _stale_map_items(timeline: dict, media_doc: dict, places: dict) -> list[str]:
+    """Map items whose pins have moved, changed visibility or turned off."""
+    media = media_index(media_doc)
+    pins = places.get("places", [])
+    by_id = {p["id"]: p for p in pins}
+    enabled = bool(places.get("enabled"))
+    problems: list[str] = []
+    for track in timeline.get("tracks", []):
+        for item in track.get("items", []):
+            entry = media.get(item.get("media") or "")
+            record = (entry or {}).get("map")
+            if not isinstance(record, dict):
+                continue
+            reasons: list[str] = []
+            if not enabled:
+                reasons.append("map pins are off")
+            for place_id in (record.get("from"), record.get("to")):
+                pin = by_id.get(place_id)
+                if pin is None:
+                    reasons.append(f"pin {place_id} is gone")
+                    continue
+                if effective_visibility(pin, pins) == "hidden":
+                    reasons.append(f"pin {place_id} is hidden")
+                    continue
+                position = public_position(pin, pins)
+                recorded = (record.get("positions") or {}).get(place_id)
+                if recorded is None or [float(position[0]), float(position[1])] != [float(recorded[0]), float(recorded[1])]:
+                    reasons.append(f"pin {place_id} has moved or changed visibility")
+                airport = pin.get("airport")
+                recorded_airport = (record.get("airports") or {}).get(place_id)
+                expected_airport = [airport["lat"], airport["lng"]] if isinstance(airport, dict) else None
+                if expected_airport != recorded_airport:
+                    reasons.append(f"the airport for {place_id} changed")
+            if reasons:
+                problems.append(
+                    f"{item['id']} uses a map clip that is out of date ({'; '.join(reasons)}); "
+                    f"run map plan and map place again, or leave {item['id']} out"
+                )
+    return problems
+
+
+def stale_map_items(timeline: dict, media_doc: dict, places: Optional[dict]) -> list[str]:
+    """Public check used by preview, export and check before any render."""
+    return _stale_map_items(timeline, media_doc, places or {"schema": 1, "enabled": False, "places": []})
+
+
+def _move_stale_maps_to_left_out(
+    job: Job, timeline: dict, media_doc: dict, places: dict, changed: set[str]
+) -> tuple[bool, list[str], list[str]]:
+    """Left out map items made from a changed pin, and scrub their projects."""
+    notes: list[str] = []
+    removed: list[str] = []
+    if not timeline or not changed:
+        return False, notes, removed
+    media = media_index(media_doc)
+    main = main_track(timeline)
+    old = copy.deepcopy(timeline)
+    changed_any = False
+    for track in timeline.get("tracks", []):
+        for item in list(track.get("items", [])):
+            entry = media.get(item.get("media") or "")
+            record = (entry or {}).get("map")
+            if not isinstance(record, dict):
+                continue
+            if not ({record.get("from"), record.get("to")} & changed):
+                continue
+            if item.get("locked"):
+                raise RoughCutError(f"{item['id']} is locked and uses pin {sorted(changed)[0]}; unlock it first")
+            if track is main:
+                index = track["items"].index(item)
+                after = track["items"][index - 1]["id"] if index else None
+                leave_out(timeline, item, "The map clip was made before its pin changed", after=after)
+            else:
+                leave_out(timeline, item, "The map clip was made before its pin changed")
+            track["items"].remove(item)
+            removed.append(item["id"])
+            changed_any = True
+    if changed_any:
+        relay(timeline, old, media_doc)
+        notes.append("map clip(s) moved to Left out: " + ", ".join(removed))
+    return changed_any, notes, removed
+
+
+# ── pins command ─────────────────────────────────────────────────────────────
+
+def _report(job: Job, media_doc: dict, places: dict, action: str, **extra: Any) -> dict:
+    pins = places.get("places", [])
+    timeline = None
+    if job.timeline_file.is_file():
+        try:
+            timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+        except Exception:  # noqa: BLE001 - a report must not fail on a stale timeline
+            timeline = None
+    result: dict[str, Any] = {
+        "command": "pins", "action": action, "ok": True, "enabled": bool(places.get("enabled")),
+        "count": len(pins),
+        "stops": [public_pin_view(pin, pins) for pin in pins],
+        "ask": _day_questions(media_doc, pins),
+        "warnings": _hidden_name_warnings(timeline, places),
+    }
+    if timeline is not None:
+        result["revision"] = timeline.get("revision", 0)
+    result.update(extra)
+    return result
+
+
+def run_pins_command(args: Any) -> dict:
+    job = job_from_args(args)
+    if not job.media_file.is_file():
+        raise RoughCutError("media.json is missing; run 'roughcut ingest FOLDER --job JOB' first")
+    media_doc = load_media(job.media_file)
+    action = args.action
+    places = _places_for(job, media_doc)
+    if action == "list":
+        return _report(job, media_doc, places, "list")
+
+    timeline = None
+    if job.timeline_file.is_file():
+        from .storyboard import require_applied
+
+        require_applied(job)
+        timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+
+    pins = places.get("places", [])
+    by_id = {p["id"]: p for p in pins}
+    notes: list[str] = []
+    warnings: list[str] = []
+
+    if action == "on":
+        changed = False
+        if not places.get("enabled"):
+            places["enabled"] = True
+            changed = True
+        _write_places(job, places)
+        if timeline is not None:
+            timeline_changed = False
+            if (timeline.get("features") or {}).get("map_pins") is not True:
+                timeline.setdefault("features", {})["map_pins"] = True
+                timeline_changed = True
+            if _assign_scene_places(timeline, places):
+                timeline_changed = True
+                notes.append("scenes without a place took the pin of their media")
+            if timeline_changed:
+                from .storyboard import commit
+
+                commit(job, timeline, media_doc, places)
+        return _report(job, media_doc, places, "on", notes=notes, warnings=warnings)
+
+    if action == "off":
+        changed = bool(places.get("enabled"))
+        places["enabled"] = False
+        _write_places(job, places)
+        removed: list[str] = []
+        if timeline is not None:
+            timeline_changed = False
+            if (timeline.get("features") or {}).get("map_pins") is not False:
+                timeline.setdefault("features", {})["map_pins"] = False
+                timeline_changed = True
+            main = main_track(timeline)
+            old = copy.deepcopy(timeline)
+            for track in timeline.get("tracks", []):
+                for item in list(track.get("items", [])):
+                    if item["type"] != "map":
+                        continue
+                    if item.get("locked"):
+                        raise RoughCutError(f"{item['id']} is locked; unlock it in the storyboard before turning map pins off")
+                    if track is main:
+                        index = track["items"].index(item)
+                        after = track["items"][index - 1]["id"] if index else None
+                        leave_out(timeline, item, "Map pins turned off", after=after)
+                    else:
+                        leave_out(timeline, item, "Map pins turned off")
+                    track["items"].remove(item)
+                    removed.append(item["id"])
+            if removed:
+                relay(timeline, old, media_doc)
+                timeline_changed = True
+                notes.append("map clips moved to Left out: " + ", ".join(removed))
+            if timeline_changed:
+                from .storyboard import commit
+
+                commit(job, timeline, media_doc, places)
+        if changed:
+            notes.append("map pins are off; the readings stay in places.json and media.json")
+        return _report(job, media_doc, places, "off", removed=removed, notes=notes, warnings=warnings)
+
+    if action not in ("set", "hide"):
+        raise RoughCutError(f"unknown pins action {action!r}")
+
+    place_id = getattr(args, "place_id", None)
+    if not place_id:
+        raise RoughCutError(f"pins {action} needs a place id, for example 'pins {action} p03'")
+    pin = by_id.get(place_id)
+    if pin is None:
+        known = ", ".join(sorted(by_id)) or "none"
+        raise RoughCutError(f"there is no pin {place_id!r}; pins are {known}")
+    changes: list[str] = []
+    privacy_changed = False
+
+    visibility = getattr(args, "visibility", None)
+    if action == "hide":
+        visibility = "hidden"
+    if visibility is not None:
+        if visibility != pin.get("visibility"):
+            changes.append(f"pin {pin['id']} is now {visibility}")
+            privacy_changed = True
+        pin["visibility"] = visibility
+        pin["visibility_by_user"] = True
+
+    name = getattr(args, "name", None)
+    if name is not None:
+        cleaned = " ".join(str(name).split())
+        if not cleaned:
+            raise RoughCutError("--name cannot be empty")
+        if cleaned != pin["name"]:
+            if effective_visibility(pin, pins) == "hidden":
+                changes.append(f"pin {pin['id']} was renamed; a hidden stop keeps its name out of the storyboard")
+            else:
+                changes.append(f"pin {pin['id']} is now named '{cleaned}'")
+        pin["name"] = cleaned
+        pin["named_by"] = "user"
+        pin["edited_by_user"] = True
+        pin["auto"] = False
+
+    lat, lng = getattr(args, "lat", None), getattr(args, "lng", None)
+    if (lat is None) != (lng is None):
+        raise RoughCutError("give both --lat and --lng to move a pin")
+    if lat is not None and lng is not None:
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+            raise RoughCutError(f"{lat}, {lng} is not a latitude and longitude")
+        if lat != pin["lat"] or lng != pin["lng"]:
+            for key in ("accuracy_m", "altitude_m", "heading_deg", "fix_utc", "estimated", "source_media"):
+                pin.pop(key, None)
+            pin.update(lat=lat, lng=lng, source="user", confidence="high", edited_by_user=True, auto=False)
+            changes.append(
+                f"pin {pin['id']} moved" + (f" to {lat!r}, {lng!r}" if pin.get("visibility", "exact") == "exact"
+                                            and effective_visibility(pin, pins) == "exact" else "")
+            )
+            privacy_changed = True
+
+    airport_text = getattr(args, "airport", None)
+    if airport_text is not None:
+        ap_lat, ap_lng = _parse_pair(airport_text, "--airport")
+        if not isinstance(pin.get("airport"), dict) or pin["airport"].get("lat") != ap_lat or pin["airport"].get("lng") != ap_lng:
+            pin["airport"] = {"lat": ap_lat, "lng": ap_lng}
+            if effective_visibility(pin, pins) == "hidden":
+                changes.append(f"pin {pin['id']} airport set; a hidden stop keeps it out of trip.json")
+            else:
+                changes.append(f"pin {pin['id']} airport set to {ap_lat!r}, {ap_lng!r}")
+            privacy_changed = True
+
+    if not changes:
+        return _report(job, media_doc, places, action, changes=["none"], notes=notes, warnings=warnings)
+
+    _write_places(job, places)
+    if privacy_changed:
+        changed_set = {pin["id"]}
+        scrubbed = _scrub_projects(job, changed_set)
+        if scrubbed:
+            notes.append("removed old map project files that held the earlier position: " + ", ".join(scrubbed))
+        if timeline is not None:
+            _, moved_notes, _ = _move_stale_maps_to_left_out(job, timeline, media_doc, places, changed_set)
+            notes += moved_notes
+    if timeline is not None:
+        from .storyboard import commit
+
+        # The storyboard carries the pin's visibility and name, so it follows every change.
+        commit(job, timeline, media_doc, places)
+    return _report(job, media_doc, places, action, changes=changes, notes=notes, warnings=warnings)
+
+
+def _parse_pair(text: str, what: str) -> tuple[float, float]:
+    parts = [p.strip() for p in str(text).replace(";", ",").split(",")]
+    if len(parts) != 2:
+        raise RoughCutError(f"{what} needs LAT,LNG such as 45.4705,-73.7408")
+    try:
+        lat, lng = float(parts[0]), float(parts[1])
+    except ValueError as exc:
+        raise RoughCutError(f"{what} needs numbers: LAT,LNG") from exc
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise RoughCutError(f"{what}: {lat}, {lng} is not a latitude and longitude")
+    return lat, lng
+
+
+# ── map command ──────────────────────────────────────────────────────────────
+
+def _breaks(timeline: dict, places: dict) -> list[dict]:
+    pins = places.get("places", [])
+    by_id = {p["id"]: p for p in pins}
+    scenes = timeline.get("scenes", [])
+    map_by_scene = {
+        item.get("scene"): item["id"]
+        for track in timeline.get("tracks", [])
+        for item in track.get("items", [])
+        if item["type"] == "map" and item.get("scene")
+    }
+    breaks: list[dict] = []
+    for index in range(len(scenes) - 1):
+        first, second = scenes[index], scenes[index + 1]
+        record: dict[str, Any] = {
+            "from_scene": first["id"], "to_scene": second["id"],
+            "from_place": first.get("place"), "to_place": second.get("place"),
+            "map_item": map_by_scene.get(second["id"]),
+            "suggested": False,
+        }
+        from_id, to_id = first.get("place"), second.get("place")
+        if not from_id or not to_id:
+            record["reason"] = f"scene {first['id'] if not from_id else second['id']} has no place"
+            breaks.append(record)
+            continue
+        from_pin, to_pin = by_id.get(from_id), by_id.get(to_id)
+        if from_pin is None or to_pin is None:
+            record["reason"] = "a pin is missing from places.json"
+            breaks.append(record)
+            continue
+        if from_id == to_id:
+            record["reason"] = "same place"
+            breaks.append(record)
+            continue
+        from_vis, to_vis = effective_visibility(from_pin, pins), effective_visibility(to_pin, pins)
+        if "hidden" in (from_vis, to_vis):
+            record["reason"] = "a stop is hidden"
+            breaks.append(record)
+            continue
+        from_pos, to_pos = public_position(from_pin, pins), public_position(to_pin, pins)
+        distance = haversine_km(from_pos[0], from_pos[1], to_pos[0], to_pos[1])
+        record.update({
+            "from_name": from_pin["name"], "to_name": to_pin["name"],
+            "from_position": [from_pos[0], from_pos[1]], "to_position": [to_pos[0], to_pos[1]],
+            "distance_km": round(distance, 1),
+        })
+        if distance < MIN_CHANGE_KM:
+            record["reason"] = f"places are {distance:.2f} km apart, which is not a real change"
+        else:
+            record["suggested"] = True
+        breaks.append(record)
+    return breaks
+
+
+def _airport_of(pin: dict) -> Optional[dict]:
+    airport = pin.get("airport")
+    if isinstance(airport, dict) and isinstance(airport.get("lat"), (int, float)) and isinstance(airport.get("lng"), (int, float)):
+        return {"lat": airport["lat"], "lng": airport["lng"]}
+    return None
+
+
+def _engine_choice(args: Any) -> tuple[str, Optional[str], list[str], list[str]]:
+    engine = getattr(args, "engine", None) or "offline"
+    style = getattr(args, "style", None)
+    warnings: list[str] = []
+    if engine not in ENGINES:
+        raise RoughCutError(f"unknown map engine {engine!r}; choose offline, maplibre or google")
+    if style is not None and style not in STYLES:
+        raise RoughCutError(f"unknown map style {style!r}; choose one of {', '.join(STYLES)}")
+    if engine == "offline":
+        if style not in (None, "3d-terrain", "classic-terrain", "dark"):
+            warnings.append("the offline engine draws its own globe and relief; --style is ignored")
+        style = None
+    else:
+        style = style or ("3d-terrain" if engine == "maplibre" else None)
+    return engine, style, warnings, []
+
+
+def _online_error() -> RoughCutError:
+    return RoughCutError(
+        "Online map services send stop names and positions to Google, MapLibre tiles or a routing service. "
+        "Tell the user before any stop is sent, offer the offline map, and pass --online-approved only after they agree."
+    )
+
+
+def _render_commands(skill_dir: Path, project: Path, engine: str, style: Optional[str]) -> list[list[str]]:
+    scripts = skill_dir / "scripts"
+    route_args = ["node", str(scripts / "route.mjs"), "--trip", str(project / "trip.json"), "--out", str(project)]
+    engine_args = ["--engine", engine]
+    if engine == "offline":
+        route_args.append("--offline")
+    else:
+        if style:
+            route_args += ["--style", style]
+            engine_args += ["--style", style]
+    render_args = [
+        "node", str(scripts / "render.mjs"), "--dir", str(project), *engine_args,
+        "--res", "1080p", "--out", str(project / "map.mp4"),
+    ]
+    qa_args = [
+        "node", str(scripts / "qa.mjs"), "--dir", str(project), "--video", str(project / "map.mp4"),
+        *engine_args, "--res", "1080p", "--out", str(project / "qa"),
+    ]
+    return [route_args, render_args, qa_args]
+
+
+def _command_text(argv: list[str]) -> str:
+    import shlex
+
+    return " ".join(shlex.quote(part) for part in argv)
+
+
+def _places_credit(job: Job, places: Optional[dict]) -> list[tuple[str, str, str]]:
+    if not places:
+        return []
+    attribution = places.get("attribution") or {}
+    named = any(pin.get("named_from") for pin in places.get("places", []))
+    if attribution.get("gazetteer") or named:
+        return [CREDIT_GEONAMES]
+    return []
+
+
+def _credit_rows_for(
+    engine: str,
+    style: Optional[str],
+    modes: list[str],
+    has_audio: bool,
+    routing_sources: list[str],
+    places: Optional[dict] = None,
+    job: Optional[Job] = None,
+) -> list[tuple[str, str, str]]:
+    rows: list[tuple[str, str, str]] = []
+    if engine == "offline":
+        rows.append(CREDIT_OFFLINE)
+    elif engine == "google":
+        rows.append(CREDIT_GOOGLE)
+    elif engine == "maplibre":
+        rows.append(CREDIT_MAPLIBRE)
+        if style and style != "satellite":
+            rows.append(CREDIT_TERRAIN)
+        if style == "satellite":
+            rows.append(CREDIT_SATELLITE)
+            rows.append(CREDIT_SATELLITE_WARNING)
+        if any(source in ("osrm-drive", "brouter-rail", "nominatim", "nominatim-airport") for source in routing_sources):
+            rows.append(CREDIT_ROUTING)
+    if has_audio:
+        for mode in modes:
+            credit = CREDIT_SOUNDS.get(mode)
+            if credit:
+                rows.append(credit)
+    if job is not None:
+        rows += _places_credit(job, places)
+    unique: list[tuple[str, str, str]] = []
+    for row in rows:
+        if row not in unique:
+            unique.append(row)
+    return unique
+
+
+def credit_rows(job: Job) -> list[tuple[str, str, str]]:
+    """Credit rows ``(kind, text, source)`` for the maps and sounds in the cut."""
+    media_doc = read_json(job.media_file) if job.media_file.is_file() else {"files": []}
+    places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
+    media = media_index(media_doc)
+    entries: list[dict] = []
+    if job.timeline_file.is_file():
+        try:
+            timeline = read_json(job.timeline_file)
+        except (OSError, ValueError):
+            timeline = {}
+        for track in timeline.get("tracks", []):
+            for item in track.get("items", []):
+                entry = media.get(item.get("media") or "")
+                if entry and isinstance(entry.get("map"), dict) and entry not in entries:
+                    entries.append(entry)
+    else:
+        entries = [e for e in media_doc.get("files", []) if isinstance(e.get("map"), dict)]
+    rows: list[tuple[str, str, str]] = []
+    for entry in entries:
+        record = entry["map"]
+        routing: list[str] = []
+        project = _project_of_entry(job, entry)
+        route_file = project / "route.json" if project else None
+        if route_file and route_file.is_file():
+            try:
+                route = read_json(route_file)
+                routing = [leg.get("routingSource") for leg in route.get("legs", []) if leg.get("routingSource")]
+            except (OSError, ValueError):
+                routing = []
+        rows += _credit_rows_for(
+            record.get("engine", "offline"), record.get("style"), [record.get("mode")],
+            bool(entry.get("has_audio")), routing, places=places, job=job,
+        )
+    rows += _places_credit(job, places)
+    unique: list[tuple[str, str, str]] = []
+    for row in rows:
+        if row not in unique:
+            unique.append(row)
+    return unique
+
+
+def _project_of_entry(job: Job, entry: dict) -> Optional[Path]:
+    path = str(entry.get("path") or "")
+    if not path.startswith("@job/"):
+        return None
+    return (job.directory / path[len("@job/"):]).parent
+
+
+def _check_trip_privacy(trip: dict, pins: list[dict]) -> None:
+    for stop in trip.get("stops", []):
+        lat, lng = stop.get("lat"), stop.get("lng")
+        if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
+            continue
+        for pin in pins:
+            visibility = effective_visibility(pin, pins)
+            if visibility == "hidden" and abs(pin["lat"] - lat) < 1e-6 and abs(pin["lng"] - lng) < 1e-6:
+                raise RoughCutError("trip.json holds the exact position of a hidden stop; run 'map plan' again")
+            if visibility == "area" and pin["lat"] == lat and pin["lng"] == lng:
+                public = public_position(pin, pins)
+                if public != (lat, lng):
+                    raise RoughCutError("trip.json holds the exact position of an area stop; run 'map plan' again")
+            airport = _airport_of(pin)
+            if visibility == "hidden" and airport and abs(airport["lat"] - lat) < 1e-6 and abs(airport["lng"] - lng) < 1e-6:
+                raise RoughCutError("trip.json holds the airport of a hidden stop; run 'map plan' again")
+
+
+def run_map_command(args: Any) -> dict:
+    job = job_from_args(args)
+    action = args.action
+    if action == "credits":
+        rows = credit_rows(job)
+        return {
+            "command": "map", "action": "credits", "ok": True,
+            "credits": [{"kind": kind, "text": text, "source": source} for kind, text, source in rows],
+        }
+    if not job.media_file.is_file():
+        raise RoughCutError("media.json is missing; run 'roughcut ingest FOLDER --job JOB' first")
+    media_doc = load_media(job.media_file)
+    places = _places_for(job, media_doc)
+    if not places.get("enabled"):
+        raise RoughCutError("Map pins are off. Ask the user first, then run 'pins on'.")
+    if not job.timeline_file.is_file():
+        raise RoughCutError("timeline.json is missing; run 'storyboard build' first")
+    timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+    pins = places.get("places", [])
+    by_id = {p["id"]: p for p in pins}
+
+    if action == "plan":
+        breaks = _breaks(timeline, places)
+        from_id, to_id = getattr(args, "from_place", None), getattr(args, "to_place", None)
+        if not from_id and not to_id:
+            return {"command": "map", "action": "plan", "ok": True, "breaks": breaks,
+                    "next": "Choose a break and a travel mode (car, train or plane), then pass --from-place and --to-place."}
+        if not from_id or not to_id:
+            raise RoughCutError("give both --from-place and --to-place")
+        match = next((b for b in breaks if b.get("from_place") == from_id and b.get("to_place") == to_id), None)
+        if match is None:
+            offered = [f"{b.get('from_place')} -> {b.get('to_place')} ({b.get('from_scene')} to {b.get('to_scene')})" for b in breaks]
+            raise RoughCutError(
+                f"there is no scene break from {from_id} to {to_id}; breaks are: " + (", ".join(offered) or "none")
+            )
+        if not match["suggested"]:
+            return {"command": "map", "action": "plan", "ok": True, "suggested": False, "break": match,
+                    "message": f"No map clip is suggested here: {match['reason']}."}
+        mode = getattr(args, "mode", None)
+        if not mode:
+            return {"command": "map", "action": "plan", "ok": True, "break": match, "suggested": True,
+                    "next": "Choose the travel mode: car, train or plane."}
+        if mode in OTHER_MODES or mode not in MAP_MODES:
+            return {
+                "command": "map", "action": "plan", "ok": True, "suggested": False, "excluded": True, "break": match,
+                "mode": mode,
+                "message": (
+                    f"A {mode} leg is left out: the map renderer animates only car, train and plane. "
+                    "Ask the user whether to draw it as a car, train or plane, or leave it out."
+                ),
+            }
+        from_pin, to_pin = by_id[from_id], by_id[to_id]
+        from_pos, to_pos = public_position(from_pin, pins), public_position(to_pin, pins)
+        stops = []
+        for pin, position in ((from_pin, from_pos), (to_pin, to_pos)):
+            stop: dict[str, Any] = {"id": pin["id"], "name": pin["name"], "lat": position[0], "lng": position[1]}
+            if mode == "plane":
+                airport = _airport_of(pin)
+                if airport is None:
+                    raise RoughCutError(
+                        f"pin {pin['id']} has no airport. Run 'pins set {pin['id']} --airport LAT,LNG' so the "
+                        "flight starts at the airport and the scene pin stays where it is."
+                    )
+                stop["airport"] = airport
+            stops.append(stop)
+        engine, style, warnings, _ = _engine_choice(args)
+        if engine != "offline" and not getattr(args, "online_approved", False):
+            raise _online_error()
+        if style == "satellite":
+            warnings.append(CREDIT_SATELLITE_WARNING[1])
+        width, height = timeline.get("size", [1920, 1080])
+        trip = {
+            "title": f"{from_pin['name']} to {to_pin['name']}",
+            "aspect": "16:9" if width >= height else "9:16",
+            "language": "en",
+            "stops": stops,
+            "legs": [{"from": from_id, "to": to_id, "mode": mode}],
+        }
+        project = job.maps_dir / f"{from_id}-{to_id}-{mode}"
+        project.mkdir(parents=True, exist_ok=True)
+        trip_file = project / "trip.json"
+        write_json(trip_file, trip)
+        plan = {
+            "schema": 1, "from": from_id, "to": to_id, "mode": mode, "engine": engine,
+            "from_scene": match["from_scene"], "to_scene": match["to_scene"],
+            "created": utc_now(),
+        }
+        if style:
+            plan["style"] = style
+        write_json(project / "plan.json", plan)
+        skill_dir = sibling_skill_dir("trove-video-mapview")
+        commands = _render_commands(skill_dir, project, engine, style)
+        rows = _credit_rows_for(engine, style, [mode], True, [], places=places, job=job)
+        return {
+            "command": "map", "action": "plan", "ok": True, "suggested": True,
+            "from_place": from_id, "to_place": to_id, "mode": mode, "engine": engine,
+            "style": style, "project": display_path(project, job.directory),
+            "trip": display_path(trip_file, job.directory), "stops": stops,
+            "commands": [_command_text(argv) for argv in commands],
+            "argv": commands, "warnings": warnings,
+            "credits": [{"kind": k, "text": t, "source": s} for k, t, s in rows],
+            "next": "Run the commands in order, look at qa/contact-sheet.png, then run 'map place --clip <project>/map.mp4'.",
+        }
+
+    if action == "place":
+        return _place_map(job, args, timeline, media_doc, places)
+
+    raise RoughCutError(f"unknown map action {action!r}")
+
+
+def _place_map(job: Job, args: Any, timeline: dict, media_doc: dict, places: dict) -> dict:
+    raw_clip = getattr(args, "clip", None)
+    if not raw_clip:
+        raise RoughCutError("map place needs --clip with the rendered map video")
+    clip = Path(raw_clip).expanduser()
+    if not clip.is_absolute():
+        clip = (Path.cwd() / clip) if (Path.cwd() / clip).is_file() else (job.directory / clip)
+    clip = clip.resolve()
+    if not clip.is_file():
+        raise RoughCutError(f"map clip not found: {raw_clip}")
+    project = clip.parent
+    plan_file = project / "plan.json"
+    plan = read_json(plan_file) if plan_file.is_file() else {}
+    from_id = getattr(args, "from_place", None) or plan.get("from")
+    to_id = getattr(args, "to_place", None) or plan.get("to")
+    mode = getattr(args, "mode", None) or plan.get("mode")
+    if not (from_id and to_id and mode):
+        raise RoughCutError("map place needs --from-place, --to-place and --mode (or a clip inside a planned map project)")
+    if plan and (plan.get("from"), plan.get("to"), plan.get("mode")) != (from_id, to_id, mode):
+        raise RoughCutError("the clip's plan.json is for another leg; pass the matching --from-place, --to-place and --mode")
+    if mode not in MAP_MODES:
+        raise RoughCutError(f"map place only accepts car, train or plane, not {mode!r}")
+    pins = places.get("places", [])
+    by_id = {p["id"]: p for p in pins}
+    from_pin, to_pin = by_id.get(from_id), by_id.get(to_id)
+    if from_pin is None or to_pin is None:
+        raise RoughCutError(f"pins {from_id} and {to_id} must both exist")
+    for pin in (from_pin, to_pin):
+        if effective_visibility(pin, pins) == "hidden":
+            raise RoughCutError(f"pin {pin['id']} is hidden, so it cannot be in a map clip")
+    from_pos, to_pos = public_position(from_pin, pins), public_position(to_pin, pins)
+    if not project.is_relative_to(job.maps_dir):
+        project = job.maps_dir / f"{from_id}-{to_id}-{mode}"
+        project.mkdir(parents=True, exist_ok=True)
+    trip_file = project / "trip.json"
+    if not trip_file.is_file():
+        raise RoughCutError(f"{display_path(trip_file, job.directory)} is missing; run 'map plan' first")
+    trip = read_json(trip_file)
+    stops = {stop.get("id"): stop for stop in trip.get("stops", [])}
+    for pin, position in ((from_pin, from_pos), (to_pin, to_pos)):
+        stop = stops.get(pin["id"]) or {}
+        if stop.get("lat") != position[0] or stop.get("lng") != position[1] or stop.get("name") != pin["name"]:
+            raise RoughCutError(
+                f"trip.json does not match pin {pin['id']} now; run 'map plan' and render the clip again"
+            )
+        airport = _airport_of(pin) if mode == "plane" else None
+        if mode == "plane" and stop.get("airport") != airport:
+            raise RoughCutError("trip.json does not match the airports now; run 'map plan' again")
+    _check_trip_privacy(trip, pins)
+    if clip.stat().st_mtime + 1.0 < trip_file.stat().st_mtime:
+        raise RoughCutError("the map clip is older than trip.json; render it again before placing it")
+    destination = project / "map.mp4"
+    if clip != destination:
+        shutil.copy2(clip, destination)
+    clip = destination
+    from . import decode
+
+    info = decode.probe(clip)
+    rate = parse_rate(timeline["rate"])
+    frames = round_frames(info["duration"], rate)
+    if frames < 1:
+        raise RoughCutError("the map clip is shorter than one frame")
+    duration = frac_str(info["duration"])
+    engine = plan.get("engine", "offline")
+    style = plan.get("style")
+    record = {
+        "from": from_id, "to": to_id, "mode": mode, "engine": engine, "style": style,
+        "positions": {from_id: [from_pos[0], from_pos[1]], to_id: [to_pos[0], to_pos[1]]},
+        "airports": {
+            from_id: ([from_pin["airport"]["lat"], from_pin["airport"]["lng"]] if mode == "plane" else None),
+            to_id: ([to_pin["airport"]["lat"], to_pin["airport"]["lng"]] if mode == "plane" else None),
+        },
+    }
+    rel = f"@job/{project.relative_to(job.directory).as_posix()}/map.mp4"
+    existing = next((e for e in media_doc.get("files", []) if e.get("path") == rel), None)
+    if existing is None:
+        media_id = new_id("m", {e["id"] for e in media_doc.get("files", [])})
+        entry = {
+            "id": media_id, "path": rel, "kind": "video", "origin": "map",
+            "duration": duration, "rate": frac_str(info["rate"]), "variable_rate": False,
+            "size": list(info["size"]), "rotation": 0, "has_audio": bool(info.get("has_audio")),
+            "color": {"tag": "bt709", "profile": "normal", "source": "probe"},
+            "map": record,
+        }
+        media_doc["files"].append(entry)
+    else:
+        media_id = existing["id"]
+        existing.update({
+            "duration": duration, "rate": frac_str(info["rate"]), "size": list(info["size"]),
+            "has_audio": bool(info.get("has_audio")), "map": record,
+        })
+        entry = existing
+    errors = validate_media_doc(media_doc)
+    if errors:
+        from .common import SchemaError
+
+        raise SchemaError("media.json", errors)
+    write_json(job.media_file, media_doc)
+
+    from .storyboard import commit, require_applied
+
+    require_applied(job)
+    timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+    scenes = timeline.get("scenes", [])
+    from_scene, to_scene = plan.get("from_scene"), plan.get("to_scene")
+    if not (from_scene and to_scene and any(s["id"] == from_scene for s in scenes) and any(s["id"] == to_scene for s in scenes)):
+        from_scene = to_scene = None
+        for first, second in zip(scenes, scenes[1:]):
+            if first.get("place") == from_id and second.get("place") == to_id:
+                from_scene, to_scene = first["id"], second["id"]
+                break
+    if not (from_scene and to_scene):
+        raise RoughCutError(f"no scene break goes from pin {from_id} to pin {to_id} in the timeline")
+    main = main_track(timeline)
+    old = copy.deepcopy(timeline)
+    notes: list[str] = []
+    replaced: list[str] = []
+    for item in list(main["items"]):
+        if item["type"] == "map" and item.get("scene") == to_scene:
+            if item.get("locked"):
+                raise RoughCutError(f"{item['id']} is locked; unlock it before replacing the map clip")
+            index = main["items"].index(item)
+            after = main["items"][index - 1]["id"] if index else None
+            leave_out(timeline, item, "Replaced by a new map clip", after=after)
+            main["items"].remove(item)
+            replaced.append(item["id"])
+    if replaced:
+        notes.append("replaced map clip(s): " + ", ".join(replaced))
+    target_index = next((i for i, item in enumerate(main["items"]) if item.get("scene") == to_scene), None)
+    if target_index is None:
+        raise RoughCutError(f"scene {to_scene} has no main shots to put the map clip in front of")
+    item_id = new_id("x", all_ids(timeline))
+    item = {
+        "id": item_id, "type": "map", "media": media_id, "in": "0/1", "at": 0, "frames": frames,
+        "scene": to_scene, "place": to_id,
+        "why": f"Map: {from_pin['name']} to {to_pin['name']}",
+        "status": "proposed",
+    }
+    main["items"].insert(target_index, item)
+    relay(timeline, old, media_doc)
+    validate_timeline(timeline, media=media_doc, places=places)
+    commit(job, timeline, media_doc, places)
+    rows = _credit_rows_for(engine, style, [mode], bool(entry.get("has_audio")), [], places=places, job=job)
+    warnings: list[str] = []
+    if style == "satellite":
+        warnings.append(CREDIT_SATELLITE_WARNING[1])
+    return {
+        "command": "map", "action": "place", "ok": True, "revision": timeline.get("revision", 0),
+        "item": item_id, "media": media_id, "frames": frames,
+        "seconds": round(float(frames_to_seconds(frames, rate)), 3),
+        "clip": display_path(clip, job.directory), "project": display_path(project, job.directory),
+        "replaced": replaced, "notes": notes, "warnings": warnings,
+        "credits": [{"kind": k, "text": t, "source": s} for k, t, s in rows],
+        "next": "Approve or trim the map row in storyboard.md, then run preview.",
+    }

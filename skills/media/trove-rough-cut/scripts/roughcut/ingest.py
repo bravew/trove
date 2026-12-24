@@ -456,6 +456,15 @@ def ingest_folder(args) -> dict:
         if clock.get("offset_s"):
             _apply_clock(affected, parse_fraction(clock["offset_s"]))
 
+    # Rendered map clips live in the job folder, not the footage folder, so a
+    # refresh keeps their media entries instead of scanning for them.
+    for path, previous in existing_media.items():
+        if str(path).startswith("@job/") and previous.get("id") not in {e["id"] for e in entries}:
+            kept = dict(previous)
+            kept.pop("copying", None)
+            entries.append(kept)
+    entries.sort(key=lambda e: e["id"])
+
     panoramas = _detect_panoramas(entries, folder)
     recordings = _detect_split_recordings(entries)
 

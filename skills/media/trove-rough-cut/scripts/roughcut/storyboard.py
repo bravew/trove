@@ -103,21 +103,63 @@ def _colour_text(job: Job) -> str:
 
 
 def place_line(scene: dict, places: Optional[dict]) -> str:
-    pins = {p["id"]: p for p in (places or {}).get("places", [])}
+    from .places import effective_visibility, origin_text, public_position
+
+    pins_list = (places or {}).get("places", [])
+    pins = {p["id"]: p for p in pins_list}
     pin = pins.get(scene.get("place"))
     if pin is None:
         return f"Place: {_cell(scene.get('place_name')) or 'unknown'}"
+    visibility = effective_visibility(pin, pins_list)
+    if visibility == "hidden":
+        return f"Place: Hidden stop · Pin {pin['id']} · hidden in the video"
     parts = [_cell(pin["name"])]
     if places.get("enabled"):
-        source = pin.get("source")
-        if isinstance(source, dict):
-            source = source.get("field") or source.get("media")
-        origin = {"exif": "from the photo", "user": "set by you"}.get(str(source).split(".")[0], f"from {source}")
-        accuracy = f"±{pin['accuracy_m']:g} m, " if pin.get("accuracy_m") is not None else ""
-        parts += [f"Pin {pin['id']}", f"{pin['lat']!r}, {pin['lng']!r} ({accuracy}{origin})"]
-        if pin["visibility"] != "exact":
-            parts.append({"area": "shown as an area", "hidden": "hidden in the video"}[pin["visibility"]])
+        lat, lng = public_position(pin, pins_list)
+        origin = origin_text(pin)
+        if visibility == "area":
+            parts += [f"Pin {pin['id']}", f"{lat!r}, {lng!r} ({origin})", "shown as an area"]
+        else:
+            accuracy = f"±{pin['accuracy_m']:g} m, " if pin.get("accuracy_m") is not None else ""
+            parts += [f"Pin {pin['id']}", f"{pin['lat']!r}, {pin['lng']!r} ({accuracy}{origin})"]
+            if pin.get("altitude_m") is not None:
+                parts.append(f"alt {pin['altitude_m']:g} m")
+            if pin.get("heading_deg") is not None:
+                parts.append(f"heading {pin['heading_deg']:g}°")
+            if pin.get("fix_utc"):
+                parts.append(f"fix {pin['fix_utc']}")
     return "Place: " + " · ".join(parts)
+
+
+def stops_table(places: Optional[dict]) -> list[str]:
+    """Every stop with the reading it came from; hidden stops keep no name or position."""
+    if not places or not places.get("enabled"):
+        return []
+    from .places import effective_visibility, origin_text, public_position
+
+    pins = places.get("places", [])
+    lines = ["## Stops"]
+    for pin in pins:
+        visibility = effective_visibility(pin, pins)
+        if visibility == "hidden":
+            lines.append(f"- Pin {pin['id']} · hidden")
+            continue
+        lat, lng = public_position(pin, pins)
+        parts = [f"Pin {pin['id']}", _cell(pin["name"]), f"{lat!r}, {lng!r}"]
+        if visibility == "area":
+            parts += ["shown as an area", _cell(origin_text(pin))]
+        else:
+            if pin.get("accuracy_m") is not None:
+                parts.append(f"±{pin['accuracy_m']:g} m")
+            if pin.get("altitude_m") is not None:
+                parts.append(f"alt {pin['altitude_m']:g} m")
+            if pin.get("heading_deg") is not None:
+                parts.append(f"heading {pin['heading_deg']:g}°")
+            if pin.get("fix_utc"):
+                parts.append(f"fix {pin['fix_utc']}")
+            parts.append(_cell(origin_text(pin)))
+        lines.append("- " + " · ".join(parts))
+    return [*lines, ""]
 
 
 def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional[dict] = None) -> dict[str, str]:
@@ -202,6 +244,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
                 cells = item_cells(item, timeline, names, host)
                 lines.append("| " + " | ".join(cells[c] for c in COLUMNS) + " |")
         lines.append("")
+    lines += stops_table(places)
     lines += ["## Requests", *(f"- {r}" for r in timeline.get("requests", [])), f"- {EXAMPLE}", ""]
     history = timeline.get("history", [])
     if history:
@@ -271,7 +314,7 @@ def parse(text: str) -> Board:
                 section = "scene"
                 if not scene.title:
                     board.problems.append(f"the heading {heading!r} needs a title")
-            elif heading.lower() in ("requests", "history", "left out"):
+            elif heading.lower() in ("requests", "history", "left out", "stops"):
                 section = heading.lower()
             else:
                 section = "top"
@@ -306,7 +349,7 @@ def parse(text: str) -> Board:
                 board.requests.append(request)
         elif section == "left out" and line.startswith("|"):
             board.left.append(" | ".join(_split_row(line)))
-        elif section != "history":
+        elif section not in ("history", "stops"):
             board.loose.append((f"(scene {scene.title}) " if section == "scene" and scene else "") + " ".join(line.split()))
     seen: Counter = Counter(row["ID"] for s in board.scenes for row in s.rows if row["ID"])
     for item_id, count in seen.items():
@@ -342,7 +385,7 @@ class Diff:
     def describe(self) -> list[str]:
         out = [f"title → {self.title}"] if self.title else []
         out += [f"scene {n} title → {t}" for n, t in self.scene_titles.items()]
-        out += [f"scene {n} place: {a} → {b}" for n, (a, b) in self.places.items()]
+        out += [f"scene {n} place: {_place_diff(a)} → {_place_diff(b)}" for n, (a, b) in self.places.items()]
         out += [f"{i} {c}: {a or 'empty'} → {b or 'empty'}" for i, cells in self.cells.items() for c, (a, b) in cells.items()]
         out += [f"{i} removed" for i in self.removed]
         if self.new_rows:
@@ -350,6 +393,13 @@ class Diff:
         if self.reordered:
             out.append("rows or scenes in another order")
         return out
+
+
+def _place_diff(text: str) -> str:
+    """Keep exact coordinates of an area or hidden pin out of logs."""
+    if "shown as an area" in text or "hidden in the video" in text:
+        return re.sub(r"-?\d+\.\d+\s*,\s*-?\d+\.\d+", "(position)", text)
+    return text
 
 
 def compare(base: Board, user: Board) -> Diff:
@@ -522,7 +572,10 @@ def _edit_place(scene: dict, was: str, now: str, places: Optional[dict], changes
             raise ValueError(f"there is no pin {pin_id}")
         scene["place"] = pin_id
         scene.pop("place_name", None)
-        changes.append(f"scene '{scene['title']}' now uses pin {pin_id}, {pins[pin_id]['name']}")
+        from .places import effective_visibility
+
+        label = pins[pin_id]["name"] if effective_visibility(pins[pin_id], list(pins.values())) != "hidden" else "a hidden stop"
+        changes.append(f"scene '{scene['title']}' now uses pin {pin_id}, {label}")
         old_name, old_spot = name, spot
     pin = pins.get(scene.get("place"))
     if spot and spot != old_spot:
@@ -530,20 +583,33 @@ def _edit_place(scene: dict, was: str, now: str, places: Optional[dict], changes
             raise ValueError(f"{spot[0]}, {spot[1]} is not a latitude and longitude")
         if pin is None:
             places = places or {"schema": 1, "enabled": False, "places": []}
-            pin = {"id": new_id("p", pins), "name": name or "Unnamed place", "visibility": "exact", "media": []}
+            pin = {"id": new_id("p", pins), "name": name or "Unnamed place", "visibility": "exact", "media": [],
+                   "named_by": "user", "auto": False, "edited_by_user": True}
             places["places"].append(pin)
             scene["place"] = pin["id"]
             scene.pop("place_name", None)
-        for key in ("accuracy_m", "altitude_m", "heading_deg", "fix_utc"):
+        for key in ("accuracy_m", "altitude_m", "heading_deg", "fix_utc", "estimated", "source_media"):
             pin.pop(key, None)
-        pin.update(lat=spot[0], lng=spot[1], source="user", confidence="high", edited_by_user=True)
-        changes.append(f"pin {pin['id']} moved to {spot[0]!r}, {spot[1]!r}")
+        pin.update(lat=spot[0], lng=spot[1], source="user", confidence="high", edited_by_user=True, auto=False)
+        from .places import effective_visibility
+
+        visibility = effective_visibility(pin, (places or {}).get("places", []))
+        if visibility == "exact":
+            changes.append(f"pin {pin['id']} moved to {spot[0]!r}, {spot[1]!r}")
+        else:
+            changes.append(f"pin {pin['id']} moved; its position stays {'hidden' if visibility == 'hidden' else 'shown only as an area'}")
     if name and name != old_name:
         if pin is not None:
             pin.update(name=name, named_by="user", edited_by_user=True)
+            from .places import effective_visibility
+
+            if effective_visibility(pin, list(pins.values())) == "hidden":
+                changes.append("a hidden pin was renamed; its name stays out of the storyboard")
+            else:
+                changes.append(f"place '{old_name}' is now '{name}'")
         else:
             scene["place_name"] = name
-        changes.append(f"place '{old_name}' is now '{name}'")
+            changes.append(f"place '{old_name}' is now '{name}'")
     return places
 
 

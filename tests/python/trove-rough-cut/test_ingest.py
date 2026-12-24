@@ -644,5 +644,6 @@ def test_places_module_groups_without_averaging_and_respects_distance():
     doc = places.build_places(media_doc, gazetteer=gazetteer)
     assert len(doc["places"]) == 1
     pin = doc["places"][0]
-    assert (pin["lat"], pin["lng"]) == (45.5004, -73.5504)  # the tighter reading, not an average
+    # A photo fix ranks above a phone video tag; the photo's position is used, not an average.
+    assert (pin["lat"], pin["lng"]) == (45.5, -73.55)
     assert pin["media"] == ["m001", "m002"]

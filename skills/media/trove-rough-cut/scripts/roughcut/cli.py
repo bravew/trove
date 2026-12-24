@@ -48,12 +48,28 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
         places = validate_places(read_json(job.places_file))
     timeline = _load_timeline(job, media, places)
+    from .maps import stale_map_items
+
+    stale = stale_map_items(timeline, media, places)
+    if stale:
+        raise RoughCutError("Nothing was exported:\n" + "\n".join(f"  - {line}" for line in stale))
     job_doc = job.load()
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
     if target in ("otio", "resolve", "premiere", "xml"):
         from .export_otio import export_file
 
-        result = export_file(timeline, media, job.media_root(job_doc), out_dir, target)
+        # Editors open real paths; a rendered map clip lives inside the job folder.
+        media_for_export = media
+        if any(str(entry.get("path", "")).startswith("@job/") for entry in media.get("files", [])):
+            media_for_export = {
+                **media,
+                "files": [
+                    {**entry, "path": str(job.media_path(entry["path"], job_doc))}
+                    if str(entry.get("path", "")).startswith("@job/") else entry
+                    for entry in media["files"]
+                ],
+            }
+        result = export_file(timeline, media_for_export, job.media_root(job_doc), out_dir, target)
         return {
             "command": "export",
             "target": target,
@@ -105,6 +121,10 @@ def cmd_check(args: argparse.Namespace) -> dict:
         try:
             timeline = _load_timeline(job, media, places)
             checked.append("timeline.json")
+            from .maps import stale_map_items
+
+            if media is not None:
+                problems.extend(stale_map_items(timeline, media, places))
             for item in (i for t in timeline["tracks"] for i in t["items"]):
                 if item["type"] in ("clip", "broll", "map", "photo") and media is not None:
                     path = job.media_path(next(f["path"] for f in media["files"] if f["id"] == item["media"]), job_doc)
@@ -268,12 +288,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 
     p = add("pins", cmd_pins, "map pin settings")
-    p.add_argument("action", choices=["on", "off", "set", "hide"])
+    p.add_argument("action", choices=["on", "off", "set", "hide", "list"])
     p.add_argument("place_id", nargs="?", help="place id")
     p.add_argument("--visibility", choices=["exact", "area", "hidden"])
     p.add_argument("--name", help="place name")
     p.add_argument("--lat", type=float)
     p.add_argument("--lng", type=float)
+    p.add_argument("--airport", metavar="LAT,LNG", help="airport coordinates for a flight leg")
 
     p = add("broll", cmd_broll, "source b-roll with clear rights")
     p.add_argument("action", choices=["search", "fetch", "add", "list"])
@@ -284,11 +305,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", help="pasted link or approved result url")
 
     p = add("map", cmd_map, "map pins and map transition clips")
-    p.add_argument("action", choices=["plan", "place"])
+    p.add_argument("action", choices=["plan", "place", "credits"])
     p.add_argument("--clip", help="rendered map clip path")
     p.add_argument("--from-place", help="starting place id")
     p.add_argument("--to-place", help="ending place id")
-    p.add_argument("--mode", choices=["car", "train", "plane"], default="car")
+    p.add_argument("--mode", choices=["car", "train", "plane", "walk", "cycle", "ferry", "bus", "boat"], default=None,
+                   help="travel mode the user confirmed (the renderer animates only car, train and plane)")
+    p.add_argument("--engine", choices=["offline", "maplibre", "google"], default=None)
+    p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark"], default=None)
+    p.add_argument("--online-approved", action="store_true",
+                   help="the user agreed that stops may be sent to an online map service")
 
     p = add("color", cmd_color, "colour plan, before/after sheet and settings")
     p.add_argument("action", choices=["plan", "sheet", "set", "off", "on", "look"])
