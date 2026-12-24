@@ -15,16 +15,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .common import Job, RoughCutError, SchemaError, display_path, read_json, utc_now, write_json
-
-
-def _job(args: argparse.Namespace, *, required: bool = True) -> Job:
-    raw = getattr(args, "job", None) or getattr(args, "job_global", None)
-    if not raw:
-        if required:
-            raise RoughCutError("--job is required: point it at the job folder (or the media folder to ingest)")
-        raise RoughCutError("--job is required")
-    return Job(Path(raw))
+from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json, utc_now, write_json
 
 
 def _load_media(job: Job) -> dict:
@@ -48,7 +39,7 @@ def _load_timeline(job: Job, media: Optional[dict] = None, places: Optional[dict
 # ── commands ─────────────────────────────────────────────────────────────────
 
 def cmd_export(args: argparse.Namespace) -> dict:
-    job = _job(args)
+    job = job_from_args(args)
     target = args.to
     media = _load_media(job)
     places = None
@@ -87,7 +78,7 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
 
 def cmd_check(args: argparse.Namespace) -> dict:
-    job = _job(args)
+    job = job_from_args(args)
     problems: list[str] = []
     checked: list[str] = []
     job_doc = job.load()
@@ -271,6 +262,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md")
     p.add_argument("action", choices=["build", "apply", "check", "restore"])
     p.add_argument("--id", dest="item_id", help="left-out id to restore (restore)")
+    p.add_argument("--from", dest="draft", metavar="FILE", help="draft JSON for the first cut (build)")
+    p.add_argument("--prefer", choices=["length", "out"], help="which one wins when Length and Out disagree")
+    p.add_argument("--keep", choices=["storyboard", "timeline"], help="settle a conflict; the other side is backed up")
+    p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 
     p = add("pins", cmd_pins, "map pin settings")
     p.add_argument("action", choices=["on", "off", "set", "hide"])

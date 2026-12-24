@@ -14,6 +14,7 @@ from . import metadata
 from .color_probe import detect_profile
 from .common import (
     Job,
+    job_from_args,
     RoughCutError,
     SchemaError,
     display_path,
@@ -667,7 +668,7 @@ def _apply_clock(affected: list[dict], offset: Fraction) -> tuple[list[str], lis
 
 
 def clock_correction(args) -> dict:
-    job = Job(args.job)
+    job = job_from_args(args)
     job_doc = job.load()
     media_doc = load_media(job.media_file)
     target = args.device

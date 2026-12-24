@@ -258,20 +258,20 @@ def parse_time_value(text: str, rate: Fraction) -> Fraction:
     raw = str(text).strip()
     if not raw:
         raise ValueError("empty time")
-    if ":" in raw:
-        # H:MM:SS.mmm or MM:SS.mmm -- colon form with a decimal last field.
-        parts = raw.split(":")
-        if len(parts) not in (2, 3):
-            raise ValueError(f"{raw!r} is not a time")
-        if "." in parts[-1] or "," in parts[-1]:
-            parts[-1] = parts[-1].replace(",", ".")
-            hours = int(parts[0]) if len(parts) == 3 else 0
-            minutes = int(parts[1]) if len(parts) == 3 else int(parts[0])
-            seconds = Fraction(parts[-1])
-            if seconds >= 60 or minutes >= 60 or hours < 0 or minutes < 0 or seconds < 0:
-                raise ValueError(f"{raw!r} is out of range")
-            return Fraction(hours * 3600 + minutes * 60) + seconds
+    if ";" in raw or raw.count(":") == 3:
         return Fraction(parse_timecode(raw, rate)) / rate
+    if ":" in raw:
+        # H:MM:SS(.mmm) or MM:SS(.mmm).  "0:01:05" is one minute and five
+        # seconds; only four fields or a ';' make it a timecode with frames.
+        parts = raw.replace(",", ".").split(":")
+        try:
+            hours = int(parts[0]) if len(parts) == 3 else 0
+            minutes, seconds = int(parts[-2]), Fraction(parts[-1])
+        except ValueError as exc:
+            raise ValueError(f"{raw!r} is not a time") from exc
+        if len(parts) > 3 or not 0 <= seconds < 60 or minutes < 0 or hours < 0 or (len(parts) == 3 and minutes >= 60):
+            raise ValueError(f"{raw!r} is out of range")
+        return Fraction(hours * 3600 + minutes * 60) + seconds
     value = parse_fraction(raw, "time")
     if value < 0:
         raise ValueError(f"{raw!r} is negative")
@@ -471,6 +471,13 @@ class Job:
 
     def revision_dir(self, revision: int, target: str) -> Path:
         return self.exports_dir / f"r{revision:03d}" / target
+
+
+def job_from_args(args: Any) -> Job:
+    raw = getattr(args, "job", None) or getattr(args, "job_global", None)
+    if not raw:
+        raise RoughCutError("--job is required: point it at the job folder (or the media folder to ingest)")
+    return Job(Path(raw))
 
 
 def display_path(path: os.PathLike | str, root: Optional[os.PathLike | str] = None) -> str:

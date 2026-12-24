@@ -1,0 +1,386 @@
+"""Change a timeline without breaking what hangs on it.
+
+The main track is a running order.  Everything else follows the shot it sits
+on: b-roll, extra sound and markers keep their place over that shot, camera
+angles keep their sync, and music ends with the programme.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from fractions import Fraction
+from typing import Any, Optional
+
+from .common import (
+    RoughCutError,
+    floor_frames,
+    frac_str,
+    frames_to_seconds,
+    parse_fraction,
+    parse_rate,
+    parse_time_value,
+    round_frames,
+    snap_to_frame,
+)
+from .timeline import PHOTO_MOVES, PHOTO_TREATMENTS, all_ids, main_track, media_index, new_id
+
+PREFIX = {"clip": "s", "photo": "p", "broll": "b", "map": "x", "title": "t"}
+DEFAULT_DISSOLVE_S = Fraction(1, 2)
+DEFAULT_STILL_S = Fraction(3)
+
+
+# ── small readers shared by drafts and the storyboard ────────────────────────
+
+def typed_seconds(text: Any, rate: Fraction) -> Fraction:
+    """A typed time such as ``4.8``, ``4.8 s`` or ``0:01:05.5``."""
+    raw = re.sub(r"\s*(s|sec|secs|seconds?)\.?$", "", str(text).strip(), flags=re.IGNORECASE)
+    return parse_time_value(raw, rate)
+
+
+def parse_transition(text: Any, rate: Fraction) -> Optional[dict]:
+    """``cut`` or ``dissolve 0.4``.  A cut is stored as no transition."""
+    raw = " ".join(str(text or "cut").lower().split())
+    if raw in ("cut", "", "none"):
+        return None
+    match = re.fullmatch(r"(?:dissolve|crossfade)(?: (.+))?", raw)
+    if not match:
+        raise ValueError(f"{text!r} is not a transition; write 'cut' or 'dissolve 0.4'")
+    seconds = typed_seconds(match.group(1), rate) if match.group(1) else DEFAULT_DISSOLVE_S
+    frames = round_frames(seconds, rate)
+    return {"kind": "dissolve", "frames": frames} if frames > 0 else None
+
+
+def find_media(media_doc: dict, name: str) -> dict:
+    """Look a source up by id, path or a file name that occurs once."""
+    wanted = str(name).strip()
+    files = media_doc.get("files", [])
+    for key in (lambda e: e["id"], lambda e: e["path"]):
+        for entry in files:
+            if key(entry) == wanted:
+                return entry
+    hits = [e for e in files if e["path"].rsplit("/", 1)[-1].lower() == wanted.lower()]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise ValueError(f"{wanted!r} matches several files: {', '.join(e['path'] for e in hits)}. Use the full path.")
+    raise ValueError(f"no source called {wanted!r} in media.json")
+
+
+def source_rate(entry: Optional[dict], fallback: Fraction) -> Fraction:
+    return parse_rate(entry["rate"]) if entry and entry.get("rate") else fallback
+
+
+def fit_source(item: dict, entry: Optional[dict], rate: Fraction) -> None:
+    """Refuse a range that is empty or runs past the end of its file."""
+    if item["frames"] < 1:
+        raise ValueError("the range is shorter than one frame")
+    if entry is None or entry.get("kind") == "photo" or entry.get("duration") is None:
+        return
+    start, duration = parse_fraction(item["in"]), parse_fraction(entry["duration"])
+    over = start + frames_to_seconds(item["frames"], rate) - duration
+    if start >= duration:
+        raise ValueError(f"In {float(start):.2f} is past the end of the file ({float(duration):.2f} s)")
+    if over > Fraction(1, 2) / rate:
+        # Two decimals can round the end of a file up, so forgive that much.
+        if over > Fraction(1, 100) + 1 / rate:
+            raise ValueError(f"Out {float(duration + over):.2f} is past the end of the file ({float(duration):.2f} s)")
+        item["frames"] = floor_frames(duration - start, rate)
+
+
+def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> dict:
+    """Build one timeline item from typed values.  ``at`` is set by :func:`relay`."""
+    rate = parse_rate(timeline["rate"])
+    kind = spec.get("type")
+    entry = find_media(media_doc, spec["media"]) if spec.get("media") else None
+    if entry is None and kind not in (None, "title"):
+        raise ValueError(f"a {kind} needs a source")
+    if kind is None:
+        kind = "title" if entry is None else "photo" if entry["kind"] == "photo" else "broll" if spec.get("over") else "clip"
+    if kind not in PREFIX:
+        raise ValueError(f"unknown item type {kind!r}")
+    item: dict = {"id": spec.get("id") or new_id(PREFIX[kind], used), "type": kind}
+    if entry is not None:
+        item["media"] = entry["id"]
+    length = typed_seconds(spec["length"], rate) if spec.get("length") not in (None, "") else None
+    out = spec.get("out") if spec.get("out") not in (None, "") else None
+    if kind in ("photo", "title"):
+        item["frames"] = round_frames(length if length is not None else DEFAULT_STILL_S, rate)
+    else:
+        start = snap_to_frame(typed_seconds(spec.get("in") or "0", rate), source_rate(entry, rate))
+        if out is None and length is None:
+            raise ValueError(f"{entry['path']}: give an Out or a Length")
+        end = typed_seconds(out, rate) if out is not None else None
+        if end is not None and length is not None and abs(end - start - length) > Fraction(1, 20) + 1 / rate:
+            raise ValueError(f"{entry['path']}: Length and Out do not agree")
+        item["in"] = frac_str(start)
+        item["frames"] = round_frames((end - start) if end is not None else length, rate)
+    item["at"] = 0
+    text = " ".join(str(spec.get("what") or spec.get("why") or "").split())
+    if kind == "title":
+        item["text"] = " ".join(str(spec.get("text") or text).split())
+        if not item["text"]:
+            raise ValueError("a title needs text")
+    elif text:
+        item["why"] = text
+    if spec.get("notes"):
+        item["notes"] = " ".join(str(spec["notes"]).split())
+    if kind == "photo":
+        item["treatment"] = spec.get("treatment", "full-screen")
+        item["move"] = spec.get("move", "none")
+        if item["treatment"] not in PHOTO_TREATMENTS or item["move"] not in PHOTO_MOVES:
+            raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
+    transition = parse_transition(spec.get("transition"), rate)
+    if transition:
+        item["transition"] = transition
+    # Web b-roll and maps wait for the user's yes.  Their own footage does not.
+    item["status"] = spec.get("status") or ("proposed" if kind in ("broll", "map") else "approved")
+    if spec.get("locked"):
+        item["locked"] = True
+    fit_source(item, entry, rate)
+    used.add(item["id"])
+    return item
+
+
+# ── leaving out and putting back ─────────────────────────────────────────────
+
+def leave_out(
+    timeline: dict, item: dict, reason: str, *, after: Optional[str] = None, over: Optional[dict] = None
+) -> dict:
+    """Move an item to the left-out list with everything needed to restore it.
+
+    ``after`` names the main shot before it.  ``over`` is the shot it covered.
+    """
+    rate = parse_rate(timeline["rate"])
+    start = parse_fraction(item.get("in") or "0/1")
+    kept = {key: value for key, value in item.items() if key != "beat"}
+    entry = {
+        "id": item["id"],
+        "in": frac_str(start),
+        "out": frac_str(start + frames_to_seconds(item["frames"], rate)),
+        "reason": reason,
+        "item": kept,
+    }
+    if item.get("media"):
+        entry["media"] = item["media"]
+    if after:
+        entry["after"] = after
+    if over:
+        entry["over"], entry["offset"] = over["id"], item["at"] - over["at"]
+    timeline.setdefault("rejected", []).append(entry)
+    return entry
+
+
+def host_at(items: list[dict], at: int) -> Optional[dict]:
+    """The main item on screen at a programme frame."""
+    return next((i for i in items if i["at"] <= at < i["at"] + i["frames"]), None)
+
+
+def overlay_track(timeline: dict) -> dict:
+    """The track for b-roll laid over the main picture, made when missing."""
+    for track in timeline["tracks"]:
+        if track.get("role") == "overlay":
+            return track
+    taken = {track["id"] for track in timeline["tracks"]}
+    number = 2
+    while f"V{number}" in taken:
+        number += 1
+    track = {"id": f"V{number}", "kind": "video", "role": "overlay", "enabled": True, "items": []}
+    timeline["tracks"].insert(timeline["tracks"].index(main_track(timeline)) + 1, track)
+    return track
+
+
+# ── ripple ───────────────────────────────────────────────────────────────────
+
+def relay(
+    timeline: dict,
+    old: dict,
+    media_doc: dict,
+    *,
+    anchors: Optional[dict[str, tuple[str, int]]] = None,
+) -> list[str]:
+    """Recalculate every programme position after the main track changed.
+
+    ``old`` is the timeline before the change.  ``anchors`` puts an overlay on
+    a named main item at a frame offset.  Returns notes about side effects.
+    """
+    rate = parse_rate(timeline["rate"])
+    media = media_index(media_doc)
+    anchors = anchors or {}
+    notes: list[str] = []
+    main = main_track(timeline)["items"]
+    old_main = main_track(old)["items"]
+    old_by, new_by = ({i["id"]: i for i in items} for items in (old_main, main))
+    old_end = old_main[-1]["at"] + old_main[-1]["frames"] if old_main else 0
+
+    gaps, end = {}, 0
+    for item in old_main:
+        gaps[item["id"]] = item["at"] - end
+        end = item["at"] + item["frames"]
+    cursor = lost_beats = 0
+    previous = None
+    for item in main:
+        cursor += gaps.get(item["id"], 0)
+        if item["at"] != cursor and item.pop("beat", None):
+            lost_beats += 1
+        item["at"] = cursor
+        cursor += item["frames"]
+        transition = item.get("transition")
+        if transition and transition.get("kind") == "dissolve":
+            limit = min(item["frames"], previous["frames"]) if previous else 0
+            if limit == 0:
+                item.pop("transition")
+                notes.append(f"{item['id']} is now first, so its dissolve became a cut")
+            elif transition["frames"] > limit:
+                transition["frames"] = limit
+                notes.append(f"{item['id']}: the dissolve was shortened to fit the shorter shot")
+        previous = item
+    if lost_beats:
+        notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music match' again")
+
+    def follow(item_id: str, at: int) -> Optional[int]:
+        if item_id in anchors:
+            host_id, offset = anchors[item_id]
+        else:
+            host = host_at(old_main, at)
+            if host is None:
+                return at
+            host_id, offset = host["id"], at - host["at"]
+        new, was = new_by.get(host_id), old_by.get(host_id)
+        if new is None:
+            return None
+        if item_id not in anchors and was and was.get("in") and new.get("in"):
+            offset -= round_frames(parse_fraction(new["in"]) - parse_fraction(was["in"]), rate)
+        return new["at"] + min(max(offset, 0), new["frames"] - 1)
+
+    for track in timeline["tracks"]:
+        role = track.get("role")
+        if track.get("items") is main:
+            continue
+        if role == "camera":
+            track["items"] = _follow_angle(track["items"], old_main, new_by, media, rate, all_ids(timeline))
+        elif role == "music":
+            track["items"] = _fit_music(track["items"], media, rate, old_end, cursor, notes)
+        else:
+            kept = []
+            for item in track["items"]:
+                at = follow(item["id"], item["at"])
+                if at is None or at >= cursor:
+                    if item.get("locked"):
+                        raise RoughCutError(f"{item['id']} is locked, and the shot under it was left out")
+                    leave_out(timeline, item, "The shot under it was left out", over=host_at(old_main, item["at"]))
+                    notes.append(f"{item['id']} moved to Left out, because the shot under it is gone")
+                    continue
+                item["at"] = at
+                kept.append(item)
+            kept.sort(key=lambda i: i["at"])
+            for index, item in enumerate(kept):
+                limit = kept[index + 1]["at"] if index + 1 < len(kept) else cursor
+                if item["at"] + item["frames"] > limit:
+                    if limit <= item["at"]:
+                        raise RoughCutError(f"{item['id']} and {kept[index + 1]['id']} now start on the same frame")
+                    if item.get("locked"):
+                        raise RoughCutError(f"{item['id']} is locked and no longer fits")
+                    item["frames"] = limit - item["at"]
+                    notes.append(f"{item['id']} was trimmed to {float(item['frames'] / rate):.1f} s to fit")
+            track["items"] = kept
+    markers = []
+    for index, marker in enumerate(timeline.get("markers", [])):
+        at = follow(marker.get("id") or f"marker {index}", marker["at"])
+        if at is None:
+            notes.append(f"marker '{marker['label']}' was on a shot that is gone")
+        else:
+            markers.append({**marker, "at": at})
+    timeline["markers"] = markers
+    return notes
+
+
+def _fit_music(items: list[dict], media: dict, rate: Fraction, old_end: int, end: int, notes: list[str]) -> list[dict]:
+    kept = []
+    for item in items:
+        if item["at"] >= end:
+            notes.append(f"{item['id']} started after the new end and was removed")
+            continue
+        finish = item["at"] + item["frames"]
+        if finish > end or finish == old_end:
+            duration = parse_fraction(media[item["media"]]["duration"])
+            available = floor_frames(duration - parse_fraction(item.get("in") or "0/1"), rate)
+            item["frames"] = min(end - item["at"], max(available, item["frames"] if finish > end else 0))
+            if item["at"] + item["frames"] < end:
+                notes.append(f"{item['id']} ends {float((end - item['at'] - item['frames']) / rate):.1f} s before the picture")
+        kept.append(item)
+    return kept
+
+
+def _follow_angle(
+    items: list[dict], old_main: list[dict], new_by: dict, media: dict, rate: Fraction, taken: set[str]
+) -> list[dict]:
+    """Keep a camera angle in sync with each main shot, extending into its file."""
+    old_by = {i["id"]: i for i in old_main}
+    used = {i["id"] for i in items}
+    taken = set(taken) | used
+    result: list[dict] = []
+    given: set[str] = set()
+    for shot in sorted(new_by.values(), key=lambda i: i["at"]):
+        was = old_by.get(shot["id"])
+        if was is None or shot["type"] != "clip":
+            continue
+        first = was["at"] + round_frames(parse_fraction(shot["in"]) - parse_fraction(was["in"]), rate)
+        for angle in items:
+            low, high = angle["at"], angle["at"] + angle["frames"]
+            if high <= was["at"] or low >= was["at"] + was["frames"]:
+                continue
+            start = parse_fraction(angle["in"])
+            if low <= was["at"]:
+                low = angle["at"] - floor_frames(start, rate)
+            if high >= was["at"] + was["frames"]:
+                high = angle["at"] + floor_frames(parse_fraction(media[angle["media"]]["duration"]) - start, rate)
+            begin, stop = max(first, low), min(first + shot["frames"], high)
+            if stop <= begin:
+                continue
+            piece = copy.deepcopy(angle)
+            piece["in"] = frac_str(start + frames_to_seconds(begin - angle["at"], rate))
+            piece["at"], piece["frames"] = shot["at"] + begin - first, stop - begin
+            last = result[-1] if result else None
+            if (
+                last
+                and last["media"] == piece["media"]
+                and last["at"] + last["frames"] == piece["at"]
+                and abs(parse_fraction(last["in"]) + frames_to_seconds(last["frames"], rate) - parse_fraction(piece["in"]))
+                < Fraction(1, 2) / rate
+            ):
+                last["frames"] += piece["frames"]
+                continue
+            if piece["id"] in given:
+                piece["id"] = new_id("c", taken)
+                taken.add(piece["id"])
+            given.add(piece["id"])
+            result.append(piece)
+    return result
+
+
+# ── checks a reader would want ───────────────────────────────────────────────
+
+def footage_notes(timeline: dict, media_doc: dict) -> list[str]:
+    """Repeated footage, and shots that use a range marked as left out."""
+    rate = parse_rate(timeline["rate"])
+    media = media_index(media_doc)
+    ranges = []
+    for track in timeline["tracks"]:
+        if track.get("role") not in ("main", "overlay") or not track.get("enabled", True):
+            continue
+        for item in track["items"]:
+            if item.get("media") and item["type"] in ("clip", "broll"):
+                start = parse_fraction(item["in"])
+                ranges.append((item["id"], item["media"], start, start + frames_to_seconds(item["frames"], rate)))
+    notes = []
+    for index, (a, source, start, end) in enumerate(ranges):
+        for b, other, low, high in ranges[index + 1:]:
+            if source == other and min(end, high) - max(start, low) > Fraction(1, 5):
+                notes.append(f"{a} and {b} show the same footage from {media[source]['path']}")
+        for entry in timeline.get("rejected", []):
+            if entry.get("media") != source or "item" in entry:
+                continue
+            low, high = parse_fraction(entry["in"]), parse_fraction(entry["out"])
+            if min(end, high) - max(start, low) > Fraction(1, 5):
+                notes.append(f"{a} uses {float(max(start, low)):.1f} to {float(min(end, high)):.1f} s, left out as {entry['id']}: {entry['reason']}")
+    return notes

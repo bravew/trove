@@ -437,7 +437,9 @@ def validate_timeline_doc(
                         errors.append(f"{where}: duplicate id {entry_id!r}")
                     seen_item_ids.add(entry_id)
             media_id = entry.get("media")
-            if not isinstance(media_id, str) or not media_id:
+            if media_id is None and (entry.get("item") or {}).get("type") == "title":
+                pass  # a left-out title has no media
+            elif not isinstance(media_id, str) or not media_id:
                 errors.append(f"{where}.media: must be a media id")
             elif media_by_id is not None and media_id not in media_by_id:
                 errors.append(f"{where}.media: unknown media {media_id!r}")

@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from . import color_probe, decode
-from .common import Job, RoughCutError
+from .common import Job, RoughCutError, job_from_args
 from .metadata import PROXY_EXTENSIONS
 from .timeline import load_media, media_index
 
@@ -164,7 +164,7 @@ def viewing_filters(entry: dict, source: Path, original: Path, lut: Optional[str
 
 
 def run_sheet_command(args) -> dict:
-    job = Job(args.job)
+    job = job_from_args(args)
     job_doc = job.load()
     entries = media_index(load_media(job.media_file))
     entry = entries.get(args.media_id)

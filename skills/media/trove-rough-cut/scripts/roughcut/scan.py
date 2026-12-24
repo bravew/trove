@@ -14,7 +14,7 @@ from typing import Optional
 import numpy as np
 
 from . import color_probe, decode, jitter
-from .common import Job, RoughCutError, fraction_from_float, frac_str, read_json, utc_now, write_json
+from .common import Job, RoughCutError, fraction_from_float, frac_str, job_from_args, read_json, utc_now, write_json
 from .sheets import Strip, clock_label, picture_source, to_image, viewing_filters, write_sheets
 from .timeline import load_media, media_index
 
@@ -344,7 +344,7 @@ def load_flags(job: Job, media_id: str) -> list[dict]:
 
 
 def run_scan(args) -> dict:
-    job = Job(args.job)
+    job = job_from_args(args)
     job_doc = job.load()
     rotated = set_rotation(job, args.rotate) if getattr(args, "rotate", None) else []
     if args.lut:

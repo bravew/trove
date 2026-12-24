@@ -150,7 +150,19 @@ positive whole frame count no longer than the shorter neighbouring item.
 
 `rejected` lists every range left out, with a stable `id`, the media, the
 source range, the reason and the evidence sheet. Nothing is deleted; `storyboard
-restore --id r031` puts a range back.
+restore --id r031` puts a range back. An entry that was once in the cut also
+keeps the whole `item`, the shot it came `after`, or the shot it was `over`.
+
+### Revisions
+
+Every generated version is kept as `revisions/r012.timeline.json` and
+`revisions/r012.storyboard.md`. `storyboard apply` compares the user's file with
+the text of the same revision, so do not edit or delete them. `requests` and
+`history` in `timeline.json` hold the open and the answered requests.
+
+When the main track changes, everything else follows its shot: b-roll and
+markers keep their moment, camera angles keep their sync, and music ends with
+the picture. A cut that moves loses its `beat`.
 
 ## `places.json`
 
