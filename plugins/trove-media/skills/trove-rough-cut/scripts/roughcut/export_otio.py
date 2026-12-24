@@ -10,13 +10,17 @@ Two quirks of the XML adapter are handled here:
   out of the XML and listed in the loss report;
 * a clip next to a dissolve whose source rate differs from the timeline rate
   gets a wrong source in-point, so those clips are expressed in timeline-rate
-  units for the XML only (within half a timeline frame of the true value).
+  units for the adapter and put back to the file's own rate afterwards (within
+  one source frame of the true value).
 """
 from __future__ import annotations
 
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+from xml.etree import ElementTree
 
 from .common import (
     RoughCutError,
@@ -183,13 +187,14 @@ def build_otio(
                 )
             dissolve = _transition_frames(item)
             if dissolve:
-                half = Fraction(dissolve, 2) / timeline_rate
+                # Whole frames on both sides, split the way the preview does it.
+                before = dissolve // 2
                 otio_track.append(
                     otio.schema.Transition(
                         name=f"{item['id']}-dissolve",
                         transition_type=otio.schema.TransitionTypes.SMPTE_Dissolve,
-                        in_offset=_add_rt(ot, half, timeline_rate),
-                        out_offset=_add_rt(ot, half, timeline_rate),
+                        in_offset=_add_rt(ot, before / timeline_rate, timeline_rate),
+                        out_offset=_add_rt(ot, (dissolve - before) / timeline_rate, timeline_rate),
                         metadata={"roughcut": {"item": item["id"], "frames": dissolve}},
                     )
                 )
@@ -252,6 +257,7 @@ def build_otio(
                         }
                     },
                 )
+                media_reference.name = Path(entry["path"]).name
             clip = otio.schema.Clip(
                 name=item["id"],
                 media_reference=media_reference,
@@ -410,6 +416,12 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _link_path(link: Optional[str]) -> Optional[str]:
+    if link and link.startswith("file://"):
+        return url2pathname(urlsplit(link).path)
+    return link
+
+
 def readback(path: Path) -> dict:
     """Read an exported .otio or .xml back into a plain summary for comparison."""
     otio, _ = _otio()
@@ -436,7 +448,7 @@ def readback(path: Path) -> dict:
                     entry["source_in_s"] = source_in_time.to_seconds()
                     entry["source_duration_s"] = source_range.duration.to_seconds()
                 entry["media_kind"] = type(getattr(item, "media_reference", None)).__name__
-                entry["target_url"] = getattr(getattr(item, "media_reference", None), "target_url", None)
+                entry["target_url"] = _link_path(getattr(getattr(item, "media_reference", None), "target_url", None))
                 entry["metadata"] = _plain(getattr(item, "metadata", {}) or {})
             elif isinstance(item, otio.schema.Transition):
                 entry["in_offset_s"] = item.in_offset.to_seconds()
@@ -471,6 +483,111 @@ def readback(path: Path) -> dict:
     }
 
 
+def _timecode_text(frame: int, base: int, drop: bool) -> str:
+    """Timecode for a frame count; ``drop`` for 29.97 and 59.94 (``base`` 30 or 60)."""
+    if drop:
+        dropped = base // 15
+        per_minute = base * 60 - dropped
+        tens, rest = divmod(frame, per_minute * 10 + dropped)
+        frame += dropped * 9 * tens
+        if rest >= base * 60:
+            frame += dropped * ((rest - dropped) // per_minute)
+    seconds, frames = divmod(frame, base)
+    mark = ";" if drop else ":"
+    return f"{seconds // 3600 % 24:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}{mark}{frames:02d}"
+
+
+def _xml_rate(rate_e: ElementTree.Element) -> Fraction:
+    base = int(rate_e.findtext("timebase", "30"))
+    ntsc = (rate_e.findtext("ntsc") or "").upper() == "TRUE"
+    return Fraction(base * 1000, 1001) if ntsc else Fraction(base)
+
+
+def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path) -> None:
+    """Correct what the adapter gets wrong in Premiere XML.
+
+    It writes plain paths where the format wants a URL, says every file has
+    sound, writes drop-frame sources as non-drop, repeats ``<rate>`` in each
+    clip and leaves the sequence without a frame size. Clips that were
+    expressed at the timeline rate for the adapter go back to the rate of
+    their own file.
+    """
+    tree = ElementTree.parse(path)
+    root = tree.getroot()
+    by_path = {_media_abs_path(entry, media_root): entry for entry in media_doc["files"]}
+
+    def size_into(parent: ElementTree.Element, size: Any) -> None:
+        for tag, value in zip(("width", "height"), size):
+            found = parent.find(tag)
+            if found is None:
+                found = ElementTree.SubElement(parent, tag)
+            found.text = str(int(value))
+
+    def to_native(parent: ElementTree.Element, native: Fraction, paths: tuple[str, ...]) -> None:
+        rate_e = parent.find("rate")
+        written = _xml_rate(rate_e)
+        if written == native:
+            return
+        for found in (parent.find(name) for name in paths):
+            if found is not None and found.text and int(found.text) >= 0:
+                found.text = str(round(int(found.text) * native / written))
+        for each in [rate_e, *parent.findall("timecode/rate")]:
+            each.find("timebase").text = str(round(native))
+            each.find("ntsc").text = "TRUE" if native.denominator == 1001 else "FALSE"
+
+    entries: dict[str, dict] = {}
+    for file_e in root.iter("file"):
+        link = file_e.find("pathurl")
+        if link is None or not link.text:
+            continue
+        entry = by_path.get(link.text)
+        link.text = Path(link.text).as_uri().replace("file://", "file://localhost", 1)
+        if entry is None:
+            continue
+        entries[file_e.get("id", "")] = entry
+        if entry.get("kind") == "video":
+            to_native(file_e, parse_rate(entry["rate"]), ("duration", "timecode/frame"))
+        media_e = file_e.find("media")
+        if media_e is not None:
+            sound = media_e.find("audio")
+            if sound is not None and entry.get("kind") != "audio" and not entry.get("has_audio"):
+                media_e.remove(sound)
+            picture = media_e.find("video")
+            if picture is not None and entry.get("size"):
+                traits = picture.find("samplecharacteristics")
+                if traits is None:
+                    traits = ElementTree.SubElement(picture, "samplecharacteristics")
+                size_into(traits, entry["size"])
+        code = file_e.find("timecode")
+        if code is not None:
+            base = int(code.findtext("rate/timebase", "30"))
+            frame = int(code.findtext("frame", "0"))
+            drop = bool((entry.get("timecode") or {}).get("drop_frame")) and base in (30, 60)
+            code.find("string").text = _timecode_text(frame, base, drop)
+            code.find("displayformat").text = "DF" if drop else "NDF"
+
+    for item_e in root.iter("clipitem"):
+        for extra in item_e.findall("rate")[1:]:
+            item_e.remove(extra)
+        file_e = item_e.find("file")
+        entry = entries.get(file_e.get("id", "")) if file_e is not None else None
+        if entry is not None and entry.get("kind") == "video":
+            to_native(item_e, parse_rate(entry["rate"]), ("in", "out", "duration"))
+
+    for video_e in root.iterfind(".//sequence/media/video"):
+        format_e = video_e.find("format")
+        if format_e is None:
+            format_e = ElementTree.Element("format")
+            video_e.insert(0, format_e)
+        traits = format_e.find("samplecharacteristics")
+        if traits is None:
+            traits = ElementTree.SubElement(format_e, "samplecharacteristics")
+        size_into(traits, timeline["size"])
+
+    body = ElementTree.tostring(root, encoding="unicode")
+    path.write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n{body}\n', encoding="utf-8")
+
+
 def export_file(
     timeline: dict,
     media_doc: dict,
@@ -493,6 +610,7 @@ def export_file(
         output = out_dir / "roughcut.xml"
         document = build_otio(timeline, media_doc, media_root, include_disabled=False, for_xml=True)
         otio.adapters.write_to_file(document, str(output), adapter_name="fcp_xml")
+        _polish_xml(output, timeline, media_doc, Path(media_root))
     report = loss_report(timeline_for_report, normalized)
     report_path = out_dir / "loss-report.json"
     write_json(report_path, report)

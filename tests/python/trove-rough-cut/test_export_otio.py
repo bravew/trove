@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from fractions import Fraction
 from pathlib import Path
+from urllib.parse import unquote
+from xml.etree import ElementTree
 
 import pytest
 
 from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
 from roughcut.common import parse_fraction
-from roughcut.export_otio import export_file, loss_report, readback
+from roughcut.export_otio import _timecode_text, export_file, loss_report, readback
 from roughcut.timeline import validate_media_doc, validate_timeline_doc
 
 RATE_SECONDS = float(Fraction(1) / TIMELINE_RATE)  # one timeline frame in seconds
@@ -184,3 +186,60 @@ def test_loss_report_for_xml_lists_metadata_and_frame_snapping(fixture):
 def test_exported_documents_validate_against_contract(fixture):
     assert validate_timeline_doc(fixture["timeline"], media=fixture["media_doc"]) == []
     assert validate_media_doc(fixture["media_doc"]) == []
+
+
+def _xml_files(exported):
+    root = ElementTree.parse(exported["xml_path"]).getroot()
+    return root, {f.findtext("name"): f for f in root.iter("file") if f.find("pathurl") is not None}
+
+
+def test_xml_links_are_urls_and_keep_the_file_name(fixture, exported):
+    _, files = _xml_files(exported)
+    entry = files["photo é #.jpg"]
+    link = entry.findtext("pathurl")
+    assert link.startswith("file://localhost/")
+    assert "#" not in link and " " not in link
+    assert Path(unquote(link.removeprefix("file://localhost"))).samefile(fixture["media_root"] / "photo é #.jpg")
+
+
+def test_xml_says_which_files_have_sound(exported):
+    _, files = _xml_files(exported)
+    sound = {name: f.find("media/audio") is not None for name, f in files.items()}
+    assert sound["clip 25.mp4"] and sound["music.m4a"]
+    assert not sound["photo é #.jpg"] and not sound["broll é.mp4"]
+
+
+def test_xml_describes_each_file_and_clip_at_its_own_rate(fixture, exported):
+    root, files = _xml_files(exported)
+    assert files["clip 25.mp4"].findtext("rate/timebase") == "25"
+    assert files["clip 25.mp4"].findtext("duration") == "250"
+    clips = {c.findtext("name"): c for c in root.find(".//video/track").iter("clipitem")}
+    # s002 (25 fps) and s005 (23.976 fps) sit next to a dissolve.
+    assert clips["s002"].findtext("rate/timebase") == "25"
+    assert clips["s002"].findtext("in") == "50"
+    assert clips["s005"].findtext("rate/timebase") == "24"
+    assert all(len(c.findall("rate")) == 1 for c in clips.values())
+    traits = root.find(".//sequence/media/video/format/samplecharacteristics")
+    assert [int(traits.findtext(k)) for k in ("width", "height")] == list(fixture["timeline"]["size"])
+
+
+def test_xml_keeps_drop_frame_timecode(exported):
+    _, files = _xml_files(exported)
+    code = files["clip 2997.mp4"].find("timecode")
+    assert (code.findtext("string"), code.findtext("displayformat")) == ("01:00:00;02", "DF")
+    assert files["clip 25.mp4"].findtext("timecode/displayformat") == "NDF"
+
+
+@pytest.mark.parametrize("frame,base,text", [
+    (0, 30, "00:00:00;00"), (1799, 30, "00:00:59;29"), (1800, 30, "00:01:00;02"),
+    (17981, 30, "00:09:59;29"), (17982, 30, "00:10:00;00"), (107892, 30, "01:00:00;00"),
+    (3599, 60, "00:00:59;59"), (3600, 60, "00:01:00;04"),
+])
+def test_drop_frame_text(frame, base, text):
+    assert _timecode_text(frame, base, True) == text
+
+
+@pytest.mark.parametrize("kind", ["otio", "xml"])
+def test_odd_dissolve_keeps_its_length(exported, kind):
+    dissolves = [e for e in exported[kind]["tracks"][0]["items"] if e["kind"] == "Transition"]
+    assert [round(d["duration_s"] * float(TIMELINE_RATE), 3) for d in dissolves] == [12, 15]
