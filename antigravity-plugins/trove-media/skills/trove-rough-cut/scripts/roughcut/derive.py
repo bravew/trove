@@ -19,7 +19,7 @@ import numpy as np
 from PIL import Image
 
 from . import decode
-from .common import Job, RoughCutError, frac_str, frames_to_seconds, job_from_args, parse_fraction, round_frames, write_json
+from .common import RoughCutError, frac_str, frames_to_seconds, job_from_args, parse_fraction, round_frames, write_json
 from .formats import Space, clip_rate
 from .layout import find_media, typed_seconds
 from .timeline import load_media, new_id, validate_media
