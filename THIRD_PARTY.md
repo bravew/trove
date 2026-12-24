@@ -26,9 +26,12 @@ changed the cut defaults; the Trove front states both requirements.
 **Trove redistributes upstream code, not only adapted prose.** The selection
 carries upstream's `scripts/` Python engine (42 tools plus shared modules),
 `references/`, and `templates/`, byte-for-byte apart from four recorded
-`replace-literal` transforms. `references/LICENSE.md` carries the upstream MIT
-notice, and `THIRD_PARTY.md` and `upstream.yaml` record the pinned revision, so
-the notice obligation travels with every host bundle.
+`replace-literal` transforms and `upstream-patches/trove-ffmpeg/local.patch`.
+The patch adds opt-in 10-bit HEVC and ProRes output to `color.py` for LUTs,
+HDR-to-SDR conversion, and primary correction. `references/LICENSE.md`
+carries the upstream MIT notice, and `THIRD_PARTY.md` and `upstream.yaml`
+record the pinned revision, so the notice obligation travels with every host
+bundle.
 
 Upstream's own `SKILL.md` exceeds the Trove body budget, so it is byte-synced to
 `references/runtime-spec.md` and a Trove-authored `SKILL.md.tmpl` front (kept

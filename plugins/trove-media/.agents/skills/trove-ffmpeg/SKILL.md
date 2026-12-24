@@ -16,10 +16,10 @@ This skill ships Trove conventions. Prefer existing project patterns over generi
 
 # trove-ffmpeg
 
-A thin front over a vendored ffmpeg engine, byte-synced from
-`kajisho5/ffmpeg-skill` at the revision recorded in `upstream.yaml`. Trove
-redistributes the upstream Python scripts; `references/LICENSE.md` carries the
-upstream MIT notice.
+A thin front over a vendored ffmpeg engine from `kajisho5/ffmpeg-skill`.
+`upstream.yaml` records the pinned revision, transforms, and local patch.
+Trove redistributes the upstream Python scripts; `references/LICENSE.md`
+carries the upstream MIT notice.
 
 ## Prerequisites and preflight
 
@@ -46,9 +46,9 @@ work around the gap.
 ## Read the manual first
 
 Load `references/runtime-spec.md` before the first job in a session. It is the
-operating manual: it holds the script table, every flag, the workflow, and the
-delivery rules. This front deliberately restates none of it, so anything written
-here cannot drift from the vendored spec.
+operating manual for the upstream tools, workflow, and delivery rules.
+For Trove's opt-in 10-bit grading and encoder choices, see the command help
+in `scripts/color.py`.
 
 The engine lives in `scripts/`. Invoke it from the skill directory:
 

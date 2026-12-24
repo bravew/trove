@@ -1,0 +1,385 @@
+diff --git a/scripts/_common/color.py b/scripts/_common/color.py
+index 28b9b51..5c80c19 100644
+--- a/scripts/_common/color.py
++++ b/scripts/_common/color.py
+@@ -491,7 +491,8 @@ TONEMAP_REFERENCE_NITS = 100.0
+ HLG_PEAK_NITS = 1000.0
+ 
+ 
+-def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: float = 0.0) -> str:
++def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: float = 0.0,
++                     *, out_fmt: str = "yuv420p") -> str:
+     """PQ / HLG / Dolby Vision to BT.709 SDR: linearise at 100 nits per unit, tone-map the source
+     peak (`peak` nits for PQ, 1000 for HLG) to SDR white, re-encode as BT.709 limited range."""
+     v = meta["video"]
+@@ -512,12 +513,12 @@ def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: floa
+         "zscale=p=bt709",
+         f"tonemap=tonemap={tonemap}:desat={desat:g}:peak={source_peak / TONEMAP_REFERENCE_NITS:g}",
+         "zscale=t=bt709:m=bt709:r=tv",
+-        "format=yuv420p",
++        f"format={out_fmt}",
+     ]
+     return ",".join(chain)
+ 
+ 
+-def bt2020_sdr_to_bt709_chain(meta: dict) -> str:
++def bt2020_sdr_to_bt709_chain(meta: dict, *, out_fmt: str = "yuv420p") -> str:
+     """Gamut conversion only, for BT.2020 primaries on an SDR transfer (probe: `bt2020_or_hdr`
+     true, `hdr_signal` false). Such a file is already display-referred SDR: linearising it with
+     its own transfer, mapping the primaries to BT.709 and re-applying the BT.709 transfer keeps
+@@ -531,7 +532,7 @@ def bt2020_sdr_to_bt709_chain(meta: dict) -> str:
+         "format=gbrpf32le",
+         "zscale=p=bt709",
+         "zscale=t=bt709:m=bt709:r=tv",
+-        "format=yuv420p",
++        f"format={out_fmt}",
+     ])
+ 
+ 
+diff --git a/scripts/_common/decision.py b/scripts/_common/decision.py
+index d0922bb..66fec9e 100644
+--- a/scripts/_common/decision.py
++++ b/scripts/_common/decision.py
+@@ -1140,6 +1140,40 @@ def encoder_args(codec: str, crf: int, preset: str, meta: Optional[Dict[str, Any
+     return _maybe_hw(codec, crf, meta, keep_bt709, _cpu_encoder_args(codec, crf, preset, meta, keep_bt709))
+ 
+ 
++COLOR10_FORMATS = {"hevc": "yuv420p10le", "prores": "yuv422p10le"}
++
++
++def color10_args(codec: str, crf: int, preset: str) -> List[str]:
++    """Encode an already graded, BT.709-labelled 10-bit picture, never an HDR encoder line."""
++    cpu_name = "libx265" if codec == "hevc" else "prores_ks"
++    hw: List[str] = []
++    have = ffmpeg_encoders() if STATE.hw or STATE.hw_source != "flag" else set()
++    if platform.system() == "Darwin" and hw_platform_reason() is None and f"{codec}_videotoolbox" in have:
++        if codec == "hevc":
++            hw = ["-c:v", "hevc_videotoolbox", "-q:v", str(vt_quality("hevc", crf)),
++                  "-profile:v", "main10", "-pix_fmt", "p010le", "-tag:v", "hvc1", "-movflags", "+faststart"]
++        else:
++            hw = ["-c:v", "prores_videotoolbox", "-profile:v", "hq", "-pix_fmt", "p210le"]
++    elif platform.system() != "Darwin" and codec == "hevc" and "hevc_nvenc" in have:
++        hw = ["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr",
++              "-cq", str(min(51, crf + 1)), "-b:v", "0", "-profile:v", "main10", "-pix_fmt", "p010le",
++              "-tag:v", "hvc1", "-movflags", "+faststart"]
++    if hw and cpu_name not in have:
++        if platform.system() == "Darwin":
++            _note_vt_in_place_of(cpu_name, hw[1])
++        return hw  # this build has no CPU encoder to fall back to
++    cpu = _cpu_encoder_args(codec, crf, preset, keep_bt709=False)
++    if codec == "hevc":
++        cpu[cpu.index("-pix_fmt") + 1] = COLOR10_FORMATS[codec]
++        cpu += ["-profile:v", "main10"]
++    if hw:
++        STATE.hw_swaps.append((list(hw), cpu))  # the existing runner retries encoder refusals only
++        return hw
++    if STATE.hw:
++        STATE.hw_notes.append(f"no 10-bit hardware encoder available for {codec}; encoded on the CPU")
++    return cpu
++
++
+ def _cpu_encoder_args(codec: str, crf: int, preset: str, meta: Optional[Dict[str, Any]] = None, keep_bt709: bool = True) -> List[str]:
+     """The one place that turns (--codec, --quality, --preset, source) into encoder options.
+ 
+diff --git a/scripts/color.py b/scripts/color.py
+index 9800afd..8b7571c 100755
+--- a/scripts/color.py
++++ b/scripts/color.py
+@@ -19,10 +19,12 @@ Examples:
+   python3 color.py logo_4444.mov --correct --exposure 0.3 --keep-alpha -o logo_graded.mov   # alpha kept, ProRes 4444
+   python3 color.py graded.mp4 --correct --legalize ebu-r103            # clamp only: no correction values given
+   python3 color.py log.mov --lut to709.cube --legalize bt709           # the LUT, then the clamp, one encode
++  python3 color.py log.mov --lut to709.cube --10bit --codec prores -o graded.mov
++  python3 color.py iphone_hdr.mov --to-sdr --10bit -o graded.mp4       # Main10 HEVC with BT.709 SDR tags
+ 
+ --legalize bt709|ebu-r103 (with --to-sdr, --lut or --correct) clamps every luma and chroma sample into
+-the standard's legal range after the picture has become 8-bit 4:2:0, the last filter before the
+-encoder, then measures the written file the way check.py --levels does (`legalize` in the JSON): the
++the standard's legal range at the selected output depth and chroma subsampling, then measures the
++written file the way check.py --levels does (`legalize` in the JSON): the
+ encoder's error around clamped edges can leave a few decoded samples out, and the legal_levels step
+ passes with up to 1 % of one frame's luma or chroma samples out of range.
+ """
+@@ -36,13 +38,15 @@ from typing import List, Optional
+ from _common.runner import absent_word, carried_stream_maps, fail_if_classified, refuse_outside_roots
+ from _common import STATE, add_common, refuse_unread, analyze_levels, LEGAL_RANGE_CHOICES, legal_limits, measure_signal_range, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, ffmpeg_bsfs, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, x264_args, X264_PRESETS, fmt_secs
+ from _common.emit import note, refuse, warn
+-from _common.color import is_rgb, rgb_to_bt709_filter
++from _common.color import _SWS_OUT_MATRIX, is_rgb, rgb_to_bt709_filter
+ from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
+                            matrix_label, report as alpha_report, rgb_line, rgb_to_bt709_line, source_alpha, tag_args,
+                            unpremultiply_leg, video_line, wide_merge_leg)
+-from _common.decision import keeps_source_tags
++from _common.decision import COLOR10_FORMATS, color10_args, keeps_source_tags
+ from _common.color import bt2020_sdr_to_bt709_chain, hdr_to_sdr_chain, is_bt2020_sdr  # noqa: E402,F401
+ 
++SDR_FRAME_TAGS = "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
++
+ # the curves of FFmpeg's CPU `tonemap` filter (every version from 5.1 to 9). bt2390 was listed
+ # until 2.24 but exists only in tonemap_opencl/libplacebo, so choosing it always failed.
+ TONEMAPS = ["hable", "mobius", "reinhard", "clip", "linear", "gamma"]
+@@ -101,7 +105,7 @@ def _checked_levels(args: argparse.Namespace, flag: str) -> int:
+ 
+ 
+ def correction_chain(args: argparse.Namespace, out_fmt: str = "yuv420p", matrix: str = "bt601",
+-                     rgb_in: bool = False) -> str:
++                     rgb_in: bool = False, *, ten_bit: bool = False) -> str:
+     """Always-present filter stages, in a fixed order chosen so each stage sees a picture already
+     corrected by the previous one: exposure (linear light level) -> white balance (temperature/tint/
+     lift/gain, so contrast/saturation act on colour-balanced footage) -> contrast/saturation/gamma
+@@ -141,7 +145,6 @@ def correction_chain(args: argparse.Namespace, out_fmt: str = "yuv420p", matrix:
+         # "unchanged" adds no term at all
+         rgb.append(f"colortemperature=temperature={temperature:g}")
+     rgb.append(f"colorbalance=rs={lift:g}:gs={lift:g}:bs={lift:g}:rm={rm:g}:gm={gm:g}:bm={bm:g}:rh={gain:g}:gh={gain:g}:bh={gain:g}")
+-    terms = [_rgb_stage(rgb, out_fmt, matrix, rgb_in), f"eq=contrast={contrast:g}:saturation={saturation:g}:gamma={gamma:g}"]
+     rgb2 = []
+     if (in_black, in_white, out_black, out_white) != (0, 255, 0, 255):
+         rimin, rimax = in_black / 255.0, in_white / 255.0
+@@ -154,12 +157,26 @@ def correction_chain(args: argparse.Namespace, out_fmt: str = "yuv420p", matrix:
+         )
+     if args.curves:
+         rgb2.append(f"curves=preset={args.curves}")
+-    if rgb2:
+-        terms.append(_rgb_stage(rgb2, out_fmt, matrix))
++    if ten_bit:
++        # eq negotiates 8-bit YUV. Do contrast/gamma on 16-bit luma and saturation on 16-bit
++        # chroma instead; subsample once, at the end, in the selected 10-bit output format.
++        terms = [_rgb_stage(rgb, "yuv444p16le", matrix, rgb_in, out_matrix="bt709")]
++        if (contrast, saturation, gamma) != (1, 1, 1):
++            # Limited-range 16-bit Y: 4096..60160 (span 56064); neutral chroma: 32768.
++            y = "val" if (contrast, gamma) == (1, 1) else (
++                f"4096+56064*pow(clip(((val-4096)/56064-0.5)*{contrast:g}+0.5,0,1),{1/gamma:g})+0.5")
++            c = f"32768+(val-32768)*{saturation:g}+0.5"
++            terms.append(f"lutyuv=y='{y}':u='{c}':v='{c}'")
++        terms.append(_rgb_stage(rgb2, out_fmt, "bt709", out_matrix="bt709") if rgb2 else f"format={out_fmt}")
++    else:
++        terms = [_rgb_stage(rgb, out_fmt, matrix, rgb_in), f"eq=contrast={contrast:g}:saturation={saturation:g}:gamma={gamma:g}"]
++        if rgb2:
++            terms.append(_rgb_stage(rgb2, out_fmt, matrix))
+     return ",".join(terms)
+ 
+ 
+-def _rgb_stage(filters: list, out_fmt: str = "yuv420p", matrix: str = "bt601", rgb_in: bool = False) -> str:
++def _rgb_stage(filters: list, out_fmt: str = "yuv420p", matrix: str = "bt601", rgb_in: bool = False,
++               *, out_matrix: Optional[str] = None) -> str:
+     """Wrap a run of RGB-only filters in explicit, matching YUV<->RGB conversions.
+ 
+     exposure/colortemperature/colorbalance/colorlevels/curves take RGB, so libavfilter inserts a
+@@ -189,8 +206,8 @@ def _rgb_stage(filters: list, out_fmt: str = "yuv420p", matrix: str = "bt601", r
+     the way out asked for (30C050 as 26AB4D again; 6.1 was right either way). Seen in CI, not
+     traced inside FFmpeg: --lut-strength 0, whose chain has the way out alone, was right there."""
+     way_in = "format=gbrpf32le," if rgb_in else f"scale=in_color_matrix={matrix},format=gbrpf32le,"
+-    return (way_in + ",".join(filters)
+-            + f",scale=out_color_matrix={matrix},format={out_fmt}")
++    way_out = f"scale=out_color_matrix={out_matrix}:out_range=tv" if out_matrix else f"scale=out_color_matrix={matrix}"
++    return way_in + ",".join(filters) + f",{way_out},format={out_fmt}"
+ 
+ 
+ def working_matrix(meta=None) -> "str | None":
+@@ -213,7 +230,7 @@ def working_matrix(meta=None) -> "str | None":
+ _SWS_MATRIX = {"smpte170m": "bt601", "bt470bg": "bt601", "smpte240m": "smpte240m", "fcc": "fcc"}
+ 
+ 
+-def lut_legs(meta=None, out_fmt: str = "yuv420p") -> "tuple":
++def lut_legs(meta=None, out_fmt: str = "yuv420p", *, ten_bit: bool = False) -> "tuple":
+     """(to RGB, back to YUV) around --lut's lut3d: explicit BT.709 conversions through float RGB,
+     the matrix the picture holds when it reaches them (an untagged or BT.709 source as it is, a
+     BT.601 or RGB one after x264_args(source=...)'s conversion), limited range on the way out.
+@@ -225,6 +242,11 @@ def lut_legs(meta=None, out_fmt: str = "yuv420p") -> "tuple":
+     _rgb_stage) these legs use the BT.709 the picture is: an identity LUT then returns every sample
+     as --lut-strength 0, which applies none, does (6.1, BT.709/BT.601/untagged, limited and full
+     range, 8- and 10-bit). The input range is read from the frames, as every scale here reads it."""
++    if ten_bit:
++        # Read the actual matrix and grade in wide RGB; both the LUT and the strength blend
++        # stay at 16 bits. Convert to the requested 10-bit YUV format only after the grade.
++        matrix_in = "" if is_rgb(meta) else f"scale=in_color_matrix={grade10_matrix(meta)},"
++        return matrix_in + "format=gbrp16le", rgb_to_bt709_filter(out_fmt)
+     # --codec prores (and an alpha line, --keep-alpha) keeps a BT.601 (or other non-BT.709)
+     # source's matrix and tags instead of converting it (decision.video_args), so the legs use
+     # that matrix (#416 review)
+@@ -239,6 +261,19 @@ def lut_legs(meta=None, out_fmt: str = "yuv420p") -> "tuple":
+     return (way_in, f"scale=out_color_matrix={matrix}:out_range=tv,format={out_fmt}")
+ 
+ 
++def grade10_matrix(meta: dict) -> str:
++    """Decode with the input's YUV matrix when known; a matrix tag does not decide the LUT."""
++    return _SWS_OUT_MATRIX.get(meta["video"].get("color_space"), "bt709")
++
++
++def grade10_passthrough(meta: dict, out_fmt: str) -> str:
++    """Normalize an ungraded picture to the same limited BT.709 YUV line without an RGB round trip."""
++    if is_rgb(meta):
++        palette = "format=rgb24," if meta["video"].get("pix_fmt") == "pal8" else ""
++        return palette + rgb_to_bt709_filter(out_fmt)
++    return f"scale=in_color_matrix={grade10_matrix(meta)}:out_color_matrix=bt709:out_range=tv,format={out_fmt}"
++
++
+ # --retag targets: ffprobe's names (colorspace, primaries, transfer) and the ITU-T H.273 code points
+ # h264_metadata/hevc_metadata write into the VUI (matrix_coefficients, colour_primaries,
+ # transfer_characteristics).
+@@ -391,9 +426,9 @@ def correction_is_identity(args: argparse.Namespace) -> bool:
+             and all(getattr(args, k) == LEVELS[k][0] for k in LEVELS) and args.curves is None)
+ 
+ 
+-def legal_clamp(standard: str) -> str:
+-    """lutyuv clamping an 8-bit 4:2:0 picture into `standard`'s legal codes (legal_limits)."""
+-    lim = legal_limits(standard, 8)
++def legal_clamp(standard: str, bit_depth: int = 8) -> str:
++    """lutyuv clamping a limited-range picture into `standard`'s legal codes (legal_limits)."""
++    lim = legal_limits(standard, bit_depth)
+     (ylo, yhi), (clo, chi) = lim["y"], lim["c"]
+     return f"lutyuv=y='clip(val\\,{ylo}\\,{yhi})':u='clip(val\\,{clo}\\,{chi})':v='clip(val\\,{clo}\\,{chi})'"
+ 
+@@ -405,9 +440,9 @@ def legal_clamp(standard: str) -> str:
+ LEGALIZE_TOLERANCE_PCT = 1.0
+ 
+ 
+-def legalize_report(standard: str, output: str) -> "tuple":
++def legalize_report(standard: str, output: str, bit_depth: int = 8) -> "tuple":
+     """Measure the written file against `standard` ({standard, limits, output}, verification list)."""
+-    doc = measure_signal_range(output, standard, window=0, bit_depth=8)
++    doc = measure_signal_range(output, standard, window=0, bit_depth=bit_depth)
+     if doc is None:
+         return ({"standard": standard, "output": None},
+                 [{"step": "legal_levels", "ok": False, "reason": "the written file did not decode for the measurement"}])
+@@ -468,9 +503,12 @@ def main() -> int:
+     mode.add_argument("--retag", choices=["bt709", "bt2020-pq", "bt2020-hlg", "bt601"], help="rewrite colour tags only (no re-encode)")
+     mode.add_argument("--strip-dovi", action="store_true", help="remove the Dolby Vision RPU (profile 8.4 iPhone clips) so players use the plain HLG/HDR10 base layer; stream copy")
+     mode.add_argument("--correct", action="store_true", help="typed primary colour correction, a grade: --exposure/--contrast/--saturation/--temperature/--tint/--gamma/--lift/--gain/--levels-*/--curves")
++    ap.add_argument("--10bit", dest="ten_bit", action="store_true",
++                    help="10-bit BT.709 output with --lut, --to-sdr or --correct: Main10 HEVC by default, or "
++                         "--codec prores for 422 HQ (name a .mov or .mkv). Prefer hardware when available; --no-hw forces software")
+     ap.add_argument("--legalize", choices=LEGAL_RANGE_CHOICES, default=None,
+                     help="with --to-sdr, --lut or --correct: clamp luma and chroma into the bt709 (16-235 / 16-240) or ebu-r103 "
+-                         "(luma 14-241, chroma 5-251) legal range after the 8-bit 4:2:0 conversion, then measure the written "
++                         "(luma 14-241, chroma 5-251) legal range (8-bit codes shown), then measure the written "
+                          "file's out-of-range share (JSON legalize). --correct with no correction values clamps only")
+     ap.add_argument("--tonemap", choices=TONEMAPS, default="hable", help="tone-mapping curve (default hable)")
+     ap.add_argument("--peak", type=float, default=1000.0, help="the PQ source's peak luminance in nits, the level the tone map takes to SDR white (default 1000; an HLG source peaks at 1000 by definition, so it does not apply there)")
+@@ -511,6 +549,14 @@ def main() -> int:
+         die(f"--peak must be more than 0 nits, got {args.peak:g}")
+     if args.desat < 0:
+         die(f"--desat must be 0 or more, got {args.desat:g}")
++    codec10 = (STATE.codec or "hevc") if args.ten_bit else None
++    if codec10:
++        if args.strip_dovi or args.retag:
++            die("--10bit needs a re-encode: use --lut, --to-sdr or --correct")
++        if codec10 not in COLOR10_FORMATS:
++            die("--10bit supports --codec hevc or --codec prores")
++        if args.keep_alpha:
++            die("--10bit selects an opaque HEVC or ProRes 422 output; use --keep-alpha without --10bit for ProRes 4444")
+ 
+     meta = probe(args.input)
+     if not meta.get("video"):
+@@ -525,7 +571,7 @@ def main() -> int:
+     if args.legalize and (args.strip_dovi or args.retag):
+         die(f"--legalize changes pixels, so it needs a mode that re-encodes (--to-sdr, --lut or --correct); "
+             f"{'--strip-dovi' if args.strip_dovi else '--retag'} is a stream copy")
+-    if args.legalize and STATE.codec not in (None, "h264"):
++    if args.legalize and not codec10 and STATE.codec not in (None, "h264"):
+         die(f"--legalize clamps the 8-bit 4:2:0 picture the H.264 line encodes; --codec {STATE.codec} converts it again "
+             f"after the clamp (another depth or chroma format), which can move samples back out of range. Leave --codec "
+             f"unset, or run check.py --levels on that encode")
+@@ -553,8 +599,9 @@ def main() -> int:
+     if args.source_alpha_mode == "premultiplied" and not args.alpha_mode:
+         args.alpha_mode = "premultiplied"  # premultiplied in, premultiplied out, unless --alpha-mode straight asks otherwise
+     src_alpha = source_alpha(args, meta, args.input) if (args.correct or args.lut or args.to_sdr) else None
+-    # an alpha line is graded at 4:4:4: its master would otherwise come back with 4:2:0 chroma
+-    out_fmt = "yuv444p" if alpha_codec else "yuv420p"
++    # Match the encoder's subsampling before the final depth conversion or legal clamp.
++    # An alpha line is graded at 4:4:4, independent of the opaque --10bit line.
++    out_fmt = COLOR10_FORMATS[codec10] if codec10 else "yuv444p" if alpha_codec else "yuv420p"
+     ext = default_ext(alpha_codec) if alpha_codec else None
+ 
+     if args.strip_dovi:
+@@ -583,12 +630,12 @@ def main() -> int:
+         if not v.get("bt2020_or_hdr") and not args.force:
+             die(f"{args.input} is not tagged as HDR (transfer={v.get('color_transfer')}, primaries={v.get('color_primaries')}). Use --force to tone-map anyway.")
+         if is_bt2020_sdr(v):
+-            vf = bt2020_sdr_to_bt709_chain(meta)
++            vf = bt2020_sdr_to_bt709_chain(meta, out_fmt=out_fmt)
+             sdr_path = "gamut"
+             sdr_note = (f"BT.2020 primaries on an SDR transfer ({v.get('color_transfer')}): converted the gamut to BT.709 "
+                     f"without a tone map (--tonemap/--peak/--desat do not apply)")
+         else:
+-            vf = hdr_to_sdr_chain(meta, args.tonemap, args.peak, args.desat)
++            vf = hdr_to_sdr_chain(meta, args.tonemap, args.peak, args.desat, out_fmt=out_fmt)
+             sdr_path = "tonemap"
+             # the note names what hdr_to_sdr_chain read the source as: its own tags, PQ / BT.2020
+             # only where a tag is missing. Through 3.8.8 any non-HDR file was called "untagged
+@@ -605,8 +652,12 @@ def main() -> int:
+         if v.get("bt2020_or_hdr") and not args.force:
+             die(f"{args.input} is HDR ({v.get('hdr_format')}); --correct works on SDR pixels and would tag PQ/HLG data as BT.709 "
+                 f"without a tone map (sweep F10). Run --to-sdr first, or --force to grade the raw values anyway")
+-        vf = ("" if args.legalize and correction_is_identity(args)
+-              else correction_chain(args, out_fmt, working_matrix(meta) or "bt601", working_matrix(meta) is not None))
++        if codec10:
++            vf = (grade10_passthrough(meta, out_fmt) if correction_is_identity(args)
++                  else correction_chain(args, out_fmt, grade10_matrix(meta), is_rgb(meta), ten_bit=True))
++        else:
++            vf = ("" if args.legalize and correction_is_identity(args)
++                  else correction_chain(args, out_fmt, working_matrix(meta) or "bt601", working_matrix(meta) is not None))
+         output = args.output or default_output(args.input, "correct", ext)
+         tag = "correct"
+         # OBSERVED technical measurements (signalstats: luma / saturation distribution), never a
+@@ -623,8 +674,10 @@ def main() -> int:
+         if not (0.0 <= args.lut_strength <= 1.0):
+             die(f"--lut-strength {args.lut_strength:g} is outside 0..1")
+         lut = f"lut3d=file={escape_filter_path(args.lut)}:interp=tetrahedral"
+-        to_rgb, to_yuv = lut_legs(meta, out_fmt)
+-        if args.lut_strength == 0.0:
++        to_rgb, to_yuv = lut_legs(meta, out_fmt, ten_bit=bool(codec10))
++        if args.lut_strength == 0.0 and codec10:
++            vf = grade10_passthrough(meta, out_fmt)
++        elif args.lut_strength == 0.0:
+             # 0 means "no LUT at all" -- without this branch, 0 (falling outside the open interval
+             # below) landed in the same "apply the LUT at full strength" fallback as an out-of-range
+             # value did before the guard above existed: the one strength value documented to mean
+@@ -641,15 +694,16 @@ def main() -> int:
+         output = args.output or default_output(args.input, "lut", ext)
+         tag = "lut"
+ 
++    bit_depth = 10 if codec10 else 8
++    if codec10:
++        vf += "," + SDR_FRAME_TAGS
+     if args.legalize:
+-        # the last filter before the encoder, on the 4:2:0 picture it encodes: a clamp ahead of the
+-        # chroma subsampling would let the subsampling filter's overshoot put samples back out
+-        # a full-range picture (yuvj420p, or tagged pc) is converted to limited range first: its codes
+-        # span 0-255 by design, and clamping them as they are would crush its blacks and whites into
+-        # the limits instead of scaling them there. A limited-range source gets the chain it always had.
++        # Clamp after chroma subsampling (which could otherwise overshoot the limits). The
++        # 10-bit chains already normalize to limited range. On the legacy line retain the
++        # existing conversion for a full-range source before applying limited-range bounds.
+         full = v.get("color_range") == "pc" or str(v.get("pix_fmt") or "").startswith("yuvj")
+-        vf = ((vf + "," if vf else "") + ("scale=out_range=tv," if full else "")
+-              + "format=yuv420p," + legal_clamp(args.legalize))
++        vf = ((vf + "," if vf else "") + ("scale=out_range=tv," if full and not codec10 else "")
++              + f"format={out_fmt}," + legal_clamp(args.legalize, bit_depth))
+     if alpha_codec:
+         # --keep-alpha: the grade works on the colour and never touches the alpha, which is split off
+         # the source, kept as it is and merged back (alphamerge) in front of the alpha line; the
+@@ -675,9 +729,13 @@ def main() -> int:
+         cmd = ffmpeg_base() + ["-i", args.input, "-vf", with_cfr(vf, meta), "-map", "0:v:0", "-map", f"0:a:{args.audio_stream}?"]
+         # --lut/--correct grade the source's own pixels, so a BT.601 source is converted to the BT.709
+         # the line is tagged with; --to-sdr's zscale chain already writes BT.709 and converts nothing more
+-        cmd += x264_args(args.crf, args.preset, source=None if args.to_sdr else meta) + cfr_args(meta) + (aac_args() if has_audio else [])
++        encoder = (color10_args(codec10, args.crf, args.preset) if codec10
++                   else x264_args(args.crf, args.preset, source=None if args.to_sdr else meta))
++        cmd += encoder + cfr_args(meta) + (aac_args() if has_audio else [])
+     dropped_streams = run_keeping_subtitles(cmd, output)
+     r = probe(output, role="output")
++    if codec10 and not STATE.dry_run and r["video"].get("bit_depth") != 10:
++        die(f"--10bit: {output} did not probe as 10-bit video ({r['video'].get('pix_fmt')})", kind="verification")
+     info(f"wrote {output} ({fmt_secs(r['duration'])}, {r['video']['width']}x{r['video']['height']}, "
+          f"{r['video']['color_transfer']}/{r['video']['color_primaries']}, {tag})")
+     extra = {"dropped_non_av_streams": dropped_streams, **sdr_extra}
+@@ -688,7 +746,7 @@ def main() -> int:
+     # step (an opaque line on a source whose alpha is used), or dropped on purpose (--drop-alpha)
+     alpha_report(args, alpha_codec, src_alpha, output, extra, composite=False)
+     if args.legalize and not STATE.dry_run:
+-        extra["legalize"], check = legalize_report(args.legalize, output)
++        extra["legalize"], check = legalize_report(args.legalize, output, bit_depth)
+         extra["verification"] = extra.get("verification", []) + check
+     emit(output, **extra)
+     return 0

@@ -408,8 +408,8 @@ sources:
         local_path: skills/media/trove-ffmpeg
         base_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
         base_tree_digest: sha256:13d6c7ec2f06d6400513162561b1b57bb2def36de12cd64b25806ca4a4d6db38
-        local_tree_digest: sha256:cdcd92702c709a9d1a35b97d6e5b26c952aaec42f6b9ec36519da98b964b8673
-        patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        local_tree_digest: sha256:dec3fc2b96e318cdd0be1efc499c1343e0920c486d67a5450bbdf5e6081512ea
+        patch_digest: sha256:1226d3c9f0f14c3b94ca029327a1c65814584f120bfb2da7dca0a655aaaaf04a
         checked_sha: 041d3f3a8ef97c76a248ea68db72eff2271f3cf9
         checked_at: 2026-12-12T12:51:21Z
         candidate_sha: null
@@ -459,7 +459,7 @@ sources:
         # is raised; the artifact limit and the global policy are unchanged.
         policy:
           maximum_file_bytes: 393216
-        patches: []
+        patches: [upstream-patches/trove-ffmpeg/local.patch]
         local_only:
           - references/LICENSE.md
           - SKILL.md.tmpl
