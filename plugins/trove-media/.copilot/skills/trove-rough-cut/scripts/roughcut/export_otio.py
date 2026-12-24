@@ -24,7 +24,9 @@ from xml.etree import ElementTree
 
 from .common import (
     RoughCutError,
+    format_timecode,
     frac_str,
+    is_drop_frame_rate,
     parse_fraction,
     parse_rate,
     parse_timecode,
@@ -483,20 +485,6 @@ def readback(path: Path) -> dict:
     }
 
 
-def _timecode_text(frame: int, base: int, drop: bool) -> str:
-    """Timecode for a frame count; ``drop`` for 29.97 and 59.94 (``base`` 30 or 60)."""
-    if drop:
-        dropped = base // 15
-        per_minute = base * 60 - dropped
-        tens, rest = divmod(frame, per_minute * 10 + dropped)
-        frame += dropped * 9 * tens
-        if rest >= base * 60:
-            frame += dropped * ((rest - dropped) // per_minute)
-    seconds, frames = divmod(frame, base)
-    mark = ";" if drop else ":"
-    return f"{seconds // 3600 % 24:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}{mark}{frames:02d}"
-
-
 def _xml_rate(rate_e: ElementTree.Element) -> Fraction:
     base = int(rate_e.findtext("timebase", "30"))
     ntsc = (rate_e.findtext("ntsc") or "").upper() == "TRUE"
@@ -560,10 +548,9 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path) -
                 size_into(traits, entry["size"])
         code = file_e.find("timecode")
         if code is not None:
-            base = int(code.findtext("rate/timebase", "30"))
-            frame = int(code.findtext("frame", "0"))
-            drop = bool((entry.get("timecode") or {}).get("drop_frame")) and base in (30, 60)
-            code.find("string").text = _timecode_text(frame, base, drop)
+            rate = _xml_rate(code.find("rate"))
+            drop = bool((entry.get("timecode") or {}).get("drop_frame")) and is_drop_frame_rate(rate)
+            code.find("string").text = format_timecode(int(code.findtext("frame", "0")), rate, drop)
             code.find("displayformat").text = "DF" if drop else "NDF"
 
     for item_e in root.iter("clipitem"):

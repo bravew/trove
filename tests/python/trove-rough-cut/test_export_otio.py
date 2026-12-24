@@ -9,8 +9,8 @@ from xml.etree import ElementTree
 import pytest
 
 from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
-from roughcut.common import parse_fraction
-from roughcut.export_otio import _timecode_text, export_file, loss_report, readback
+from roughcut.common import format_timecode, parse_fraction
+from roughcut.export_otio import export_file, loss_report, readback
 from roughcut.timeline import validate_media_doc, validate_timeline_doc
 
 RATE_SECONDS = float(Fraction(1) / TIMELINE_RATE)  # one timeline frame in seconds
@@ -236,7 +236,7 @@ def test_xml_keeps_drop_frame_timecode(exported):
     (3599, 60, "00:00:59;59"), (3600, 60, "00:01:00;04"),
 ])
 def test_drop_frame_text(frame, base, text):
-    assert _timecode_text(frame, base, True) == text
+    assert format_timecode(frame, Fraction(base * 1000, 1001), True) == text
 
 
 @pytest.mark.parametrize("kind", ["otio", "xml"])
