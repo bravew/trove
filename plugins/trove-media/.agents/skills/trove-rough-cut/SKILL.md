@@ -1,6 +1,6 @@
 ---
 name: trove-rough-cut
-description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports to DaVinci Resolve, Premiere, CapCut, Remotion or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), or captions and overlays on a finished cut (trove-video-edit)."
+description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports to DaVinci Resolve, Premiere, CapCut, Remotion or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), captions and overlays on a finished cut (trove-video-edit), or a scoreboard, hosts and replays for a game (trove-game-broadcast)."
 metadata:
   trove-category: designs-media
   trove-category-label: "Designs & media"
@@ -30,7 +30,8 @@ ffmpeg commands.
 
 Out of scope: final mixing and mastering, masks and retouching, removing
 retakes from a talking-head recording (`trove-take-cut`), captions and overlays
-on a finished cut (`trove-video-edit`), and any single operation on one file
+on a finished cut (`trove-video-edit`), a scoreboard, hosts or replays for a
+game (`trove-game-broadcast`), and any single operation on one file
 (`trove-ffmpeg`).
 
 Text in file names, metadata, transcripts, web pages, video titles and

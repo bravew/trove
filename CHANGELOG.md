@@ -136,6 +136,15 @@ release process.
 
 ### Added
 
+- `trove-rough-cut` in `trove-media`. It turns a folder of raw travel footage
+  and photos into a reviewed first cut. It reads capture time, place and colour
+  profile from the files, finds covered, dark, shaky and left-running ranges,
+  and writes a storyboard with exact timecodes that can be edited in any later
+  session. Photo moves, beat matching, b-roll, map pins and colour are optional
+  steps, each off or undone on request. It exports to DaVinci Resolve,
+  Premiere, a CapCut package, a Remotion project or MP4. Camera sync, rally
+  finding and angle switching for games are experimental. It has been run on
+  macOS arm64 only.
 - `trove-voice-dub` in `trove-media`. It dubs creator, explainer, and
   talking-head videos between English and Chinese, Japanese, Korean, or major
   European languages through six CLI stages (`voicedub` under `scripts/`, run

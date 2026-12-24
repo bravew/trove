@@ -303,6 +303,29 @@ none of it. Versions are the pinned ones in `scripts/requirements.txt`,
 
 Package licenses do not grant rights to the user's footage, fonts or media.
 
+## Rough cut packages
+
+`trove-rough-cut` bundles no third-party code, model or data. On first use
+`uv` installs the packages in its lock file on the user's machine:
+
+- OpenTimelineIO 0.18.1 and `otio-fcp-adapter` 1.0.0 (Apache-2.0). They write
+  the `.otio` and Premiere XML exports.
+- `pillow-heif` (BSD-3-Clause in source). Its ready-made packages also contain
+  libheif and libde265 (LGPL-3.0) and x265 (GPL-2.0), so those packages are
+  under GPL-2.0 as a whole. Trove does not redistribute them.
+- `pysilero-vad` 3.4.1 with its Silero voice detection model (MIT). It is not
+  installed on Intel Macs or on Windows for ARM.
+- NumPy (BSD-3-Clause and others) and Pillow (MIT-CMU).
+
+Place names come from the [GeoNames](https://www.geonames.org) `cities500`
+file (CC BY 4.0). It is downloaded once to a cache folder, and GeoNames is
+credited in `credits.md` when a name from it is used.
+
+FFmpeg and the optional yt-dlp (Unlicense) are the user's own installations.
+
+Package licenses do not grant rights to the user's footage, music, stock clips
+or map imagery.
+
 ## Gemini DemoLab
 
 Two skills are vendored from
