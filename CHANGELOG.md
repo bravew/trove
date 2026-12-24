@@ -262,6 +262,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.24] - 2026-12-24
+
+### What's Changed
+* feat: add trove-gemini-frontend-design and trove-deep-research by @bravew in https://github.com/bravew/trove/pull/125
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.23...v2026.12.24
+
 ## [2026.12.23] - 2026-12-23
 
 ### What's Changed
