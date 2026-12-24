@@ -44,7 +44,7 @@ One entry per file. Every claim carries its origin and confidence.
       "proxy": "pocket/DJI_0014.LRF",
       "size": [3840, 2160],
       "rotation": 0,
-      "color": { "tag": "bt709", "profile": "log", "source": "dji.metadata", "group": "pocket-log" },
+      "color": { "tag": "bt709", "profile": "log", "mode": "D-Log", "source": "metadata", "confidence": "high" },
       "captured": {
         "utc": "2026-10-03T14:05:09Z",
         "local": "2026-10-03T10:05:09-04:00",
@@ -68,6 +68,19 @@ One entry per file. Every claim carries its origin and confidence.
 - `color.profile` is `normal`, `log`, `hdr` or `unknown`.
 - A void or `0,0` GPS reading is missing and is never stored as a fix.
 - `raw` may hold the untouched probe tags beside the interpreted values.
+- `color.evidence` lists what the profile is based on. `color.question` is
+  present when the user has to decide.
+- `rotate_fix` is a clockwise turn in degrees, found by looking at a sheet. It
+  applies on top of `rotation`, which players already honour.
+- `fingerprint` hashes the size and both ends of a file. It tells a changed file
+  from an unchanged one without reading all of it.
+
+## `job.json` and `signals/`
+
+`job.json` keeps `media_root`, the user's answers, `viewing_lut` for sheets and
+`clocks`, the corrections that every ingest applies again. `signals/<id>.json`
+holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
+`provisional`, plus `shake` and a thinned list of samples.
 
 ## `timeline.json`
 

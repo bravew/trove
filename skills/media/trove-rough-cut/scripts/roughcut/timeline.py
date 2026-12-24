@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .common import (
+    RoughCutError,
     SchemaError,
     frac_str,
     frames_to_seconds,

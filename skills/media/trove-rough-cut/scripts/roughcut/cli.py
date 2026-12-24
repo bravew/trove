@@ -240,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--full", action="store_true", help="full decode pass on files that may be used")
     p.add_argument("--files", nargs="*", help="media ids for the full pass")
     p.add_argument("--lut", help="LUT for viewing log clips on sheets")
+    p.add_argument("--rotate", nargs="*", metavar="ID=DEGREES", help="turn a sideways clip clockwise, e.g. m003=90")
     p.add_argument("--estimate", action="store_true", help="only show expected time and disk space")
 
     p = add("sheet", cmd_sheet, "timecoded contact sheet for a closer look")
@@ -252,7 +253,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("clock", cmd_clock, "correct a device clock")
     p.add_argument("device", help="device id or media id")
-    p.add_argument("--offset", required=True, help="clock correction, e.g. -3.2s or +1h")
+    p.add_argument("--offset", help="clock correction, e.g. -3.2s or +1h")
+    p.add_argument("--utc-offset", help="the time zone the device was set to, e.g. +08:00, when its files do not say")
     p.add_argument("--from-media", help="use the capture time of this media as the truth")
 
     add("sync", cmd_sync, "align overlapping recordings").add_argument(
