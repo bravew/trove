@@ -38,7 +38,7 @@
     {
       "name": "trove-design",
       "source": "./plugins/trove-design",
-      "description": "Designer skills: Figma review, accessibility, design systems",
+      "description": "Designer skills: web page design, Figma review, accessibility, design systems",
       "category": "Design",
       "keywords": [
         "figma",
@@ -89,7 +89,7 @@
     {
       "name": "trove-research",
       "source": "./plugins/trove-research",
-      "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+      "description": "Research skills: cited deep research and a last-30-days pulse across global and Chinese social platforms",
       "category": "Research",
       "keywords": [
         "research",

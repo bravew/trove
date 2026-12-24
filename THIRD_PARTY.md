@@ -300,6 +300,28 @@ none of it. Versions are the pinned ones in `scripts/requirements.txt`,
 
 Package licenses do not grant rights to the user's footage, fonts or media.
 
+## Gemini DemoLab
+
+Two skills are vendored from
+[google-gemini/demolab](https://github.com/google-gemini/demolab) at
+`5fea8df7114d443f147665f2c9917889361c1444` (plugin version 1.3.0), under the
+Apache-2.0 license. `trove-deep-research` is in `trove-research` and
+`trove-gemini-frontend-design` is in `trove-design`. Each artifact selects one
+`skills/<name>` subtree.
+
+Each upstream `SKILL.md` is byte-synced to `references/runtime-spec.md`, and a
+Trove-authored `SKILL.md.tmpl` front points at it. The fronts are kept outside
+the sync lock. They carry Trove's own rules, which take precedence where they
+differ from the manual. `references/LICENSE.md` in each skill carries the
+upstream Apache-2.0 notice, so the notice obligation travels with every host
+bundle.
+
+The selection omits the repository root: its host plugin manifests
+(`.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.agents/`),
+`plugin.json`, `README.md`, `CONTRIBUTING.md`, and `.github/`. It also omits
+upstream's `research-visuals` and `nano-banana-parallax` skills. Neither
+imported skill contains scripts, needs an API key, or installs a package.
+
 ## Curated plugin records
 
 The Sentry and Figma curated records point to external repositories at the full

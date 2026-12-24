@@ -1,6 +1,6 @@
 {
   "name": "trove-design",
-  "description": "Designer skills: Figma review, accessibility, design systems",
+  "description": "Designer skills: web page design, Figma review, accessibility, design systems",
   "version": "2026.12.23",
   "keywords": [
     "design",
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "trove-design",
     "category": "Design",
-    "shortDescription": "Designer skills: Figma review, accessibility, design systems",
+    "shortDescription": "Designer skills: web page design, Figma review, accessibility, design systems",
     "logo": "./assets/logo.svg",
     "composerIcon": "./assets/logo.svg",
     "brandColor": "#7C3AED"

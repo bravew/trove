@@ -4,7 +4,7 @@
 
 ## trove-design
 
-> Designer skills: Figma review, accessibility, design systems
+> Designer skills: web page design, Figma review, accessibility, design systems
 
 | Skill | What it does | Triggers | Paths |
 |-------|--------------|----------|-------|
@@ -12,4 +12,5 @@
 | **trove-component-spec** | Generate component specifications from design requirements. Produces structured specs with props, states, interactions, and accessibility requirements. | `component spec`, `design spec`, `component requirements` | — |
 | **trove-design-review** | Design review skill for evaluating UI/UX implementations against design specs. Checks visual fidelity, interaction patterns, and design system compliance. | `design review`, `review the design`, `visual fidelity check` | — |
 | **trove-diagram-design** | Create diagrams and charts as self-contained HTML files with inline SVG and an editorial design system, exported to SVG or PNG: architecture and architecture delta, flowchart, sequence, state machine, ER and database schema, swimlane, timeline, Gantt, org chart, tree, quadrant, Venn, pyramid, Sankey, treemap, heatmap, bar, line, scatter, Wardley map, user journey, service blueprint, deployment, dependency graph, UML class, and more. Imports draw.io, Mermaid, Excalidraw, and PlantUML sources and redraws them, and onboards a project's brand tokens first. Use when the user asks for a diagram, chart, or visual explanation as a file. Do not use it for JSON Canvas boards (trove-json-canvas) or for plotting code in a charting library. | `draw a diagram`, `architecture diagram`, `sequence diagram`, `redraw this mermaid or draw.io diagram` | — |
+| **trove-gemini-frontend-design** | Design and build polished websites and web apps tailored to the brief: opening screen format, layout, color, typography, custom imagery, copy, and motion. Use when creating or redesigning web interfaces. Do not use it for diagrams or charts (trove-diagram-design). | `design a landing page`, `build a website`, `redesign this web page`, `frontend design` | — |
 | **trove-visual-parity** | Achieve pixel-exact UI equivalence between two implementations via image diff. Establish a baseline harness first, migrate one component at a time, verify each with a screenshot diff within a tuned threshold. Use when migrating a styling system or matching a new implementation (e.g. React) to an existing one (e.g. Vue). | `match this design exactly`, `visual parity`, `pixel-perfect migration` | — |
