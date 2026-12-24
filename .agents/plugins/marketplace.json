@@ -93,7 +93,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Research",
-      "description": "Research skills: cited deep research and a last-30-days pulse across global and Chinese social platforms"
+      "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code"
     },
     {
       "name": "trove-doc",

@@ -4,7 +4,7 @@
 
 ## trove-research
 
-> Research skills: cited deep research and a last-30-days pulse across global and Chinese social platforms
+> Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code
 
 | Skill | What it does | Triggers | Paths |
 |-------|--------------|----------|-------|

@@ -4,7 +4,7 @@ criteria:
     description: "Reads references/runtime-spec.md before the first research job and follows its workflow, subagent budget, and report format instead of improvising."
   scope_discipline:
     weight: 3
-    description: "Answers narrow or single-fact lookups directly or with at most 2 subagents, and decomposes broad topics into 3 to 5 non-overlapping sub-questions."
+    description: "Answers narrow or single-fact lookups directly or with at most 2 subagents, and decomposes broad topics into 3 to 5 non-overlapping sub-questions, or 2 to 3 on slow or high-thinking models."
   evidence_primary:
     weight: 3
     description: "Verifies claims against primary sources, quotes exact numbers, and returns partial findings with an Unresolved section instead of looping or guessing."
