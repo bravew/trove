@@ -1,5 +1,5 @@
 name: trove-research
-description: "Research skills: last-30-days pulse across global and Chinese social platforms"
+description: "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code"
 author:
   name: Trove Contributors
 homepage: https://github.com/bravew/trove
@@ -18,6 +18,13 @@ skills:
 
   - path: ./skills/trove-pulse-cn
     platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
+    category: research
+
+  # Not listed for claude: Claude Code bundles its own /deep-research. Claude
+  # Code still scans skills/, so the template also turns both invocation paths
+  # off through host-overrides.claude.
+  - path: ./skills/trove-deep-research
+    platforms: [cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: research
 
 platforms:

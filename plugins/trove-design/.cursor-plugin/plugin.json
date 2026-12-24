@@ -1,13 +1,14 @@
 {
   "name": "trove-design",
-  "description": "Designer skills: Figma review, accessibility, design systems",
+  "description": "Designer skills: web page design, Figma review, accessibility, design systems",
   "version": "2026.12.23",
   "skills": [
     "./.agents/skills/trove-design-review",
     "./.agents/skills/trove-a11y",
     "./.agents/skills/trove-component-spec",
     "./.agents/skills/trove-visual-parity",
-    "./.agents/skills/trove-diagram-design"
+    "./.agents/skills/trove-diagram-design",
+    "./.agents/skills/trove-gemini-frontend-design"
   ],
   "rules": [
     "./rules/"

@@ -577,6 +577,69 @@ sources:
           - references/LICENSE.md
           - scripts/picture_encoder.py
         status: active
+  - id: demolab
+    repository: https://github.com/google-gemini/demolab
+    ref: main
+    license:
+      expression: Apache-2.0
+      evidence: LICENSE
+    artifacts:
+      - id: trove-deep-research
+        upstream_path: skills/deep-research
+        local_path: skills/research/trove-deep-research
+        base_sha: 5fea8df7114d443f147665f2c9917889361c1444
+        base_tree_digest: sha256:fc6c0ed9fdac13aec71d6c3a988443e58bcbf373767f92aa805df0ef916e13e1
+        local_tree_digest: sha256:8d502ccd67710514128fd4bcf25ef60dda00a475862739818ac579ece346085e
+        patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        checked_sha: 5fea8df7114d443f147665f2c9917889361c1444
+        checked_at: 2026-12-21T08:51:43Z
+        candidate_sha: null
+        imported_at: 2026-12-21T08:51:43Z
+        include:
+          - "**"
+        exclude:
+          - .claude/**
+          - .github/**
+          - hooks/**
+          - mcp/**
+          - AGENTS.md
+          - CLAUDE.md
+        path_map:
+          SKILL.md: references/runtime-spec.md
+        transforms: []
+        patches: []
+        local_only:
+          - SKILL.md.tmpl
+          - references/LICENSE.md
+        status: active
+      - id: trove-gemini-frontend-design
+        upstream_path: skills/gemini-frontend-design
+        local_path: skills/design/trove-gemini-frontend-design
+        base_sha: 5fea8df7114d443f147665f2c9917889361c1444
+        base_tree_digest: sha256:af4d1b4995281af29ff743a50f08cb881cdab0cef706f99ffbd1703d17da5ad2
+        local_tree_digest: sha256:c700e92a3eaa7f31960bf0e707394828d8e7a2d46ce77e650d3b56ee461ab80f
+        patch_digest: sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+        checked_sha: 5fea8df7114d443f147665f2c9917889361c1444
+        checked_at: 2026-12-21T08:51:43Z
+        candidate_sha: null
+        imported_at: 2026-12-21T08:51:43Z
+        include:
+          - "**"
+        exclude:
+          - .claude/**
+          - .github/**
+          - hooks/**
+          - mcp/**
+          - AGENTS.md
+          - CLAUDE.md
+        path_map:
+          SKILL.md: references/runtime-spec.md
+        transforms: []
+        patches: []
+        local_only:
+          - SKILL.md.tmpl
+          - references/LICENSE.md
+        status: active
 
 skills:
   - { local_path: skills/coding/trove-architect, origin: original }
@@ -806,6 +869,16 @@ skills:
     source_id: cinetic
     upstream_path: skills/cinetic-studio
     evidence_sha: 3f7836b6b7b49f09c4b9768d8930b1ca8004164b
+  - local_path: skills/research/trove-deep-research
+    origin: adapted
+    source_id: demolab
+    upstream_path: skills/deep-research
+    evidence_sha: 5fea8df7114d443f147665f2c9917889361c1444
+  - local_path: skills/design/trove-gemini-frontend-design
+    origin: adapted
+    source_id: demolab
+    upstream_path: skills/gemini-frontend-design
+    evidence_sha: 5fea8df7114d443f147665f2c9917889361c1444
 
 external_records:
   - local_path: curated/sentry.json

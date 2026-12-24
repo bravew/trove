@@ -2,6 +2,6 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-design",
   "version": "2026.12.23",
-  "description": "Designer skills: Figma review, accessibility, design systems",
+  "description": "Designer skills: web page design, Figma review, accessibility, design systems",
   "logo": "assets/logo.svg"
 }

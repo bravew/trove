@@ -41,7 +41,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Design",
-      "description": "Designer skills: Figma review, accessibility, design systems"
+      "description": "Designer skills: web page design, Figma review, accessibility, design systems"
     },
     {
       "name": "trove-product",
@@ -93,7 +93,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Research",
-      "description": "Research skills: last-30-days pulse across global and Chinese social platforms"
+      "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code"
     },
     {
       "name": "trove-doc",

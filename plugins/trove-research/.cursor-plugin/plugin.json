@@ -1,10 +1,11 @@
 {
   "name": "trove-research",
-  "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+  "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code",
   "version": "2026.12.23",
   "skills": [
     "./.agents/skills/trove-pulse",
-    "./.agents/skills/trove-pulse-cn"
+    "./.agents/skills/trove-pulse-cn",
+    "./.agents/skills/trove-deep-research"
   ],
   "logo": "assets/logo.svg"
 }

@@ -107,7 +107,7 @@
     },
     {
       "name": "trove-design",
-      "description": "Designer skills: Figma review, accessibility, design systems",
+      "description": "Designer skills: web page design, Figma review, accessibility, design systems",
       "category": "design",
       "tags": [
         "figma",
@@ -135,7 +135,8 @@
         "trove-a11y",
         "trove-component-spec",
         "trove-visual-parity",
-        "trove-diagram-design"
+        "trove-diagram-design",
+        "trove-gemini-frontend-design"
       ],
       "categoryId": "design",
       "categoryLabel": "Design"
@@ -244,7 +245,7 @@
     },
     {
       "name": "trove-research",
-      "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+      "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code",
       "category": "research",
       "tags": [
         "research",
@@ -274,7 +275,8 @@
       ],
       "skills": [
         "trove-pulse",
-        "trove-pulse-cn"
+        "trove-pulse-cn",
+        "trove-deep-research"
       ],
       "categoryId": "research",
       "categoryLabel": "Research"
@@ -457,6 +459,7 @@
         "trove-a11y",
         "trove-component-spec",
         "trove-design-review",
+        "trove-gemini-frontend-design",
         "trove-visual-parity"
       ]
     },
@@ -581,6 +584,7 @@
         "trove-research"
       ],
       "skills": [
+        "trove-deep-research",
         "trove-pulse",
         "trove-pulse-cn"
       ]
@@ -820,6 +824,22 @@
       ]
     },
     {
+      "name": "trove-deep-research",
+      "plugin": "trove-research",
+      "categoryId": "research",
+      "categoryLabel": "Research",
+      "description": "Conduct deep, multi-agent research on complex topics by spawning parallel subagents that independently search, verify primary sources, and synthesize cited reports. Use for broad surveys, multi-angle investigations, and exhaustive comparisons. Do not use for simple factual lookups. Not offered in Claude Code, which has its own /deep-research.",
+      "platforms": [
+        "cursor",
+        "codex",
+        "agents",
+        "antigravity",
+        "gemini",
+        "opencode",
+        "copilot"
+      ]
+    },
+    {
       "name": "trove-design-review",
       "plugin": "trove-design",
       "categoryId": "design",
@@ -981,6 +1001,22 @@
         "antigravity",
         "gemini",
         "opencode",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-gemini-frontend-design",
+      "plugin": "trove-design",
+      "categoryId": "design",
+      "categoryLabel": "Design",
+      "description": "Design and build polished websites and web apps tailored to the brief: opening screen format, layout, color, typography, custom imagery, copy, and motion. Use when creating or redesigning web interfaces. Do not use it for diagrams or charts (trove-diagram-design).",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "antigravity",
+        "gemini",
         "copilot"
       ]
     },

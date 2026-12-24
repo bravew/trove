@@ -1,6 +1,6 @@
 {
   "name": "trove-research",
-  "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+  "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code",
   "version": "2026.12.23",
   "keywords": [
     "research",
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "trove-research",
     "category": "Research",
-    "shortDescription": "Research skills: last-30-days pulse across global and Chinese social platforms",
+    "shortDescription": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code",
     "logo": "./assets/logo.svg",
     "composerIcon": "./assets/logo.svg",
     "brandColor": "#0E7490"

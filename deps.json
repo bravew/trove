@@ -34,6 +34,7 @@
     "trove-debug": [
       "trove-tdd"
     ],
+    "trove-deep-research": [],
     "trove-design-review": [],
     "trove-diagram-design": [],
     "trove-dispatch": [],
@@ -54,6 +55,7 @@
       "trove-video-review",
       "trove-voice-dub"
     ],
+    "trove-gemini-frontend-design": [],
     "trove-json-canvas": [],
     "trove-lambda": [
       "trove-principle-idempotency"

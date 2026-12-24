@@ -75,6 +75,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 | trove-a11y | trove-design |
 | trove-component-spec | trove-design |
 | trove-design-review | trove-design |
+| trove-gemini-frontend-design | trove-design |
 | trove-visual-parity | trove-design |
 
 ### Designs & media (`designs-media`)
@@ -166,6 +167,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 
 | Skill | Plugin |
 | --- | --- |
+| trove-deep-research | trove-research |
 | trove-pulse | trove-research |
 | trove-pulse-cn | trove-research |
 

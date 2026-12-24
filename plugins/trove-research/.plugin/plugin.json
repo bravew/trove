@@ -1,6 +1,6 @@
 {
   "name": "trove-research",
-  "description": "Research skills: last-30-days pulse across global and Chinese social platforms",
+  "description": "Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code",
   "version": "2026.12.23",
   "author": {
     "name": "Trove Contributors"
@@ -16,6 +16,7 @@
   "category": "Research",
   "skills": [
     "./.copilot/skills/trove-pulse",
-    "./.copilot/skills/trove-pulse-cn"
+    "./.copilot/skills/trove-pulse-cn",
+    "./.copilot/skills/trove-deep-research"
   ]
 }

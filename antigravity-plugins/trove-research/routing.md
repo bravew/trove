@@ -4,9 +4,10 @@
 
 ## trove-research
 
-> Research skills: last-30-days pulse across global and Chinese social platforms
+> Research skills: last-30-days pulse across global and Chinese social platforms, plus cited deep research outside Claude Code
 
 | Skill | What it does | Triggers | Paths |
 |-------|--------------|----------|-------|
+| **trove-deep-research** | Conduct deep, multi-agent research on complex topics by spawning parallel subagents that independently search, verify primary sources, and synthesize cited reports. Use for broad surveys, multi-angle investigations, and exhaustive comparisons. Do not use for simple factual lookups. Not offered in Claude Code, which has its own /deep-research. | `deep research`, `research this topic thoroughly`, `compare sources across the web`, `multi-angle investigation` | — |
 | **trove-pulse** | Research what people actually said about a topic in the last 30 days across Reddit, X, YouTube, Hacker News, GitHub, Polymarket, and the web (upstream: last30days), ranked by real engagement rather than editorial pick. Use for market and competitor checks, sentiment reads, launch reception, and "what changed recently" questions. | `last 30 days`, `what are people saying`, `social research`, `trend check` | — |
 | **trove-pulse-cn** | Research what Chinese internet users actually said in the last 30 days across Weibo, Xiaohongshu (RED), Bilibili, Zhihu, Douyin, WeChat public accounts, Baidu and Toutiao: engagement-weighted ranking, cross-platform clustering, cited Markdown/JSON/HTML reports. Also shows today's cross-platform hot-search board (全网热榜, --hot) and can add Hacker News / GitHub / Reddit or an installed upstream last30days for X/YouTube/TikTok. | `中文平台舆情`, `微博 小红书 知乎`, `chinese social research`, `china market sentiment` | — |
