@@ -213,7 +213,7 @@ def _apply_cube_image(picture: Image.Image, cube: cm.Cube) -> Image.Image:
     from PIL import ImageFilter
 
     # Pillow reads the table channels first, then the red axis, then green, then blue.
-    table = np.transpose(cube.table, (2, 1, 0, 3)).reshape(-1)
+    table = cube.table.reshape(-1)  # already [blue, green, red, channel], red varies fastest
     if cube.size > 65:  # Pillow's table limit; 65 is the largest cube this tool bakes
         raise RoughCutError("Pillow cannot apply a cube larger than 65 points to a photo")
     lut = ImageFilter.Color3DLUT(cube.size, table.tolist(), channels=3)
@@ -789,7 +789,7 @@ def graded_copy(job: Job, media: Any, item: dict, out_dir: Path, *, codec: str =
     out_dir.mkdir(parents=True, exist_ok=True)
     cube_hash = _short_hash(signature_of(cube_path) + _source_id(original), 10)
     if entry["kind"] == "photo":
-        out = out_dir / f"{entry['id']}-{cube_hash}.jpg"
+        out = out_dir / f"{entry['id']}-{cube_hash}-rgb.jpg"
         if out.is_file():
             return out
         picture = grader.photo(item, entry, original)

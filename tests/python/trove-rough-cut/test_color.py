@@ -21,6 +21,13 @@ SKILLS = Path(__file__).resolve().parents[3] / "skills" / "media"
 LOOK_ASSET = SKILLS / "trove-broll-ingest" / "assets" / "luts" / "cinematic-rec709-soft.cube"
 
 
+def test_photo_lut_matches_colour_approval_sheet() -> None:
+    pixels = np.array([[[255, 0, 0], [0, 0, 255], [18, 104, 238]]], dtype=np.uint8)
+    cube = cm.bake(lambda rgb: rgb, 17)
+    actual = color._apply_cube_image(Image.fromarray(pixels), cube)
+    np.testing.assert_allclose(np.asarray(actual), pixels, atol=1)
+
+
 def _ffmpeg(*args: str) -> None:
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", *args], check=True)
 
