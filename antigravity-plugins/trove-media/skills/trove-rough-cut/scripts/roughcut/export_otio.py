@@ -9,9 +9,13 @@ Two quirks of the XML adapter are handled here:
 * it writes disabled tracks as ordinary tracks, so disabled tracks are left
   out of the XML and listed in the loss report;
 * a clip next to a dissolve whose source rate differs from the timeline rate
-  gets a wrong source in-point, so those clips are expressed in timeline-rate
-  units for the adapter and put back to the file's own rate afterwards (within
-  one source frame of the true value).
+  gets a wrong source in-point.
+
+DaVinci Resolve 21 adds two of its own.  It reads the in-point of an XML clip
+in timeline frames, whatever rate the clip names, so every XML clip is written
+at the timeline rate and only its ``<file>`` keeps the file's own rate.  It
+rounds an OTIO source start down to a timeline frame, so a start is written a
+hair after the nearest one.
 """
 from __future__ import annotations
 
@@ -95,6 +99,14 @@ def _add_rt(ot, seconds: Fraction, rate: Fraction):
     return ot.RationalTime(float(seconds * rate), float(rate))
 
 
+def _snapped(source_in: Fraction, length: Fraction, available: Fraction, rate: Fraction) -> Fraction:
+    """The In point on the nearest timeline frame, plus a hair that survives rounding down."""
+    frame = round(source_in * rate)
+    while frame > 0 and frame / rate + length > available and frame / rate > source_in:
+        frame -= 1  # the nearest frame would run past the end of the file
+    return (frame + Fraction(1, 100)) / rate
+
+
 CAMERA_SOUND = "camera-sound"
 
 
@@ -139,8 +151,9 @@ def build_otio(
     """Build an OTIO Timeline from a validated ``timeline.json``.
 
     ``baked`` maps a photo item id to ``{"path", "source"}``, a graded still to
-    use in place of the photo, or with ``head`` and ``frames`` as well: a video
-    clip that stands in for it, with ``head`` spare frames before it.
+    use in place of the photo.  With ``head`` and ``frames`` as well it is a
+    video clip that stands in for the photo or title, with ``head`` spare
+    frames before it.
     """
     otio, ot = _otio()
     timeline_rate = parse_rate(timeline["rate"])
@@ -185,7 +198,7 @@ def build_otio(
         otio_track.enabled = enabled
         items = sorted(track.get("items", []), key=lambda entry: entry["at"])
         cursor = 0
-        for index, item in enumerate(items):
+        for item in items:
             if item["at"] > cursor:
                 gap_frames = item["at"] - cursor
                 otio_track.append(
@@ -208,7 +221,27 @@ def build_otio(
                     )
                 )
             source_duration = Fraction(item["frames"]) / timeline_rate
-            if item["type"] == "title":
+            clip_file = (baked or {}).get(item["id"])
+            if clip_file and "frames" in clip_file:
+                source_range = ot.TimeRange(
+                    _add_rt(ot, Fraction(clip_file["head"]) / timeline_rate, timeline_rate),
+                    _add_rt(ot, source_duration, timeline_rate),
+                )
+                reference_meta = {"baked": True}
+                if item.get("media"):
+                    reference_meta.update(media=item["media"], path=media_by_id[item["media"]]["path"])
+                else:
+                    reference_meta["text"] = item.get("text", "")
+                media_reference = otio.schema.ExternalReference(
+                    target_url=str(Path(clip_file["path"]).resolve()),
+                    available_range=ot.TimeRange(
+                        _add_rt(ot, Fraction(0), timeline_rate),
+                        _add_rt(ot, Fraction(clip_file["frames"]) / timeline_rate, timeline_rate),
+                    ),
+                    metadata={"roughcut": reference_meta},
+                )
+                media_reference.name = Path(clip_file["path"]).name
+            elif item["type"] == "title":
                 media_reference = otio.schema.GeneratorReference(
                     name=item["id"],
                     generator_kind="Text",
@@ -234,15 +267,7 @@ def build_otio(
                     source_rate = parse_rate(entry["rate"])
                 else:
                     source_rate = timeline_rate
-                # The XML adapter mishandles a dissolve next to a clip whose
-                # rate differs from the timeline rate; express that clip in
-                # timeline-rate units for the XML only.
-                adjacent_to_dissolve = bool(
-                    _transition_frames(item)
-                    or (index + 1 < len(items) and _transition_frames(items[index + 1]))
-                )
-                rescale = for_xml and adjacent_to_dissolve and source_rate != timeline_rate
-                xml_rate = timeline_rate if rescale else source_rate
+                xml_rate = timeline_rate if for_xml else source_rate
                 if entry.get("kind") == "video":
                     available_duration = parse_fraction(entry["duration"])
                 else:
@@ -251,6 +276,8 @@ def build_otio(
                     _add_rt(ot, tc_offset, xml_rate),
                     _add_rt(ot, available_duration, xml_rate),
                 )
+                if entry.get("kind") != "photo" and not for_xml:
+                    source_in = _snapped(source_in, source_duration, available_duration, timeline_rate)
                 source_range = ot.TimeRange(
                     _add_rt(ot, tc_offset + source_in, xml_rate),
                     _add_rt(ot, source_duration, xml_rate),
@@ -260,30 +287,24 @@ def build_otio(
                     "path": entry["path"],
                     "timecode_offset_s": frac_str(tc_offset),
                 }
-                clip_file = (baked or {}).get(item["id"])
                 if clip_file:
                     target_url = str(Path(clip_file["path"]).resolve())
-                if clip_file and "frames" in clip_file:
-                    available_range = ot.TimeRange(
-                        _add_rt(ot, Fraction(0), timeline_rate),
-                        _add_rt(ot, Fraction(clip_file["frames"]) / timeline_rate, timeline_rate),
-                    )
-                    source_range = ot.TimeRange(
-                        _add_rt(ot, Fraction(clip_file["head"]) / timeline_rate, timeline_rate),
-                        _add_rt(ot, source_duration, timeline_rate),
-                    )
-                    reference_meta["baked"] = True
                 media_reference = otio.schema.ExternalReference(
                     target_url=target_url,
                     available_range=available_range,
                     metadata={"roughcut": reference_meta},
                 )
                 media_reference.name = Path(clip_file["path"] if clip_file else entry["path"]).name
+            metadata = _item_metadata(item)
+            if track["id"] == CAMERA_SOUND:
+                # The XML adapter writes two equal clips as one, and the picture's
+                # start next to a dissolve means nothing on a sound track.
+                metadata["roughcut"]["sound_only"] = True
             clip = otio.schema.Clip(
                 name=item["id"],
                 media_reference=media_reference,
                 source_range=source_range,
-                metadata=_item_metadata(item),
+                metadata=metadata,
             )
             clip.enabled = enabled
             otio_track.append(clip)
@@ -315,7 +336,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
         if normalized == "xml" and not track.get("enabled", True):
             continue
         for item in track.get("items", []):
-            if item.get("id") in baked:
+            if item.get("id") in baked and item.get("type") == "photo":
                 lost.append(
                     {
                         "kind": "photo_baked",
@@ -324,6 +345,15 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                         f"cannot be changed in the editor; the original is {baked[item['id']]['source']}",
                     }
                 )
+    drawn = [item["id"] for item in items if item.get("type") == "title" and item["id"] in baked]
+    if drawn:
+        lost.append(
+            {
+                "kind": "title_baked",
+                "detail": "these titles are ready-made Rec.709 clips that look like the preview, so their words are changed "
+                f"with 'storyboard' and a new export, not in the editor: {', '.join(drawn)}",
+            }
+        )
     if normalized == "xml":
         for track in timeline.get("tracks", []):
             if not track.get("enabled", True):
@@ -360,7 +390,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                     "detail": "Premiere XML carries the clip name and media link only; these fields stay in timeline.json",
                 }
             )
-        if any(item.get("type") == "title" for item in items):
+        if any(item.get("type") == "title" and item["id"] not in baked for item in items):
             lost.append(
                 {
                     "kind": "title_text",
@@ -369,7 +399,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
             )
         for track in timeline.get("tracks", []):
             track_items = sorted(track.get("items", []), key=lambda entry: entry["at"])
-            for index, item in enumerate(track_items):
+            for item in track_items:
                 if item.get("type") != "photo" or item["id"] in baked:
                     continue
                 if item.get("move") not in (None, "none"):
@@ -388,23 +418,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                             "detail": "the photo layout is not carried; bake it into a clip when it matters",
                         }
                     )
-            rate = parse_rate(timeline["rate"])
-            media_by_id = timeline.get("_media_index", {})
-            for index, item in enumerate(track_items):
-                if item.get("type") not in ("clip", "broll", "map"):
-                    continue
-                adjacent = bool(
-                    _transition_frames(item)
-                    or (index + 1 < len(track_items) and _transition_frames(track_items[index + 1]))
-                )
-                if not adjacent:
-                    continue
-                entry = media_by_id.get(item.get("media"))
-                if entry and entry.get("kind") == "video" and parse_rate(entry["rate"]) != rate:
-                    notes.append(
-                        f"{item['id']}: source in is snapped to the nearest timeline frame next to a dissolve in the XML"
-                    )
-        notes.append("Premiere XML stores source in/out as whole frames at each clip's rate")
+        notes.append("Premiere XML stores each clip's source in and out as whole timeline frames, so a cut can sit up to half a frame off")
     else:
         for track in timeline.get("tracks", []):
             track_items = sorted(track.get("items", []), key=lambda entry: entry["at"])
@@ -417,10 +431,11 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                             "detail": "OTIO keeps the photo and its exact length; the move is metadata, not a rendered effect",
                         }
                     )
+        notes.append("each source start is on the nearest timeline frame, because Resolve rounds it down to one")
     levels = [f"{item['id']} {item['gain']:+g} dB" for item in items if item.get("gain") and not item.get("mute")]
     if levels:
         lost.append({"kind": "clip_gain", "detail": f"set the volume of these clips by hand: {', '.join(levels)}"})
-    looks = [item["id"] for item in items if item.get("type") == "title" and item.get("style", "plain") != "plain"]
+    looks = [item["id"] for item in items if item.get("type") == "title" and item.get("style", "plain") != "plain" and item["id"] not in baked]
     if looks:
         lost.append({"kind": "title_style", "detail": f"these titles come as plain text without their style: {', '.join(looks)}"})
     styled = [f"{item['id']} ({item['transition']['style']})" for item in items if _transition_frames(item) and item["transition"].get("style")]
@@ -540,18 +555,21 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path, b
 
     It writes plain paths where the format wants a URL, says every file has
     sound, writes drop-frame sources as non-drop, repeats ``<rate>`` in each
-    clip and leaves the sequence without a frame size. Clips that were
-    expressed at the timeline rate for the adapter go back to the rate of
-    their own file.
+    clip and leaves the sequence without a frame size.  Every clip is written
+    at the timeline rate; the description of its file goes back to the file's
+    own rate.
     """
     tree = ElementTree.parse(path)
     root = tree.getroot()
     by_path = {_media_abs_path(entry, media_root): entry for entry in media_doc["files"]}
-    # A baked photo is a silent clip at the rate and size of the sequence.
+    # A baked photo or title is a silent clip at the rate and size of the sequence.
     clip = {"kind": "video", "rate": timeline["rate"], "size": timeline["size"], "has_audio": False}
     for swap in (baked or {}).values():
-        original = by_path.get(_media_abs_path({"path": swap["source"]}, media_root), {"kind": "photo"})
-        by_path[str(Path(swap["path"]).resolve())] = clip if "frames" in swap else original
+        path_text = str(Path(swap["path"]).resolve())
+        if "frames" in swap:
+            by_path[path_text] = {**clip, "alpha": bool(swap.get("alpha"))}
+        else:
+            by_path[path_text] = by_path.get(_media_abs_path({"path": swap["source"]}, media_root), {"kind": "photo"})
 
     def size_into(parent: ElementTree.Element, size: Any) -> None:
         for tag, value in zip(("width", "height"), size):
@@ -607,8 +625,8 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path, b
             item_e.remove(extra)
         file_e = item_e.find("file")
         entry = entries.get(file_e.get("id", "")) if file_e is not None else None
-        if entry is not None and entry.get("kind") == "video":
-            to_native(item_e, parse_rate(entry["rate"]), ("in", "out", "duration"))
+        if entry is not None and entry.get("alpha"):
+            ElementTree.SubElement(item_e, "alphatype").text = "straight"
 
     for video_e in root.iterfind(".//sequence/media/video"):
         format_e = video_e.find("format")

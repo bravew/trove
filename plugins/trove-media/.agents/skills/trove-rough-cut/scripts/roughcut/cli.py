@@ -64,9 +64,10 @@ def cmd_export(args: argparse.Namespace) -> dict:
         from .color import export_grade
         from .export_otio import export_file
         from .photos import bake_for_export
+        from .titles import bake_titles
 
         # A baked photo already has its colour; a plain still gets a graded copy.
-        swaps = bake_for_export(job, timeline, media)
+        swaps = {**bake_for_export(job, timeline, media), **bake_titles(job, timeline, media)}
         stills, grade = export_grade(job, timeline, media, out_dir, target, skip=swaps)
         result = export_file(timeline, _editor_media(job, media, job_doc), job.media_root(job_doc), out_dir, target,
                              baked={**stills, **swaps})

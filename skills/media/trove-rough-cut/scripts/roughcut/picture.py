@@ -522,25 +522,30 @@ def title_state(item: dict, frame: int, rate: Fraction) -> tuple[float, float]:
     return round(min(ease, go), 4), round(1 + 0.18 * (1 - ease), 4) if item["style"] in LANDS else 1.0
 
 
+def title_layer(art: Image.Image, opacity: float, zoom: float) -> Image.Image:
+    """The drawn title at the opacity and size of one frame."""
+    if zoom != 1:
+        width, height = art.size
+        wide, high = round(width * zoom), round(height * zoom)
+        left, top = (wide - width) // 2, (high - height) // 2
+        art = art.resize((wide, high), Image.Resampling.BICUBIC).crop((left, top, left + width, top + height))
+    if opacity < 1:
+        art = art.copy()
+        art.putalpha(art.getchannel("A").point(lambda value: round(value * opacity)))
+    return art
+
+
 def _with_texts(canvas: Canvas, segment: Segment, shown: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
     items = [canvas.items[text_id] for text_id in segment.texts]
     raised = any(item.get("style") == "subtitle" for item in items)
     art = [draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised) for item in items]
-    width, height = canvas.size
     state, over = None, None
     for index, frame in enumerate(shown):
         now = [title_state(item, segment.start + index - item["at"], canvas.rate) for item in items]
         if now != state:
             layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
             for picture, (opacity, zoom) in zip(art, now):
-                if zoom != 1:
-                    wide, high = round(width * zoom), round(height * zoom)
-                    left, top = (wide - width) // 2, (high - height) // 2
-                    picture = picture.resize((wide, high), Image.Resampling.BICUBIC).crop((left, top, left + width, top + height))
-                if opacity < 1:
-                    picture = picture.copy()
-                    picture.putalpha(picture.getchannel("A").point(lambda value, k=opacity: round(value * k)))
-                layer = Image.alpha_composite(layer, picture)
+                layer = Image.alpha_composite(layer, title_layer(picture, opacity, zoom))
             state, over = now, layer_over(layer, canvas.space)
         yield over(frame)
 

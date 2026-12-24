@@ -19,6 +19,16 @@ cube goes on which clip.
 A baked photo is a clip that looks like the preview, with spare frames for its
 dissolves. A plain photo that already has the shape of the frame stays a photo.
 
+Titles are baked too for `resolve`, `otio`, `premiere` and `xml`, because no
+editor shows a title from another program. A title over the picture is a
+transparent ProRes 4444 clip with its fades; a card is an ordinary clip. To
+change the words, change the storyboard and export again, or put the editor's
+own title in its place.
+
+Source starts are on whole timeline frames, so a cut can show a picture up to
+half a frame away from the preview. Resolve rounds down to a timeline frame by
+itself, and the export allows for that.
+
 ## Review copy and master
 
 Use `preview` for changes. It caches segments and limits the long side to
@@ -43,8 +53,11 @@ They receive standard dissolves rather than styled transitions or a loop.
 
 Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose
 **File > Import > Timeline** and pick the `.otio` file. If Resolve asks for
-the media, point it at the footage folder. In Premiere choose **File > Import**
-and pick the `.xml` file. Titles arrive as placeholders with their text.
+the media, point it at the footage folder. The `.otio` file has no frame size:
+type the film's size into the import window, which offers 1920 × 1080. Both
+files were checked in Resolve 21.2 with generated media. In Premiere choose **File > Import**
+and pick the `.xml` file. The import into Premiere has not been checked.
+Subtitles are in the `.srt` file beside the project; import that as well.
 
 ## CapCut package
 

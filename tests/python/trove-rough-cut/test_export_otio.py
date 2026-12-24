@@ -1,6 +1,8 @@
 """OTIO and Premiere XML export, round-trip comparison and loss reports."""
 from __future__ import annotations
 
+import copy
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 from urllib.parse import unquote
@@ -9,12 +11,16 @@ from xml.etree import ElementTree
 import pytest
 
 from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
-from roughcut.common import format_timecode, parse_fraction
-from roughcut.export_otio import export_file, loss_report, readback
+from roughcut import titles
+from roughcut.common import Job, format_timecode, parse_fraction, write_json
+from roughcut.export_otio import _snapped, export_file, loss_report, readback
+from roughcut.picture import frame_count
 from roughcut.timeline import validate_media_doc, validate_timeline_doc
+from roughcut.titles import bake_titles
 
 RATE_SECONDS = float(Fraction(1) / TIMELINE_RATE)  # one timeline frame in seconds
 OTIO_TOL = 1.5e-3
+OTIO_IN_TOL = RATE_SECONDS * 0.52  # a source start is on the nearest timeline frame
 XML_TOL = RATE_SECONDS + 2e-3
 
 
@@ -59,6 +65,10 @@ def _tolerance(kind):
     return OTIO_TOL if kind == "otio" else XML_TOL
 
 
+def _in_tolerance(kind):
+    return OTIO_IN_TOL if kind == "otio" else XML_TOL
+
+
 @pytest.mark.parametrize("kind", ["otio", "xml"])
 def test_every_clip_programme_and_source_range(fixture, exported, kind):
     timeline = fixture["timeline"]
@@ -82,7 +92,7 @@ def test_every_clip_programme_and_source_range(fixture, exported, kind):
             assert abs(clip["duration_s"] - expected_duration) <= tol, (item["id"], clip, expected_duration)
             if item["type"] in ("clip", "broll", "map"):
                 expected_in = float(parse_fraction(item["in"]))
-                assert abs(clip["source_in_s"] - expected_in) <= tol, (item["id"], clip["source_in_s"], expected_in)
+                assert abs(clip["source_in_s"] - expected_in) <= _in_tolerance(kind), (item["id"], clip["source_in_s"], expected_in)
                 assert abs(clip["source_duration_s"] - expected_duration) <= tol
                 entry = media[item["media"]]
                 expected_url = str((fixture["media_root"] / entry["path"]).resolve())
@@ -94,7 +104,7 @@ def test_drop_frame_timecode_offset_survives(fixture, exported):
     for kind in ("otio", "xml"):
         v1 = exported[kind]["tracks"][0]
         clip = _find_clip(v1, "s003")
-        assert abs(clip["source_in_s"] - 10.0) <= _tolerance(kind), (kind, clip)
+        assert abs(clip["source_in_s"] - 10.0) <= _in_tolerance(kind), (kind, clip)
 
 
 def test_tracks_disabled_angle_and_loss_report(fixture, exported):
@@ -123,7 +133,7 @@ def test_every_main_shot_brings_its_own_sound(fixture, exported, kind):
     assert [c["name"] for c in clips] == [s["id"] for s in shots]  # no photo, title or b-roll
     for clip, shot in zip(clips, shots):
         assert abs(clip["programme_start_s"] - shot["at"] * RATE_SECONDS) <= _tolerance(kind)
-        assert abs(clip["source_in_s"] - float(parse_fraction(shot["in"]))) <= _tolerance(kind)
+        assert abs(clip["source_in_s"] - float(parse_fraction(shot["in"]))) <= _in_tolerance(kind)
     assert "sound_fade" in {e["kind"] for e in exported[f"{kind}_report"]["lost"]}
 
 
@@ -180,7 +190,7 @@ def test_loss_report_for_xml_lists_metadata_and_frame_snapping(fixture):
     report = loss_report(fixture["timeline"], "premiere")
     kinds = [entry["kind"] for entry in report["lost"]]
     assert "item_metadata" in kinds
-    assert any("whole frames" in note for note in report["notes"])
+    assert any("whole timeline frames" in note for note in report["notes"])
 
 
 def test_exported_documents_validate_against_contract(fixture):
@@ -209,15 +219,21 @@ def test_xml_says_which_files_have_sound(exported):
     assert not sound["photo é #.jpg"] and not sound["broll é.mp4"]
 
 
-def test_xml_describes_each_file_and_clip_at_its_own_rate(fixture, exported):
+def test_xml_counts_clips_in_timeline_frames_and_files_at_their_own_rate(fixture, exported):
     root, files = _xml_files(exported)
     assert files["clip 25.mp4"].findtext("rate/timebase") == "25"
     assert files["clip 25.mp4"].findtext("duration") == "250"
     clips = {c.findtext("name"): c for c in root.find(".//video/track").iter("clipitem")}
-    # s002 (25 fps) and s005 (23.976 fps) sit next to a dissolve.
-    assert clips["s002"].findtext("rate/timebase") == "25"
-    assert clips["s002"].findtext("in") == "50"
-    assert clips["s005"].findtext("rate/timebase") == "24"
+    # Resolve reads these numbers in timeline frames, whatever rate the clip names.
+    for item in fixture["timeline"]["tracks"][0]["items"]:
+        clip = clips.get(item["id"])
+        if clip is None or item["type"] != "clip":
+            continue
+        assert clip.findtext("rate/timebase") == "30" and clip.findtext("rate/ntsc") == "TRUE"
+        early = (item.get("transition") or {}).get("frames", 0) // 2
+        assert int(clip.findtext("in")) == round(parse_fraction(item["in"]) * TIMELINE_RATE) - early, item["id"]
+    for clip in root.findall(".//audio/track/clipitem"):
+        assert clip.findtext("start") and clip.findtext("start") != "-1"  # never a pointer to the picture's clip
     assert all(len(c.findall("rate")) == 1 for c in clips.values())
     traits = root.find(".//sequence/media/video/format/samplecharacteristics")
     assert [int(traits.findtext(k)) for k in ("width", "height")] == list(fixture["timeline"]["size"])
@@ -243,3 +259,91 @@ def test_drop_frame_text(frame, base, text):
 def test_odd_dissolve_keeps_its_length(exported, kind):
     dissolves = [e for e in exported[kind]["tracks"][0]["items"] if e["kind"] == "Transition"]
     assert [round(d["duration_s"] * float(TIMELINE_RATE), 3) for d in dissolves] == [12, 15]
+
+
+def test_otio_starts_survive_rounding_down_to_a_timeline_frame(fixture, exported):
+    """Resolve drops the fraction of a source start, so 1.999 frames would show frame 1."""
+    for track in fixture["timeline"]["tracks"]:
+        for item in track["items"]:
+            if item["type"] not in ("clip", "broll"):
+                continue
+            wanted = round(parse_fraction(item["in"]) * TIMELINE_RATE)
+            clip = _find_clip(next(t for t in exported["otio"]["tracks"] if t["name"] == track["id"]), item["id"])
+            assert int(clip["source_in_s"] * float(TIMELINE_RATE)) == wanted, item["id"]
+
+
+def test_a_start_near_the_end_stays_inside_the_file():
+    rate = Fraction(30)
+    start = _snapped(Fraction(16, 300) + Fraction(8), Fraction(2), Fraction(10) + Fraction(16, 300), rate)
+    assert start * rate // 1 == 241  # 241.6 would round to 242, and the clip would end after its file
+
+
+@pytest.fixture(scope="module")
+def titled(tmp_path_factory):
+    """A film with a card and two titles over the picture, exported both ways."""
+    root = tmp_path_factory.mktemp("titles")
+    built = build_fixture(root)
+    timeline = copy.deepcopy(built["timeline"])
+    timeline["size"] = [320, 180]
+    timeline.pop("color_hash", None)  # this job has no colour step
+    timeline["tracks"].insert(2, {"id": "V9", "kind": "video", "role": "overlay", "enabled": True, "items": [
+        {"id": "t010", "type": "title", "text": "Harbour", "style": "poster", "at": 30, "frames": 45},
+        {"id": "t011", "type": "title", "text": "First light", "at": 300, "frames": 40},
+    ]})
+    job = Job(built["job_dir"])
+    write_json(job.job_file, {"schema": 1, "media_root": str(built["media_root"])})
+    swaps = bake_titles(job, timeline, built["media_doc"])
+    out = {kind: export_file(timeline, built["media_doc"], built["media_root"], root / kind, kind, baked=swaps) for kind in ("otio", "xml")}
+    return {"job": job, "timeline": timeline, "media": built["media_doc"], "swaps": swaps, "out": out}
+
+
+def _pixel(path, frame, x, y):
+    done = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-vf", f"select=eq(n\\,{frame}),format=rgba,crop=2:2:{x}:{y}",
+                           "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, check=True)
+    return tuple(done.stdout[:4])
+
+
+def test_titles_are_clips_every_editor_can_open(titled):
+    swaps = titled["swaps"]
+    assert {name: (swap["frames"], swap["alpha"]) for name, swap in swaps.items()} == {
+        "t001": (60, False), "t010": (45, True), "t011": (40, True)}
+    for name, swap in swaps.items():
+        assert frame_count(Path(swap["path"])) == swap["frames"], name
+        assert Path(swap["path"]).suffix == (".mov" if swap["alpha"] else ".mp4")
+    for kind, result in titled["out"].items():
+        document = readback(Path(result["output"]))
+        found = {e["name"]: e for t in document["tracks"] for e in t["items"] if e["kind"] == "Clip" and e["name"] in swaps}
+        assert set(found) == set(swaps)
+        for name, clip in found.items():
+            assert clip["media_kind"] == "ExternalReference"
+            assert Path(clip["target_url"]).samefile(swaps[name]["path"])
+        kinds = {entry["kind"] for entry in result["report"]["lost"]}
+        assert "title_baked" in kinds and not kinds & {"title_text", "title_style"}, kind
+    root = ElementTree.parse(titled["out"]["xml"]["output"]).getroot()
+    assert {c.findtext("name") for c in root.iter("clipitem") if c.findtext("alphatype") == "straight"} == {"t010", "t011"}
+
+
+def test_a_title_over_the_picture_is_clear_around_its_words_and_fades(titled):
+    path = titled["swaps"]["t010"]["path"]
+    assert _pixel(path, 20, 4, 4)[3] <= 2
+    rows = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(path), "-vf", "format=rgba", "-f", "rawvideo", "-"],
+                          capture_output=True, check=True).stdout
+    size = 320 * 180 * 4
+    solid = [max(rows[n * size + 3:(n + 1) * size:4]) for n in range(45)]
+    assert solid[20] >= 250 and solid[0] < solid[20] and solid[44] < 100
+    # The words keep their yellow: red high, blue low.
+    middle = rows[20 * size:21 * size]
+    pixels = [middle[i:i + 4] for i in range(0, size, 4)]
+    assert any(p[3] > 250 and p[0] > 235 and 170 < p[1] < 220 and p[2] < 100 for p in pixels)
+
+
+def test_the_portable_encoder_writes_the_same_kind_of_title(titled, tmp_path, monkeypatch):
+    monkeypatch.setattr(titles, "ENCODERS", titles.ENCODERS[1:] * 2)
+    item = titled["timeline"]["tracks"][2]["items"][0]
+    path = titles._over_picture(item, (320, 180), TIMELINE_RATE, False, tmp_path)
+    assert frame_count(path) == 45 and _pixel(path, 20, 4, 4)[3] <= 2
+
+
+def test_an_unchanged_title_is_not_drawn_again(titled, monkeypatch):
+    monkeypatch.setattr(titles, "_write", lambda *a: pytest.fail("drawn again"))
+    assert bake_titles(titled["job"], titled["timeline"], titled["media"]) == titled["swaps"]

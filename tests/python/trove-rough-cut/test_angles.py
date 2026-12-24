@@ -256,7 +256,8 @@ def test_export_carries_the_angles_frame_exact_and_the_sound_once(job, tmp_path)
         assert set(clips) == {i["id"] for i in expected}
         for item in expected:
             clip = clips[item["id"]]
-            assert round(clip["source_in_s"] * FPS, 6) == parse_fraction(item["in"]) * FPS
+            # A hair past the frame, because Resolve rounds an in-point down.
+            assert 0 <= clip["source_in_s"] * FPS - float(parse_fraction(item["in"]) * FPS) < 0.02
             assert round(clip["programme_start_s"] * FPS, 6) == item["at"]
             assert round(clip["duration_s"] * FPS, 6) == item["frames"]
             # In step with the picture it is an angle of.

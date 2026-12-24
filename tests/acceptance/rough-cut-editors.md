@@ -17,35 +17,38 @@ Use a folder inside `~/Movies`. The App Store edition of Resolve runs in a sandb
 2. Choose File > Import > Timeline and pick `export/otio/roughcut.otio`. If Resolve asks for source folders, pick `fixture media #é`.
 3. Fill in the table, then repeat with a second project, `trove-check-xml`, and `export/xml/roughcut.xml`.
 
-The timeline is 29.97 fps, 320 × 180, 1349 frames long. Frame 0 is the first frame.
+The timeline is 29.97 fps, 320 × 180, 1349 frames long. Frame 0 is the first frame. An OTIO file carries no frame size, so Resolve offers 1920 × 1080. Type the real size in the import window.
+
+The last two columns hold the result of the run recorded below.
 
 | Check | Expected | OTIO | XML |
 | --- | --- | --- | --- |
-| Media links | Nothing offline, although names contain `#`, spaces and accents | | |
-| Cuts on the first video track | 90, 180, 300, 390, 480, 600, 660, 750, 870, 960, 1080, 1170; end at 1349 | | |
-| First source frame of the first clip | 1 s into `clip 23976.mp4` (the picture shows its own clock) | | |
-| Drop-frame source | The clip at 180 starts 10 s into `clip 2997.mp4` | | |
-| Photo | 390 to 480, 90 frames, still | | |
-| B-roll on the second video track | 120 to 240 and 720 to 810 | | |
-| Dissolves | 12 frames at 180, 15 frames at 480 | | |
-| Title | 600 to 660, "Old Port at sunset" | | |
-| Camera sound | Present on its own track, under the b-roll too | | |
-| Music | One clip, 0 to 1349 | | |
-| Markers | "Sunset" at 180, "Bar 17" at 900 | | |
-| Second camera angle | OTIO: on a disabled track. XML: absent, listed in `loss-report.json` | | |
+| Media links | Nothing offline, although names contain `#`, spaces and accents | OK | OK |
+| Cuts on the first video track | 90, 180, 300, 390, 480, 600, 660, 750, 870, 960, 1080, 1170; end at 1349 | OK | OK |
+| First source frame of the first clip | Frame 24, 1 s into `clip 23976.mp4` (the picture shows its own clock) | OK | OK |
+| Other source rates | The clip at 90 starts on frame 50 of `clip 25.mp4`, the one at 300 on frame 60 of `clip 5994.mp4` | OK | OK |
+| Drop-frame source | The clip at 180 starts on frame 300 of `clip 2997.mp4` | OK | OK |
+| Photo | 390 to 480, 90 frames, still | OK | OK |
+| B-roll on the second video track | 120 to 240 and 720 to 810 | OK | OK |
+| Dissolves | 12 frames at 180, 15 frames at 480 | OK | OK |
+| Title card | 600 to 660, "Old Port at sunset" on black | OK | OK |
+| Title over the picture | 990 to 1050 on the second video track, clear around the words, fading out at the end | OK | OK |
+| Camera sound | Present on its own track, under the b-roll too | OK | OK |
+| Music | One clip, 0 to 1349 | OK | OK |
+| Markers | "Sunset" at 180, "Bar 17" at 900 | OK | OK |
+| Second camera angle | OTIO: on a disabled track. XML: absent, listed in `loss-report.json` | OK | OK |
 
 If both files are rejected, the exports must be fixed before anything else.
 
-## Scripts in the free edition
+## Reading the timeline in the free edition
 
-Save this as `trove-check.lua` in Resolve's `Scripts/Utility` folder and run it from Workspace > Scripts with the console open:
+The Lua console under Workspace > Console works in the free App Store edition. It has no `dofile` and cannot open files, so paste one line:
 
 ```lua
-local project = resolve:GetProjectManager():GetCurrentProject()
-print("trove-check", project:GetName(), project:GetTimelineCount())
+local t = resolve:GetProjectManager():GetCurrentProject():GetCurrentTimeline(); for _, k in ipairs({"video", "audio"}) do for n = 1, t:GetTrackCount(k) do for _, i in ipairs(t:GetItemListInTrack(k, n) or {}) do local m = i:GetMediaPoolItem(); print(k, n, i:GetStart(), i:GetEnd(), i:GetName(), i:GetSourceStartFrame(), m and m:GetClipProperty("Online Status")) end end end
 ```
 
-Record whether the menu entry appears and whether the line is printed.
+It prints each clip with its place, its first source frame and whether its file was found.
 
 ## Record
 
@@ -53,7 +56,7 @@ App version, edition (free or Studio, App Store or download), system version, th
 
 | Editor | Status |
 | --- | --- |
-| DaVinci Resolve 21 | Not run yet |
+| DaVinci Resolve 21.2.2, free, App Store, macOS 27.3 | Passed on 2026-12-24 with the generated media, OTIO and XML. The first run found late or early source starts and missing titles; the exporter was fixed and both files were imported again. |
 | Adobe Premiere 26 or later | Not run yet |
 
 ## Automated coverage
@@ -64,4 +67,4 @@ The rough-cut tests build synthetic clips and photos and check the exports witho
 - The MP4 review copy and master run to completion and match the timeline length.
 - The Remotion project type-checks and renders in the test that has its node modules installed.
 
-These checks prove the files are well formed. Only a person opening them in Resolve or Premiere can fill in the table above.
+These checks prove the files are well formed. Only an import into the editor itself can fill in the table above.
