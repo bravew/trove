@@ -642,11 +642,11 @@ def _render_commands(skill_dir: Path, project: Path, engine: str, style: Optiona
             engine_args += ["--style", style]
     render_args = [
         "node", str(scripts / "render.mjs"), "--dir", str(project), *engine_args,
-        "--res", "1080p", "--out", str(project / "map.mp4"),
+        "--res", "1080p", "--no-audio", "--out", str(project / "map.mp4"),
     ]
     qa_args = [
         "node", str(scripts / "qa.mjs"), "--dir", str(project), "--video", str(project / "map.mp4"),
-        *engine_args, "--res", "1080p", "--out", str(project / "qa"),
+        *engine_args, "--res", "1080p", "--no-audio", "--out", str(project / "qa"),
     ]
     return [route_args, render_args, qa_args]
 
