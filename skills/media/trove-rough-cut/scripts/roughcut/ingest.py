@@ -353,6 +353,9 @@ def ingest_folder(args) -> dict:
             if path.suffix.lower() in metadata.PROXY_EXTENSIONS:
                 proxies_by_stem.setdefault((current, _proxy_stem(path.stem)), path)
 
+    # A soundtrack added from outside the folder keeps its line and its id.
+    external = [e for e in existing_media.values() if e.get("external") is True]
+    external_by_file = {Path(e["path"]).resolve(): e for e in external}
     used_ids = {entry["id"] for entry in existing_media.values()}
     entries: list[dict] = []
     unreadable: list[dict] = []
@@ -373,9 +376,11 @@ def ingest_folder(args) -> dict:
             if path in growing_set:
                 growing_entries.append({"id": None, "path": relative, "reason": "still being copied"})
             continue
-        previous = existing_media.get(relative)
+        previous = existing_media.get(relative) or external_by_file.get(path.resolve())
         if previous is not None and isinstance(previous.get("id"), str):
             entry_id = previous["id"]
+            if previous.get("external"):
+                external.remove(previous)
         else:
             entry_id = _new_media_id(used_ids)
             used_ids.add(entry_id)
@@ -442,6 +447,7 @@ def ingest_folder(args) -> dict:
                     entry["proxy"] = _relative(proxy, folder)
                     entry["proxy_info"] = proxy_info
 
+    entries += [e for e in external if e["id"] not in {x["id"] for x in entries}]
     device_names = _friendly_device_names(device_keys_seen)
     for entry, key in pending_device:
         entry["device"] = device_names[key]

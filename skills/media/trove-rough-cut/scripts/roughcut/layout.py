@@ -237,7 +237,7 @@ def relay(
                 notes.append(f"{item['id']}: the dissolve was shortened to fit the shorter shot")
         previous = item
     if lost_beats:
-        notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music match' again")
+        notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music --apply' again")
 
     def follow(item_id: str, at: int) -> Optional[int]:
         if item_id in anchors:
