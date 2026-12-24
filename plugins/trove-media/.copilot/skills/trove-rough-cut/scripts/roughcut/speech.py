@@ -148,12 +148,15 @@ def ranges_near(job: Job, entry: dict, source: Path, start: float, end: float) -
     start = max(0.0, start)
     wav = job.audio_dir / f"{entry['id']}.wav"
     samples, rate = decode.read_wav(wav) if wav.is_file() else (None, 0)
+    # The detector's state carries over from chunk to chunk, and a scan that starts mid-file
+    # reports speech in noise that a scan from the start does not.  Always start at the start
+    # and keep the ranges that reach the window, so the same file gives the same answers.
     if rate == RATE:
-        samples = samples[int(start * rate):int(end * rate)]
+        samples = samples[:int(end * rate)]
     else:
-        samples = decode.read_sound(source, start, end - start, RATE, 1)[:, 0]
+        samples = decode.read_sound(source, 0, end, RATE, 1)[:, 0]
     found, method = find_speech(samples)
-    return [(a + start, b + start) for a, b in found], method
+    return [(a, b) for a, b in found if a < end and b > start], method
 
 
 def cut_in_speech(ranges: Ranges, at: float) -> Optional[tuple[float, float]]:

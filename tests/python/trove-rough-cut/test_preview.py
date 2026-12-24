@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import wave
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -292,6 +293,26 @@ def test_the_voice_detector_hears_a_voice_and_not_music(tmp_path):
     ranges, method = speech.find_speech(np.concatenate([np.zeros(32000, np.float32), voice[:32000], np.zeros(32000, np.float32)]))
     assert method == "voice detector"
     assert ranges[0][0] == pytest.approx(2, abs=0.4) and ranges[-1][1] == pytest.approx(4, abs=0.4)
+
+
+def test_the_voice_scan_starts_at_the_start_of_the_file_and_keeps_what_reaches_the_window(tmp_path, monkeypatch):
+    job = Job(tmp_path / "trip-roughcut")
+    job.audio_dir.mkdir(parents=True)
+    with wave.open(str(job.audio_dir / "m001.wav"), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(np.zeros(16000 * 10, "<i2").tobytes())
+    heard = []
+
+    def fake(part):
+        heard.append(len(part))
+        return [(0.5, 1.0), (4.0, 6.0), (8.0, 9.0), (9.5, 10.0)], "voice detector"
+
+    monkeypatch.setattr(speech, "find_speech", fake)
+    ranges, method = speech.ranges_near(job, {"id": "m001"}, tmp_path / "m001.mp4", 5.0, 8.5)
+    assert heard == [int(8.5 * 16000)] and method == "voice detector"
+    assert ranges == [(4.0, 6.0), (8.0, 9.0)]
 
 
 def test_the_simple_method_takes_over_without_the_package(monkeypatch):
