@@ -651,7 +651,7 @@ def _edit_place(scene: dict, was: str, now: str, places: Optional[dict], changes
 
 def _new_spec(row: dict) -> dict:
     what = row["What"]
-    over = re.match(r"over\b(?:\s+\S+)?(?:\s+from\s+([\d.:]+)\s*s?)?\s*:?\s*(.*)$", what, re.IGNORECASE)
+    over = re.match(r"over\b(?:\s+(?!from\b)\S+)?(?:\s+from\s+([\d.:]+)\s*s?)?\s*:?\s*(.*)$", what, re.IGNORECASE)
     title = re.fullmatch(r"title", row["Source"], re.IGNORECASE)
     return {
         "type": "title" if title else None, "media": None if title else row["Source"],

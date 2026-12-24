@@ -266,6 +266,18 @@ def test_the_picture_in_a_renamed_scene_is_not_a_request(job, monkeypatch):
     assert len(result["requests"]) == 1 and "calmer" in result["requests"]["1"]
 
 
+@pytest.mark.parametrize("typed, offset, text", [
+    ("Over s002 from 1.2 s: Harbour", "1.2", "Harbour"),
+    ("Over from 1.2 s: Harbour", "1.2", "Harbour"),
+    ("Over s002: Harbour", None, "Harbour"),
+    ("Over: Harbour", None, "Harbour"),
+])
+def test_a_new_title_over_a_shot_never_shows_its_own_timing(typed, offset, text):
+    row = dict.fromkeys(storyboard.COLUMNS, "")
+    spec = storyboard._new_spec({**row, "What": typed, "Source": "Title", "Length": "2"})
+    assert (spec["over"], spec["offset"], spec["what"]) == (True, offset, text)
+
+
 def test_place_names_and_pins(job):
     swap(job, "Place: Old Port · Pin p001 · 45.50884123456789, -73.5540017", "Place: Vieux-Port · Pin p001 · 45.51, -73.56")
     result = run(job, "apply")
