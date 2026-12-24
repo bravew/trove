@@ -320,6 +320,23 @@ def test_a_new_draft_must_keep_locked_shots(job):
     assert item(job, "s002")["locked"] is True
 
 
+def test_rebuilding_from_a_draft_replaces_its_left_out_rows(job):
+    draft = json.loads((job.directory / "draft.json").read_text())
+    path = job.directory / "draft2.json"
+    path.write_text(json.dumps(draft))
+    run(job, "build", "--from", str(path))
+    assert [e["id"] for e in timeline(job)["rejected"]] == ["r001"]
+    draft["left_out"] = [
+        {"media": "m004", "in": "10", "out": "13", "reason": "Camera covered"},
+        {"media": "m003", "in": "0", "out": "2", "reason": "Blurry start"},
+    ]
+    path.write_text(json.dumps(draft))
+    run(job, "build", "--from", str(path))
+    rows = [(e["id"], e["media"], e["reason"]) for e in timeline(job)["rejected"]]
+    assert rows == [("r001", "m004", "Camera covered"), ("r002", "m003", "Blurry start")]
+    assert [e["out"] for e in timeline(job)["rejected"]][0] != "14/1"
+
+
 def test_new_rows_and_a_new_scene(job):
     header = "| " + " | ".join(storyboard.COLUMNS) + " |\n|" + "---|" * len(storyboard.COLUMNS) + "\n"
     swap(job, "## Requests", "## Scene new. Food\nPlace: Jean-Talon market\n\n" + header

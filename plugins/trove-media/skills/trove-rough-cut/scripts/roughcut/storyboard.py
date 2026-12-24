@@ -1087,7 +1087,19 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
             if votes:
                 record["place"] = votes.most_common(1)[0][0]
         timeline["scenes"].append(record)
-    for index, entry in enumerate(draft.get("left_out", []), 1):
+    # A draft lists every range it leaves out, so its rows replace the earlier draft's rows for
+    # the same media. Rows made by removing a shot in the storyboard have no draft entry and stay.
+    earlier = [e for e in (previous or {}).get("rejected", []) if "item" not in e]
+    left_out = draft.get("left_out", [])
+    wanted_count: Counter = Counter()
+    for entry in left_out:
+        try:
+            wanted_count[find_media(media_doc, entry["media"])["id"]] += 1
+        except (ValueError, KeyError):
+            pass
+    listed_media: set[str] = set()
+    reused: set[str] = set()
+    for index, entry in enumerate(left_out, 1):
         try:
             source = find_media(media_doc, entry["media"])
             rate_ = source_rate(source, parse_rate(timeline["rate"]))
@@ -1095,17 +1107,33 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
             end = typed_seconds(entry["out"], rate_) if entry.get("out") else parse_fraction(source.get("duration") or "1/1")
             if not entry.get("reason"):
                 raise ValueError("give a reason")
-            rejected = {"id": entry.get("id") or new_id("r", used), "media": source["id"], "in": frac_str(start),
+            kept = entry.get("id")
+            if not kept:
+                same = [e for e in earlier if e.get("media") == source["id"] and e["id"] not in reused]
+                exact = [e for e in same if e.get("in") == frac_str(start) and e.get("out") == frac_str(end)]
+                if exact:
+                    kept = exact[0]["id"]
+                elif len(same) == 1 and wanted_count[source["id"]] == 1:
+                    kept = same[0]["id"]
+            if kept and kept in reused:
+                raise ValueError(f"id {kept} is used twice")
+            kept = kept or new_id("r", used)
+            rejected = {"id": kept, "media": source["id"], "in": frac_str(start),
                         "out": frac_str(end), "reason": entry["reason"]}
             if entry.get("evidence"):
                 rejected["evidence"] = entry["evidence"]
             used.add(rejected["id"])
+            reused.add(rejected["id"])
+            listed_media.add(source["id"])
             timeline["rejected"].append(rejected)
         except (ValueError, KeyError) as exc:
             problems.append(f"left_out {index}: {exc}")
     if previous:
         listed = {e["id"] for e in timeline["rejected"]} | seen
-        timeline["rejected"] += [e for e in previous.get("rejected", []) if e.get("id") not in listed]
+        timeline["rejected"] += [
+            e for e in previous.get("rejected", [])
+            if e.get("id") not in listed and ("item" in e or e.get("media") not in listed_media)
+        ]
         for _, item, _ in _rows(previous):
             new = next((i for t in timeline["tracks"] for i in t["items"] if i["id"] == item["id"]), None)
             same = new and all(new.get(k) == item.get(k) for k in ("media", "in", "frames", "text"))
