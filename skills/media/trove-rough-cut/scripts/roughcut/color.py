@@ -1075,7 +1075,7 @@ def _apply_set(doc: dict, job: Job, args, job_doc: dict) -> tuple[dict, dict]:
     if args.profile:
         if args.profile == "log" and not group.get("convert"):
             raise RoughCutError("--profile log needs --lut FILE with the camera maker's LUT for this mode")
-        if args.profile == "normal" and group.get("profile") == "log" and not args.lut:
+        if args.profile == "normal" and group.get("profile") in ("log", "unknown") and not args.lut:
             group["profile"] = "normal"
             group["convert"] = None
             changed["profile"] = "normal"

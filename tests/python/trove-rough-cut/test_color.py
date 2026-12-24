@@ -414,6 +414,16 @@ def test_profile_log_marks_a_misdetected_log_group(job, built):
     assert group["profile"] == "normal" and group["convert"] is None
 
 
+def test_profile_normal_settles_a_group_the_scan_could_not_name(job, built):
+    run_color(job, "plan")
+    doc = color_doc(job)
+    group = next(g for g in doc["groups"] if g["id"] == "cam-a-rec-709")
+    group["profile"] = "unknown"
+    write_json(job.color_file, doc)
+    assert run_color(job, "set", "--group", "cam-a-rec-709", "--profile", "normal")["ok"]
+    assert next(g for g in color_doc(job)["groups"] if g["id"] == "cam-a-rec-709")["profile"] == "normal"
+
+
 # ── the look: samples, nothing applied until picked ──────────────────────────
 
 def test_look_samples_cover_the_job_and_apply_nothing(job, built):
