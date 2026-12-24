@@ -553,13 +553,19 @@ def _breaks(timeline: dict, places: dict) -> list[dict]:
     breaks: list[dict] = []
     for index in range(len(scenes) - 1):
         first, second = scenes[index], scenes[index + 1]
+        # Many cameras record no position. A leg starts at the last scene whose place is known.
+        known = next((n for n in range(index, -1, -1) if scenes[n].get("place")), index)
+        between = [s["id"] for s in scenes[known + 1:index + 1]] if second.get("place") else []
+        from_id = scenes[known].get("place") if second.get("place") else first.get("place")
+        to_id = second.get("place")
         record: dict[str, Any] = {
             "from_scene": first["id"], "to_scene": second["id"],
-            "from_place": first.get("place"), "to_place": second.get("place"),
+            "from_place": from_id, "to_place": to_id,
             "map_item": map_by_scene.get(second["id"]),
             "suggested": False,
         }
-        from_id, to_id = first.get("place"), second.get("place")
+        if between:
+            record["note"] = f"{', '.join(between)} in between: place unknown. Ask whether the trip went straight there"
         if not from_id or not to_id:
             record["reason"] = f"scene {first['id'] if not from_id else second['id']} has no place"
             breaks.append(record)
@@ -796,7 +802,7 @@ def run_map_command(args: Any) -> dict:
             raise RoughCutError("give both --from-place and --to-place")
         match = next((b for b in breaks if b.get("from_place") == from_id and b.get("to_place") == to_id), None)
         if match is None:
-            offered = [f"{b.get('from_place')} -> {b.get('to_place')} ({b.get('from_scene')} to {b.get('to_scene')})" for b in breaks]
+            offered = [f"{b.get('from_place')} -> {b.get('to_place')} ({b.get('from_scene')} to {b.get('to_scene')})" for b in breaks if b.get("from_place") and b.get("to_place")]
             raise RoughCutError(
                 f"there is no scene break from {from_id} to {to_id}; breaks are: " + (", ".join(offered) or "none")
             )
@@ -982,10 +988,9 @@ def _place_map(job: Job, args: Any, timeline: dict, media_doc: dict, places: dic
     from_scene, to_scene = plan.get("from_scene"), plan.get("to_scene")
     if not (from_scene and to_scene and any(s["id"] == from_scene for s in scenes) and any(s["id"] == to_scene for s in scenes)):
         from_scene = to_scene = None
-        for first, second in zip(scenes, scenes[1:]):
-            if first.get("place") == from_id and second.get("place") == to_id:
-                from_scene, to_scene = first["id"], second["id"]
-                break
+        match = next((b for b in _breaks(timeline, places) if (b["from_place"], b["to_place"]) == (from_id, to_id)), None)
+        if match:
+            from_scene, to_scene = match["from_scene"], match["to_scene"]
     if not (from_scene and to_scene):
         raise RoughCutError(f"no scene break goes from pin {from_id} to pin {to_id} in the timeline")
     main = main_track(timeline)

@@ -338,6 +338,26 @@ def test_trip_json_coordinates_equal_the_source_reading(tmp_path):
     assert trip["legs"] == [{"from": "p001", "to": "p002", "mode": "car"}]
 
 
+def test_a_leg_starts_at_the_last_scene_with_a_known_place():
+    from roughcut.maps import _breaks
+
+    def pin(name, lat, visibility="exact"):
+        return {"id": name, "name": name, "lat": lat, "lng": 10.0, "visibility": visibility}
+
+    scenes = [{"id": "sc001", "place": "p001"}, {"id": "sc002"}, {"id": "sc003"}, {"id": "sc004", "place": "p002"}]
+    places = {"places": [pin("p001", 45.0), pin("p002", 46.0)]}
+    first, middle, last = _breaks({"scenes": scenes}, places)
+    assert not first["suggested"] and not middle["suggested"] and "sc002 has no place" in first["reason"]
+    assert last["suggested"] and (last["from_place"], last["to_place"]) == ("p001", "p002")
+    assert (last["from_scene"], last["to_scene"]) == ("sc003", "sc004") and last["note"].startswith("sc002, sc003 in between")
+
+    # A hidden stop is known, so the leg never jumps over it to an earlier one.
+    scenes[1]["place"] = "p003"
+    places["places"].append(pin("p003", 47.0, "hidden"))
+    last = _breaks({"scenes": scenes}, places)[-1]
+    assert not last["suggested"] and last["reason"] == "a stop is hidden" and last["from_place"] == "p003"
+
+
 def test_unsupported_travel_modes_are_left_out_until_a_substitute_is_chosen(tmp_path):
     job = unit_job(tmp_path)
     run(job, "pins", "on")

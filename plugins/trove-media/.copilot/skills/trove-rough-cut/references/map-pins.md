@@ -81,6 +81,11 @@ first and last stop of each day, because those are usually home or a hotel.
 scenes have a visible pin and the public positions are at least 1 km apart.
 There is at most one map clip per scene break.
 
+Pocket and action cameras often record no position. When the scene before the
+break has no place, the leg starts at the last scene that has one, and `note`
+names the scenes in between. Ask whether the trip went straight there, or have
+the user write a `Place:` for those scenes in the storyboard.
+
 ```sh
 ... map plan --job JOB
 ... map plan --from-place p001 --to-place p002 --mode car --job JOB
