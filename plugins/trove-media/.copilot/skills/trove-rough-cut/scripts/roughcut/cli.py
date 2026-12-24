@@ -56,6 +56,10 @@ def cmd_export(args: argparse.Namespace) -> dict:
         raise RoughCutError("Nothing was exported:\n" + "\n".join(f"  - {line}" for line in stale))
     job_doc = job.load()
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
+    if args.into:
+        if target != "remotion":
+            raise RoughCutError("--into refreshes a Remotion project; use it with --to remotion")
+        out_dir = Path(args.into).expanduser().resolve()
     if target in ("otio", "resolve", "premiere", "xml"):
         from .color import export_grade
         from .export_otio import export_file
@@ -89,7 +93,7 @@ def cmd_export(args: argparse.Namespace) -> dict:
     if target == "remotion":
         from .export_remotion import export_remotion
 
-        return export_remotion(job, timeline, media, out_dir)
+        return _with_credits(job, timeline, out_dir, export_remotion(job, timeline, media, out_dir))
     raise RoughCutError(f"unknown export target {target!r}")
 
 
@@ -476,9 +480,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sound", help="camera whose sound runs through the cut (default: the wide one)")
     p.add_argument("--moments", metavar="FILE", help='JSON list of clear moments to switch at, [{"at": "12.4", "camera": "B"}]')
 
-    add("export", cmd_export, "export to otio, resolve, premiere, capcut, remotion or mp4").add_argument(
-        "--to", required=True, choices=["otio", "resolve", "premiere", "xml", "capcut", "remotion", "mp4"]
-    )
+    p = add("export", cmd_export, "export to otio, resolve, premiere, capcut, remotion or mp4")
+    p.add_argument("--to", required=True, choices=["otio", "resolve", "premiere", "xml", "capcut", "remotion", "mp4"])
+    p.add_argument("--into", metavar="DIR", help="refresh the Remotion project in DIR, keeping its code")
     add("check", cmd_check, "validate the job and the last export")
     return parser
 

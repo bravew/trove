@@ -218,6 +218,29 @@ def _progress(done: int, total: int) -> None:
         print(f"rendered {done} of {total} segments", file=sys.stderr, flush=True)
 
 
+def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work: Path, made: list[Path]) -> tuple[Path, float]:
+    """``picture`` with the main sound under it and the music ducked below that.
+
+    Returns ``(file, peak of the main sound)`` and adds its files to ``made``.
+    """
+    peak = float(np.abs(main).max()) if len(main) else 0.0
+    if peak > 1:
+        main /= peak
+    voice, mixed = work / "main.wav", work / "mixed.mp4"
+    made += [voice, mixed]
+    decode.write_wav(voice, main)
+    args = [str(picture), "--replace", str(voice)]
+    if music is not None:
+        bed = work / "music.wav"
+        made.append(bed)
+        decode.write_wav(bed, music)
+        args += ["--music", str(bed), "--music-fade-out", str(MUSIC_FADE_S)]
+        # With no other sound there is nothing to stay under.
+        args += ["--duck"] if peak > 0.003 else ["--music-volume", "-3"]
+    engine("audio.py", [*args, "-o", str(mixed)], "mixing the sound")
+    return mixed, peak
+
+
 def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cache: Path, *, loudness: bool) -> dict:
     """Write ``out`` for programme frames ``[first, last)`` and return what was measured."""
     segments = flatten(timeline, first, last)
@@ -236,21 +259,7 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
             made += [listing, picture]
             engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
         main, music = soundtrack.build(canvas, timeline, first, last)
-        peak = float(np.abs(main).max()) if len(main) else 0.0
-        if peak > 1:
-            main /= peak
-        voice, mixed = work / "main.wav", work / "mixed.mp4"
-        made += [voice, mixed]
-        decode.write_wav(voice, main)
-        args = [str(picture), "--replace", str(voice)]
-        if music is not None:
-            bed = work / "music.wav"
-            made.append(bed)
-            decode.write_wav(bed, music)
-            args += ["--music", str(bed), "--music-fade-out", str(MUSIC_FADE_S)]
-            # With no other sound there is nothing to stay under.
-            args += ["--duck"] if peak > 0.003 else ["--music-volume", "-3"]
-        engine("audio.py", [*args, "-o", str(mixed)], "mixing the sound")
+        mixed, peak = mix_sound(picture, main, music, work, made)
         finished = mixed
         if loudness and (peak > 0.003 or music is not None):
             finished = work / "loud.mp4"

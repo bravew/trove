@@ -1,0 +1,22 @@
+{
+  "name": "rough-cut",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "refresh": "node refresh.mjs",
+    "studio": "remotion studio",
+    "render": "remotion render Cut out/cut.mp4",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "@remotion/media": "4.0.551",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.7",
+    "typescript": "5.9.3"
+  }
+}

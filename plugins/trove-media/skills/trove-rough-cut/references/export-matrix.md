@@ -66,3 +66,39 @@ in CapCut.
 No draft is written, whatever the installed version, until a person has
 opened, edited, saved and reopened one in that build. Never write into
 CapCut's own project folder without asking, and never overwrite a draft.
+
+## Remotion project
+
+`roughcut export --to remotion --job <job>` writes a small TypeScript project to
+`exports/r<NNN>/remotion/` that AI tools can keep editing. It installs nothing.
+
+**Licence.** Tell the user before they install. Remotion is free for individuals,
+non-profits, for-profit organisations of up to 3 people, and for evaluation.
+Others need a paid Company License, and the terms change in Remotion 5.0. This
+is a notice, not legal advice: the
+[licence text](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)
+decides.
+
+| In the project | What happens |
+|---|---|
+| Cuts, order, titles, photo moves, dissolves | Read straight from the job's `timeline.json` |
+| Clips, b-roll, maps | Constant-rate H.264 copies of the ranges used, up to 1920 on the long side, with up to 1 s spare each side |
+| Photos | Upright sRGB copies; the moves are code |
+| Snapshot photos | A baked video clip |
+| Sound | The preview mix as one WAV, not loudness-normalised |
+| Colour | Burnt into the copies and photos |
+| Markers, other angles | Not shown; they stay in `timeline.json` |
+
+- **One source of truth.** The project holds no timeline, so it cannot disagree
+  with the storyboard or the editor exports. Code changes stay in the project.
+- **After an edit**, run `npm run refresh` in the project. Out-of-date media shows
+  a red note in Studio and stops a render.
+- **A new revision** exported without `--into` makes a new project from the
+  template. To keep code changes, refresh the old one (`--into <project>`).
+- **Finished film.** Remotion draws in 8-bit sRGB, so ffmpeg or Resolve writes
+  it. Render one effect shot with the `Shot` composition and place it back as
+  b-roll; the project's README has the commands.
+- Title letters come from the browser's fonts, so wrapping can differ slightly
+  from the preview.
+- Styled joins become plain dissolves. The project plays once, without the
+  loop seam. Use the MP4 export for a display that needs those effects.
