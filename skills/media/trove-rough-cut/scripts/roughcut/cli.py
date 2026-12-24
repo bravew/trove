@@ -52,8 +52,10 @@ def cmd_export(args: argparse.Namespace) -> dict:
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
     if target in ("otio", "resolve", "premiere", "xml"):
         from .export_otio import export_file
+        from .photos import bake_for_export
 
-        result = export_file(timeline, media, job.media_root(job_doc), out_dir, target)
+        baked = bake_for_export(job, timeline, media)
+        result = export_file(timeline, media, job.media_root(job_doc), out_dir, target, baked=baked)
         return {
             "command": "export",
             "target": target,
@@ -300,8 +302,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--temperature", type=float)
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
-    p.add_argument("action", choices=["plan", "bake", "bursts"], default="plan", nargs="?")
+    p.add_argument("action", choices=["plan", "bake", "bursts", "set"], default="plan", nargs="?")
     p.add_argument("--item", help="item id")
+    p.add_argument("--treatment", help="slideshow, snapshot or full-screen (set)")
+    p.add_argument("--move", help="none, push-in, push-out, pan-left, pan-right, pan-up or pan-down (set)")
+    p.add_argument("--focus", metavar="X,Y", help="the subject, as shares of the upright photo from its top left, or 'none' (set)")
 
     p = add("preview", cmd_preview, "render a proxy preview of the cut")
     p.add_argument("--scene", help="render one scene only")

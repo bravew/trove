@@ -1,0 +1,194 @@
+# Photos
+
+Photos go in the cut as `type: "photo"` items. One renderer (`picture.py`)
+draws them for the preview, the MP4 export and the baked clips that editor
+exports use. What the user approves in `preview.mp4` is what an editor gets.
+
+## Three treatments
+
+| Treatment | When | What the viewer sees | Length to start with |
+|---|---|---|---|
+| `slideshow` | Three or more photos of one place or moment | 3 s each with alternating `push-in` and `push-out` and a `dissolve 0.4` between them | 2 to 4 s each |
+| `snapshot` | A photo taken while a camera was recording | The clip holds, the picture dims, a flash and a print with a white border land on it, then an optional slow move | 2 to 2.5 s |
+| `full-screen` | One strong picture on its own | Fills the frame (portrait on a blurred copy of itself) with a slow move | 4 s |
+
+A `slideshow` is a choice of several photos and their moves, not a special
+layout. On the main track each photo is its own item.
+
+A `snapshot` belongs on an **overlay track** over the clip it was taken
+during, with `"over": true` in a draft spec. Then the clip's sound goes on
+underneath. `picture.snapshot_backgrounds` finds the main shot under `at`
+(or, between shots, the last frame of the shot before) and freezes that frame
+behind the print. If no main shot is under it, a blurred copy of the photo is
+used and the MP4 stays silent there. A snapshot ignores `focus`: its move is
+applied to the whole print and background together.
+
+## Moves and focus
+
+`PHOTO_MOVES` in `timeline.py`: `none`, `push-in`, `push-out`, `pan-left`,
+`pan-right`, `pan-up`, `pan-down`. All seven are honoured.
+
+- A photo whose shape is close to the frame's (`FILL_SHARE` 0.72 or nearer, so
+  4:3 in 16:9 counts) fills the frame. One that differs more — a portrait
+  photo in a wide frame, a panorama — is shown **whole**, on a dark, blurred
+  copy of itself filling the sides. Black bars are never used.
+- A move never cuts the edges off a whole photo. Pans shrink the photo inside
+  its board (`inset = 2 - zoom`) so there is border for the view to slide
+  over; pushes grow a board that is larger than the frame and crop the
+  blurred margin, not the photo. A portrait photo with a push still shows its
+  top and bottom at every frame.
+- `focus: [x, y]` is the subject, as shares of the **upright** photo from its
+  top left (so `[0, 0]` is top left after EXIF rotation, and a sideways file
+  with `rotate_fix` also uses the upright picture). For a push-in the move
+  ends on the subject; for a push-out it starts there; a pan stops there. The
+  zoom is just enough to reach the subject, at most `FOCUS_ZOOM` (1.3), and
+  never below `MOVE_ZOOM` (1.12). The crop that fills a frame is also
+  centred near `focus` instead of the middle. Without `focus` the move is
+  centred, as before.
+
+Prepare the crop by setting `focus` on the item, not by cropping the file. To
+choose it, open a still of the photo (or a sheet), estimate where the subject
+sits in the upright picture and write it:
+
+```sh
+... photos set --job JOB --item p007 --treatment full-screen --move push-in --focus 0.32,0.41
+... photos set --job JOB --item p007 --focus none        # back to the centre
+```
+
+`set` checks the edit like `storyboard apply` does (it refuses when the
+storyboard has unapplied edits, on a `locked` item or a non-photo item) and
+writes a new revision and storyboard. `pan-left` moves the view's centre left
+across the picture, so it ends on a subject on the right. If you choose a pan
+direction that starts too near the focus to travel, `set` says which direction
+to use instead in `note`.
+
+## Bursts and near duplicates
+
+```sh
+... photos bursts --job JOB
+... photos plan --job JOB
+```
+
+Both write `JOB/photos.json` and contact sheets `sheets/photos-bursts-*.jpg` or
+`photos-plan-*.jpg`, one strip per moment, labelled `sharpest` on the pick and
+`like p003` on the others. Open the sheets and check the pick before relying on it.
+
+- **Grouping:** photos are put in capture order (`utc` time, else local time,
+  else path). Two photos go in the same group when they look alike (normalized
+  correlation of a 32×32 grey copy: `>= 0.75` within 3 s, `>= 0.92` within
+  60 s) or, when neither has a capture time, `>= 0.97`. So a burst a few seconds
+  wide with a slightly changed pose groups together, and so do near duplicates
+  saved a minute apart.
+- **Suggestion:** `suggested` is the highest `sharpness` (variance of the
+  Laplacian on a copy at most 1024 px wide). It is only a suggestion between
+  pictures that already look alike. `close_call` is `true` when the runner-up
+  is within 10 % of the best; look at both yourself. **Nothing is dropped.**
+  `media.json` and `timeline.json` are untouched by `plan` and `bursts`.
+  `suggest` (inside `plan`) simply leaves the spares out of its `offers`, and
+  only when they are grouped as near duplicates. A group photo (people moving)
+  is often better chosen by eye than by sharpness.
+- **Untimed photos** never group by time with timed ones.
+
+`plan` adds `offers` with draft-ready `spec` (or `specs` for a slideshow):
+- a photo taken while a video was recording (`taken_during`: EXIF capture time
+  within `duration` of the video's `captured`) becomes a `snapshot` `over` with
+  `offset` measured from the matching main-track shot when that recording is in
+  the cut (`over_shot`). `clock` says whether the match used UTC or only wall
+  clock; for wall-clock matches, check the photo against the video picture.
+- three or more other photos in one moment (capture times within 10 minutes)
+  become a `slideshow` offer. Spare burst members are left out.
+- a lone photo becomes `full-screen` with `push-in`, or `pan-right` for a
+  panorama (ratio 2.2 or wider).
+
+Put the `spec` entries in `draft.json` rows (`source` is the media id, plus
+`over: true` and `offset` for a snapshot over a clip already in the draft) and
+run `storyboard build`. Storyboard text rows do not carry `focus`: add the
+focus afterwards with `photos set`, or write it in the draft spec. A row added
+under `Over <title>` starts as `full-screen` with `move: none`; run
+`photos set --treatment snapshot` to make it a snapshot.
+
+## HEIC, rotation and colour
+
+`load_photo` opens HEIC through Pillow with `pillow-heif` registered
+(`metadata._register_heif`) and applies `ImageOps.exif_transpose`. All eight
+EXIF orientation tags (1–8) load upright, for JPEG and HEIC alike.
+`pillow-heif` already turns the pixels and resets the orientation tag to 1, so
+the photo is never turned twice. `rotate_fix` (clockwise degrees from `scan
+--rotate`) is applied on top.
+
+`trove-ffmpeg/scripts/insert.py` is **not** used: it does not accept HEIC,
+zooms on the centre and pans only on one axis. Our renderer does all of that
+itself, in one place, so the preview and the baked clip are the same code.
+
+`load_photo` ignores an embedded ICC profile (Pillow decodes the values as
+RGB). A Display P3 photo from a phone therefore looks a little less saturated
+than in Preview. Converting photo colour to Rec.709 belongs to the colour
+step; do not add a second conversion in photos.
+
+## Baked clips and exports
+
+`bake_photo(job, timeline, item, media, out_dir, *, head=0, tail=0, size=None) -> Path`
+is the one function CapCut, Remotion and the OTIO/XML exports call.
+
+- `job` is a `common.Job`, `timeline` a validated timeline dict, `item` a
+  timeline item **or** its id string, `media` the `media.json` document.
+- Returns a silent H.264 MP4 at the timeline's rate and size (or `size`), with
+  **exactly** `head + item["frames"] + tail` frames. Frame `head` is the
+  photo's first programme frame.
+- `head` and `tail` are spare frames for dissolves. Use
+  `dissolve_handles(timeline, item["id"]) -> (head, tail)`, which gives half
+  the length (rounded up) of the dissolve on the item's incoming and outgoing
+  side. Because a dissolve is drawn by `flatten` over frames outside the
+  item's own range, the bake includes them and they match the preview.
+- Cached by content: the file name is `<item id>-<sha256 key>.mp4`, keyed on
+  the source file's size and mtime, move, focus, treatment, frames, length,
+  size, rate, encoder and (for a snapshot) the held frame behind it. Calling
+  it again with the same inputs returns the existing path without rendering.
+  Changing any of those produces a new file; old files in `baked/` are never
+  deleted, because an editor project may still point at them.
+- The picture is the preview's (`make_canvas(..., originals=True)` with
+  `render_segment`). For a snapshot over a clip, the held frame therefore
+  shows the clip with the preview's viewing look (for example a viewing LUT),
+  while an editor plays the ungraded clip.
+
+### OTIO and XML export
+
+`roughcut export --to otio|resolve|premiere|xml` calls `bake_for_export` and
+passes the result to `export_file(..., baked=baked)`. It bakes **only** the
+photos an editor would not show the same way from the file alone
+(`needs_bake`):
+- a move (`move` not `none`), a `snapshot`, or `rotate_fix`;
+- a file an editor cannot show as the same upright picture: HEIC or any format
+  other than `.jpg`/`.jpeg`/`.png`, or an EXIF orientation tag other than 0/1;
+- a shape that differs from the frame by more than 0.5 %, because an editor
+  would fit it differently from our blurred-margin board.
+
+Everything else stays a still pointing at the original file. Why bake the
+rest rather than write the still plus a loss note:
+- An editor's still scaling, rotation handling and any default still-length
+  behaviour vary (and Resolve's XML still handling is the case the old loss
+  note warned about). A baked MP4 is a normal video clip: it opens at exactly
+  the right length, at the right rotation, with the move, the snapshot and the
+  portrait layout playing.
+- The loss report lists each baked photo as `photo_baked` with the original
+  file's path in `detail`, and stops reporting `photo_move`/`photo_layout`
+  losses for those items. The user can see what is a video clip and why. In
+  OTIO the clip's `roughcut` metadata keeps `media` and `path` of the original
+  photo and adds `baked: true`; the item metadata keeps `move`, `treatment`,
+  `focus` and `layout`.
+
+`source_range` of a baked photo starts at `head` frames and runs for
+`item["frames"]` at the timeline rate, so the editor shows the exact same
+frames for the exact same duration as the preview, and the dissolves overlap
+matching picture. `available_range` is the whole baked clip. `focus` is in the
+OTIO/XML item metadata (`_item_metadata`).
+
+Other exporters (CapCut, Remotion) should import `bake_photo` from
+`roughcut.photos` (and `dissolve_handles` when their format supports
+transitions, else `head=0, tail=0`) and reference the returned path. They must
+not re-render photos another way: that breaks the match with the preview.
+
+### Length
+
+Every export keeps `item["frames"]` exactly. Tests check OTIO, Resolve,
+Premiere, XML (including items next to dissolves) and the MP4 frame count.

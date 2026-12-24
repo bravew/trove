@@ -135,55 +135,140 @@ def load_photo(path: Path, rotate: int = 0) -> Image.Image:
     return picture.rotate(-rotate, expand=True) if rotate else picture
 
 
-def photo_board(photo: Image.Image, size: tuple[int, int], margin: float = 1.0) -> Image.Image:
-    """The photo filling the frame, or whole on a blurred copy when its shape differs a lot."""
-    size = round(size[0] * margin), round(size[1] * margin)
-    loss = min(photo.width / photo.height, size[0] / size[1]) / max(photo.width / photo.height, size[0] / size[1])
-    if loss >= 0.72:
-        return ImageOps.fit(photo, size, Image.Resampling.LANCZOS)
-    small = ImageOps.fit(photo, (max(2, size[0] // 8), max(2, size[1] // 8)), Image.Resampling.BILINEAR)
-    small = small.filter(ImageFilter.GaussianBlur(max(2, size[1] // 200))).point(lambda value: int(value * 0.6))
-    board = small.resize(size, Image.Resampling.BICUBIC)
-    whole = ImageOps.contain(photo, size, Image.Resampling.LANCZOS)
-    board.paste(whole, ((size[0] - whole.width) // 2, (size[1] - whole.height) // 2))
+PHOTO_RENDERER = 2  # like RENDERER, for photos only
+# A photo keeps at least this share of itself when it fills the frame.
+FILL_SHARE = 0.72
+MOVE_ZOOM = 1.12
+FOCUS_ZOOM = 1.3  # the most a move zooms to bring a subject towards the middle
+
+
+def fills_frame(photo: tuple[int, int], size: tuple[int, int]) -> bool:
+    a, b = photo[0] / photo[1], size[0] / size[1]
+    return min(a, b) / max(a, b) >= FILL_SHARE
+
+
+def _fill_window(photo: tuple[int, int], size: tuple[int, int], focus) -> list[tuple[float, float]]:
+    """``(start, length)`` of the filled crop on each axis, as shares of the photo, kept near the subject."""
+    ratio = (size[0] / size[1]) / (photo[0] / photo[1])
+    shares = (min(1.0, ratio), min(1.0, 1 / ratio))
+    return [(min(1 - share, max(0.0, at - share / 2)), share) for share, at in zip(shares, focus or (0.5, 0.5))]
+
+
+def board_point(photo: tuple[int, int], size: tuple[int, int], focus, margin: float = 1.0, inset: float = 1.0) -> tuple[float, float]:
+    """Where a point of the photo lands on its board, as shares of the board."""
+    if fills_frame(photo, size):
+        x, y = (min(1.0, max(0.0, (at - start) / share)) for at, (start, share) in zip(focus, _fill_window(photo, size, focus)))
+        return x, y
+    scale = min(size[0] * inset / photo[0], size[1] * inset / photo[1])
+    x, y = (0.5 + (at - 0.5) * side * scale / (frame * margin) for at, side, frame in zip(focus, photo, size))
+    return x, y
+
+
+def photo_board(photo: Image.Image, size: tuple[int, int], margin: float = 1.0, focus=None, inset: float = 1.0) -> Image.Image:
+    """The photo filling the frame, or whole on a blurred copy when its shape differs a lot.
+
+    ``margin`` makes the board larger than the frame, so a move has room.  A
+    whole photo stays the size of the frame (times ``inset``), so the move
+    never cuts its edges off.
+    """
+    board_size = round(size[0] * margin), round(size[1] * margin)
+    if fills_frame(photo.size, size):
+        centering = [start / (1 - share) if share < 1 else 0.5 for start, share in _fill_window(photo.size, size, focus)]
+        return ImageOps.fit(photo, board_size, Image.Resampling.LANCZOS, centering=tuple(centering))
+    small = ImageOps.fit(photo, (max(2, board_size[0] // 8), max(2, board_size[1] // 8)), Image.Resampling.BILINEAR)
+    small = small.filter(ImageFilter.GaussianBlur(max(2, board_size[1] // 200))).point(lambda value: int(value * 0.6))
+    board = small.resize(board_size, Image.Resampling.BICUBIC)
+    whole = ImageOps.contain(photo, (round(size[0] * inset), round(size[1] * inset)), Image.Resampling.LANCZOS)
+    board.paste(whole, ((board_size[0] - whole.width) // 2, (board_size[1] - whole.height) // 2))
     return board
 
 
-MOVE_ZOOM = 1.12
+def focus_zoom(photo: tuple[int, int], size: tuple[int, int], focus) -> float:
+    """Just enough zoom to put the subject in the middle, within limits."""
+    x, y = board_point(photo, size, focus)
+    if fills_frame(photo, size):
+        needed = max(0.5 / max(1e-6, min(at, 1 - at)) for at in (x, y))
+    else:
+        needed = 1 + 2 * max(abs(x - 0.5), abs(y - 0.5))
+    return min(FOCUS_ZOOM, max(MOVE_ZOOM, needed))
 
 
-def move_box(move: str, progress: float, board: tuple[int, int]) -> tuple[float, float, float, float]:
-    """The part of the board in view.  ``progress`` runs from 0 to 1 with a soft start and stop."""
+def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoom: float = MOVE_ZOOM) -> tuple[float, float, float, float]:
+    """The part of the board in view.  ``progress`` runs from 0 to 1 with a soft start and stop.
+
+    With a ``point``, a push-in ends on it, a push-out starts on it and a pan
+    stops there.
+    """
     eased = progress * progress * (3 - 2 * progress)
-    zoom, x, y = MOVE_ZOOM, 0.5, 0.5
-    if move == "push-in":
-        zoom = 1 + (MOVE_ZOOM - 1) * eased
-    elif move == "push-out":
-        zoom = MOVE_ZOOM - (MOVE_ZOOM - 1) * eased
+    full, x, y = zoom, 0.5, 0.5  # x and y are the middle of the view
+    low, high = 0.5 / full, 1 - 0.5 / full
+    target = [min(high, max(low, at)) for at in point or (0.5, 0.5)]
+    if move in ("push-in", "push-out"):
+        share = eased if move == "push-in" else 1 - eased
+        zoom = 1 + (full - 1) * share
+        x, y = (0.5 + (at - 0.5) * share for at in target)
     elif move in ("pan-left", "pan-right"):
-        x = eased if move == "pan-right" else 1 - eased
+        start = low if move == "pan-right" else high
+        end = target[0] if point else 1 - start
+        x, y = start + (end - start) * eased, target[1]
     elif move in ("pan-up", "pan-down"):
-        y = eased if move == "pan-down" else 1 - eased
+        start = low if move == "pan-down" else high
+        end = target[1] if point else 1 - start
+        x, y = target[0], start + (end - start) * eased
     else:
         zoom = 1.0
     width, height = board[0] / zoom, board[1] / zoom
-    left, top = (board[0] - width) * x, (board[1] - height) * y
-    return left, top, left + width, top + height
+    left, top = board[0] * x - width / 2, board[1] * y - height / 2
+    # Rounding can push an edge a hair outside the board, which resize refuses.
+    return max(0.0, left), max(0.0, top), min(float(board[0]), left + width), min(float(board[1]), top + height)
 
 
 def photo_frames(path: Path, size: tuple[int, int], item: dict, first: int, count: int, rotate: int = 0) -> Iterator[np.ndarray]:
     photo = load_photo(path, rotate)
     move = item.get("move") or "none"
+    focus = item.get("focus")
     if move == "none":
-        still = rgb_to_yuv(photo_board(photo, size))
+        still = rgb_to_yuv(photo_board(photo, size, focus=focus))
         for _ in range(count):
             yield still
         return
-    board = photo_board(photo, size, MOVE_ZOOM)
+    zoom = focus_zoom(photo.size, size, focus) if focus else MOVE_ZOOM
+    # A pan slides the view, so a whole photo needs a border to slide into.
+    inset = 2 - zoom if move.startswith("pan") else 1.0
+    board = photo_board(photo, size, zoom, focus, inset)
+    point = board_point(photo.size, size, focus, zoom, inset) if focus else None
     last = max(1, item["frames"] - 1)
     for index in range(first, first + count):
-        box = move_box(move, min(1.0, max(0.0, index / last)), board.size)
+        box = move_box(move, min(1.0, max(0.0, index / last)), board.size, point, zoom)
         yield rgb_to_yuv(board.resize(size, Image.Resampling.BICUBIC, box=box))
+
+
+def snapshot_backgrounds(timeline: dict) -> dict[str, tuple[str, int]]:
+    """For each snapshot, the main shot and programme frame that freeze behind it."""
+    main = main_track(timeline)["items"]
+    found: dict[str, tuple[str, int]] = {}
+    for track in timeline.get("tracks", []):
+        for item in track.get("items", []):
+            if item.get("type") != "photo" or item.get("treatment") != "snapshot":
+                continue
+            at = item["at"]
+            under = next(((m, at) for m in main if m is not item and m["at"] <= at < m["at"] + m["frames"]), None)
+            # Between two shots it is the last picture of the one before.
+            under = under or next(((m, at - 1) for m in main if m["at"] + m["frames"] == at), None)
+            if under:
+                found[item["id"]] = (under[0]["id"], under[1])
+    return found
+
+
+def layer_over(layer: Image.Image):
+    """A function that lays an RGBA picture over a planar frame."""
+    alpha = np.asarray(layer.getchannel("A"), dtype=np.float32) / 255
+    height, width = alpha.shape
+    small = alpha.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3)).ravel()
+    weight = np.concatenate([alpha.ravel(), small, small])
+    colour = rgb_to_yuv(layer.convert("RGB")).astype(np.float32) * weight
+    keep = 1 - weight
+    return lambda frame: (frame * keep + colour).round().astype(np.uint8)
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
@@ -244,6 +329,7 @@ class Canvas:
     originals: bool = False
     grade: Optional[object] = None  # (item, entry, source) -> (filters, note); set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
+    beneath: dict[str, tuple[str, int]] = field(default_factory=dict)  # see snapshot_backgrounds
 
     @property
     def notes(self) -> list[str]:
@@ -357,7 +443,18 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     entry = canvas.media[item["media"]]
     if item["type"] == "photo":
         path = canvas.job.media_path(entry["path"], canvas.job_doc)
-        yield from photo_frames(path, canvas.size, item, first, count, int(entry.get("rotate_fix") or 0))
+        rotate = int(entry.get("rotate_fix") or 0)
+        if item.get("treatment") == "snapshot":
+            from .photos import snapshot_frames
+
+            under = None
+            if item_id in canvas.beneath:
+                frames = item_frames(canvas, *canvas.beneath[item_id], 1)
+                under = next(frames)
+                frames.close()
+            yield from snapshot_frames(load_photo(path, rotate), under, canvas.size, item, first, count, canvas.rate)
+            return
+        yield from photo_frames(path, canvas.size, item, first, count, rotate)
         return
     source = canvas.source(entry)
     options, chain = clip_chain(canvas, item, entry, source, first)
@@ -417,14 +514,9 @@ def _composite(canvas: Canvas, segment: Segment) -> Iterator[np.ndarray]:
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     for text_id in segment.texts:
         layer = Image.alpha_composite(layer, draw_title(canvas.items[text_id]["text"], canvas.size, over=True))
-    alpha = np.asarray(layer.getchannel("A"), dtype=np.float32) / 255
-    height, width = alpha.shape
-    small = alpha.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3)).ravel()
-    weight = np.concatenate([alpha.ravel(), small, small])
-    colour = rgb_to_yuv(layer.convert("RGB")).astype(np.float32) * weight
-    keep = 1 - weight
+    over = layer_over(layer)
     for frame in shown:
-        yield (frame * keep + colour).round().astype(np.uint8)
+        yield over(frame)
 
 
 def frame_count(path: Path) -> int:
@@ -443,10 +535,14 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             parts.append(None)
             continue
         item = canvas.items[item_id]
-        part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout")}
+        part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
         part["first"] = segment.start - item["at"]
         if item["type"] == "photo":
             part["length"] = item["frames"]
+            part["photo_renderer"] = PHOTO_RENDERER
+            if item.get("treatment") == "snapshot" and item_id in canvas.beneath:
+                other, frame = canvas.beneath[item_id]
+                part["beneath"] = _key(canvas, Segment(frame, 1, other))
         if item.get("media"):
             entry = canvas.media[item["media"]]
             source = canvas.job.media_path(entry["path"], canvas.job_doc) if entry["kind"] == "photo" else canvas.source(entry)
@@ -460,9 +556,9 @@ def _key(canvas: Canvas, segment: Segment) -> str:
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
-def render_segment(canvas: Canvas, segment: Segment, folder: Path) -> tuple[Path, bool]:
+def render_segment(canvas: Canvas, segment: Segment, folder: Path, prefix: str = "") -> tuple[Path, bool]:
     """Render one segment unless the same picture is already on disk.  Returns (path, was cached)."""
-    out = folder / f"{_key(canvas, segment)}.mp4"
+    out = folder / f"{prefix}{_key(canvas, segment)}.mp4"
     if out.is_file():
         return out, True
     partial = out.with_suffix(f".{segment.start}.part")

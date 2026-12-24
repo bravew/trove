@@ -16,7 +16,7 @@ import numpy as np
 
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all, snapshot_backgrounds
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
 from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
@@ -205,7 +205,8 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 # ── rendering ────────────────────────────────────────────────────────────────
 
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool) -> Canvas:
-    return Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals)
+    return Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
+                  beneath=snapshot_backgrounds(timeline))
 
 
 def _progress(done: int, total: int) -> None:

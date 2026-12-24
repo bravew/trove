@@ -372,6 +372,12 @@ def validate_timeline_doc(
                     errors.append(f"{iwhere}.treatment: must be one of {', '.join(PHOTO_TREATMENTS)}")
                 if "move" in item and item["move"] not in PHOTO_MOVES:
                     errors.append(f"{iwhere}.move: must be one of {', '.join(PHOTO_MOVES)}")
+                focus = item.get("focus")
+                if focus is not None and not (
+                    isinstance(focus, list) and len(focus) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus)
+                ):
+                    errors.append(f"{iwhere}.focus: must be [x, y], each between 0 and 1")
             transition = item.get("transition")
             if transition is not None:
                 if not isinstance(transition, dict):

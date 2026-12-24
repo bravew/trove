@@ -129,6 +129,8 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["move"] = spec.get("move", "none")
         if item["treatment"] not in PHOTO_TREATMENTS or item["move"] not in PHOTO_MOVES:
             raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
+        if spec.get("focus") is not None:
+            item["focus"] = list(spec["focus"])
     transition = parse_transition(spec.get("transition"), rate)
     if transition:
         item["transition"] = transition
