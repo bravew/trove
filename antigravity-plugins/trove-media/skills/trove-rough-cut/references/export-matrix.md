@@ -52,10 +52,17 @@ They receive standard dissolves rather than styled transitions or a loop.
 ## DaVinci Resolve and Premiere
 
 Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose
-**File > Import > Timeline** and pick the `.otio` file. If Resolve asks for
-the media, point it at the footage folder. The `.otio` file has no frame size:
-type the film's size into the import window, which offers 1920 × 1080. Both
-files were checked in Resolve 21.2 with generated media. In Premiere choose **File > Import**
+**File > Import > Timeline** and pick the `.otio` file. The `.otio` file has no
+frame size: type the film's size into the import window, which offers
+1920 × 1080. Both files were checked in Resolve 21.2.
+
+If Resolve says that clips were not found, it is most likely the Mac App Store
+edition, which reads only `Movies` and the folders it was given. Its search
+window lists saved locations only. Tell the user to add the footage folder and
+the job folder under **DaVinci Resolve > Preferences > System > Media Storage**, then to
+import again. That setting is theirs to change, so never do it for them.
+
+In Premiere choose **File > Import**
 and pick the `.xml` file. The import into Premiere has not been checked.
 Subtitles are in the `.srt` file beside the project; import that as well.
 

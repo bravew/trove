@@ -34,6 +34,7 @@ from .common import (
     parse_fraction,
     parse_rate,
     parse_timecode,
+    timecode_rate,
     utc_now,
     write_json,
 )
@@ -68,6 +69,8 @@ def _source_timecode_offset(media_entry: dict) -> Fraction:
     if not tc:
         return Fraction(0)
     tc_rate = parse_rate(tc["rate"])
+    if media_entry.get("rate"):
+        tc_rate = timecode_rate(tc_rate, parse_rate(media_entry["rate"]))
     return Fraction(parse_timecode(tc["value"], tc_rate)) / tc_rate
 
 

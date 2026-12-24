@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 import pytest
 
 from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
-from roughcut import titles
+from roughcut import metadata, titles
 from roughcut.common import Job, format_timecode, parse_fraction, write_json
 from roughcut.export_otio import _snapped, export_file, loss_report, readback
 from roughcut.picture import frame_count
@@ -105,6 +105,30 @@ def test_drop_frame_timecode_offset_survives(fixture, exported):
         v1 = exported[kind]["tracks"][0]
         clip = _find_clip(v1, "s003")
         assert abs(clip["source_in_s"] - 10.0) <= _in_tolerance(kind), (kind, clip)
+
+
+@pytest.mark.parametrize("target", ["otio", "premiere"])
+def test_a_dropped_frame_does_not_change_the_rate_of_the_timecode(fixture, tmp_path, target):
+    # An older job recorded the average rate of a file that misses one frame.
+    media = copy.deepcopy(fixture["media_doc"])
+    entry = next(e for e in media["files"] if e.get("timecode"))
+    entry["timecode"]["rate"] = "39540000/1320319"
+    done = export_file(fixture["timeline"], media, fixture["media_root"], tmp_path, target)
+    clip = _find_clip(readback(Path(done["output"]))["tracks"][0], "s003")
+    assert abs(clip["source_in_s"] - 10.0) <= _in_tolerance("otio" if target == "otio" else "xml")
+
+
+def test_ingest_reads_the_nominal_timecode_rate(monkeypatch):
+    picture = {"codec_type": "video", "codec_name": "hevc", "width": 64, "height": 36, "r_frame_rate": "30000/1001",
+               "avg_frame_rate": "1558125/52052", "tags": {"timecode": "16:48:36;13"}}
+    monkeypatch.setattr(metadata, "_ffprobe", lambda path: {"streams": [picture], "format": {"duration": "27.761067"}})
+    assert metadata.probe_video(Path("clip.mp4"))["timecode"] == {
+        "value": "16:48:36;13", "rate": "30000/1001", "drop_frame": True}
+    # A timecode that really counts at another rate keeps it.
+    picture.update(r_frame_rate="60000/1001", avg_frame_rate="60000/1001", tags={})
+    code = {"codec_type": "data", "avg_frame_rate": "30000/1001", "tags": {"timecode": "16:48:36;13"}}
+    monkeypatch.setattr(metadata, "_ffprobe", lambda path: {"streams": [picture, code], "format": {"duration": "27.761067"}})
+    assert metadata.probe_video(Path("clip.mp4"))["timecode"]["rate"] == "30000/1001"
 
 
 def test_tracks_disabled_angle_and_loss_report(fixture, exported):

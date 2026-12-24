@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import descriptions
-from .common import RoughCutError, fraction_from_float, parse_rate, utc_now
+from .common import RoughCutError, fraction_from_float, parse_rate, timecode_rate, utc_now
 
 VIDEO_EXTENSIONS = {
     ".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts", ".m2ts",
@@ -438,7 +438,7 @@ def probe_video(path: Path) -> dict:
     for stream in [video, *data_streams, *streams]:
         tags = stream.get("tags") or {}
         if tags.get("timecode"):
-            tc_rate = parse_rate(stream.get("avg_frame_rate") or rate_text, "timecode rate")
+            tc_rate = timecode_rate(parse_rate(stream.get("avg_frame_rate") or rate_text, "timecode rate"), rate)
             value = str(tags["timecode"]).replace("\x00", "").strip()
             timecode = {"value": value, "rate": f"{tc_rate.numerator}/{tc_rate.denominator}",
                         "drop_frame": ";" in value}

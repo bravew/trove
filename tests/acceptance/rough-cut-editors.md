@@ -56,7 +56,7 @@ App version, edition (free or Studio, App Store or download), system version, th
 
 | Editor | Status |
 | --- | --- |
-| DaVinci Resolve 21.2.2, free, App Store, macOS 27.3 | Passed on 2026-12-24 with the generated media, OTIO and XML. The first run found late or early source starts and missing titles; the exporter was fixed and both files were imported again. |
+| DaVinci Resolve 21.2.2, free, App Store, macOS 27.3 | Passed on 2026-12-24 with the generated media, OTIO and XML. The first run found late or early source starts and missing titles; the exporter was fixed and both files were imported again. A real five-minute film also passed as OTIO, with two map clips, two songs and small stand-in copies of the camera files. |
 | Adobe Premiere 26 or later | Not run yet |
 
 ## Automated coverage

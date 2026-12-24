@@ -156,6 +156,11 @@ def nominal_fps(rate: Fraction) -> int:
     return int(round(float(rate)))
 
 
+def timecode_rate(measured: Fraction, video: Fraction) -> Fraction:
+    """The rate a file's timecode counts at.  A dropped frame changes the measured average, not the count."""
+    return video if nominal_fps(measured) == nominal_fps(video) else measured
+
+
 def frames_to_seconds(frames: int, rate: Fraction) -> Fraction:
     return Fraction(frames) / rate
 
