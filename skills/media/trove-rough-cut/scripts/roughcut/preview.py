@@ -267,7 +267,13 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
 def _load(job: Job) -> tuple[dict, dict]:
     media = load_media(job.media_file)
     places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
-    return load_timeline(job.timeline_file, media=media, places=places), media
+    timeline = load_timeline(job.timeline_file, media=media, places=places)
+    from .maps import stale_map_items
+
+    stale = stale_map_items(timeline, media, places)
+    if stale:
+        raise RoughCutError("Nothing was rendered:\n" + "\n".join(f"  - {line}" for line in stale))
+    return timeline, media
 
 
 def _prune(job: Job, folder: Path, used: list[Path]) -> None:

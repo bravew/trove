@@ -77,6 +77,12 @@ def _check_rel_path(value: Any, where: str, errors: list[str], *, external: bool
     if not isinstance(value, str) or not value.strip():
         errors.append(f"{where}: path must be a non-empty string")
         return
+    raw = value
+    if value.startswith("@job/"):
+        value = value[len("@job/"):]
+        if not value.strip():
+            errors.append(f"{where}: @job/ needs a path inside the job folder ({raw!r})")
+            return
     parts = Path(value).parts
     if external:
         # A soundtrack can live anywhere; its own full path is how it is found.
@@ -84,7 +90,7 @@ def _check_rel_path(value: Any, where: str, errors: list[str], *, external: bool
             errors.append(f"{where}: an external file needs its full path ({value!r})")
         return
     if Path(value).is_absolute() or ".." in parts:
-        errors.append(f"{where}: path must be relative to the media root and may not contain '..' ({value!r})")
+        errors.append(f"{where}: path must be relative to the media root and may not contain '..' ({raw!r})")
 
 
 def _check_schema(doc: Any, label: str, errors: list[str]) -> bool:

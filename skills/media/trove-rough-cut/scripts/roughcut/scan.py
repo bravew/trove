@@ -356,7 +356,7 @@ def run_scan(args) -> dict:
     unknown = [media_id for media_id in (args.files or []) if media_id not in entries]
     if unknown:
         raise RoughCutError(f"no media with id {', '.join(unknown)}")
-    videos = [e for e in media["files"] if e["kind"] == "video"]
+    videos = [e for e in media["files"] if e["kind"] == "video" and e.get("origin") != "map"]
     if args.full and not args.files:
         raise RoughCutError("--full needs --files with the ids that may be used; run the keyframe pass first and read the sheets")
     if args.files:

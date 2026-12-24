@@ -256,8 +256,8 @@ def credits_markdown(doc: dict, assets: list[dict]) -> str:
 def write_export_credits(job: Job, timeline: dict, out_dir: Path) -> list[str]:
     """Write ``credits.md`` beside an export.  Returns warnings for the user."""
     target = Path(out_dir) / "credits.md"
-    if not job.ledger_file.is_file():
-        return []
+    from .maps import credit_rows
+
     doc = load(job)
     used, warnings = [], []
     for asset in doc["assets"]:
@@ -270,8 +270,12 @@ def write_export_credits(job: Job, timeline: dict, out_dir: Path) -> list[str]:
         state = file_state(job, asset)
         if state != "ok":
             warnings.append(f"b-roll {asset['id']} is {state} since it was recorded")
-    save(job, doc)
-    text = credits_markdown(doc, used)
+    if job.ledger_file.is_file():
+        save(job, doc)
+    # Maps, their sounds and the place-name list ask for a credit too.  They follow the cut, so nothing is stored.
+    recorded = {(c.get("kind"), c.get("text")) for c in doc["credits"]}
+    rows = [{"kind": k, "text": t, "source": s} for k, t, s in credit_rows(job) if (k, t) not in recorded]
+    text = credits_markdown({**doc, "credits": doc["credits"] + rows}, used)
     if not text:
         target.unlink(missing_ok=True)
         return warnings
