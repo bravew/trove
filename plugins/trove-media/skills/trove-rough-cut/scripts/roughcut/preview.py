@@ -16,7 +16,7 @@ import numpy as np
 
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all, snapshot_backgrounds
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
 from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
@@ -205,7 +205,12 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 # ── rendering ────────────────────────────────────────────────────────────────
 
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool) -> Canvas:
-    return Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals)
+    canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
+                    beneath=snapshot_backgrounds(timeline))
+    from .color import attach_grade
+
+    attach_grade(canvas, timeline)
+    return canvas
 
 
 def _progress(done: int, total: int) -> None:
@@ -266,7 +271,13 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
 def _load(job: Job) -> tuple[dict, dict]:
     media = load_media(job.media_file)
     places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
-    return load_timeline(job.timeline_file, media=media, places=places), media
+    timeline = load_timeline(job.timeline_file, media=media, places=places)
+    from .maps import stale_map_items
+
+    stale = stale_map_items(timeline, media, places)
+    if stale:
+        raise RoughCutError("Nothing was rendered:\n" + "\n".join(f"  - {line}" for line in stale))
+    return timeline, media
 
 
 def _prune(job: Job, folder: Path, used: list[Path]) -> None:

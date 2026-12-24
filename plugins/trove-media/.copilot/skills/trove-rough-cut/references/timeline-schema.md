@@ -63,6 +63,10 @@ One entry per file. Every claim carries its origin and confidence.
 ```
 
 - `path` and `proxy` are relative to the media root and may not contain `..`.
+  Two kinds of entry hold the full path of a file outside the folder: one with
+  `"external": true` (a soundtrack) and one with a `broll` record. `ingest`
+  keeps both, and their ids. A path that starts with `@job/` is inside the job
+  folder; rendered map clips use it, with `"origin": "map"`.
 - `kind` is `video`, `photo` or `audio`.
 - `duration` and `rate` are required for video; `duration` for audio.
 - `color.profile` is `normal`, `log`, `hdr` or `unknown`.
@@ -115,7 +119,7 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
     { "id": "r031", "media": "m015", "in": "0/1", "out": "41/1",
       "reason": "lens covered", "evidence": "sheets/m015-01.jpg" }
   ],
-  "color_hash": "sha256:…"
+  "color_hash": "9f2c1a…"
 }
 ```
 
@@ -124,7 +128,7 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | Type | Media | Meaning |
 |---|---|---|
 | `clip` | video (or audio on an audio track) | a cut from a recording |
-| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down` |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
 | `title` | none | `text` is required; no `media` or `in` |
@@ -208,14 +212,16 @@ precision and their accuracy value.
   "cameras": [
     { "id": "cam-a", "status": "verified", "offset_s": "0/1", "drift_ppm": 0.0,
       "recordings": [{ "media": "m010", "offset_s": "0/1", "status": "verified" }] },
-    { "id": "cam-b", "status": "unsynced", "offset_s": null }
+    { "id": "cam-b", "status": "unsynced", "offset_s": null,
+      "recordings": [{ "media": "m021", "offset_s": null, "status": "unsynced", "reason": "the sound does not match" }] }
   ],
   "anchors": []
 }
 ```
 
 `status` is `verified`, `user-set` or `unsynced`. An unsynced camera is never
-cut to. A restarted camera has one offset per recording.
+cut to. A restarted camera has one offset per recording. Recordings share a
+clock only when their `group` is the same.
 
 ## `music.json`
 
@@ -232,7 +238,14 @@ cut to. A restarted camera has one offset per recording.
 ```
 
 `mode` is `off`, `key-moments` or `full-rhythm`. Beat times are exact source
-seconds in the soundtrack.
+seconds in the soundtrack. Each beat may carry `strength`, `bar`, `beat` and
+`picked`; each section `bpm`, `support` and `regularity`. `matched` lists each
+moved cut with its `item`, `beat` (index into `beats`), `error_frames`,
+`moved` and `error_ms`; `moves` keeps what the last run changed so a later run
+can put it back. `points` are offered where no beat was accepted, and
+`picked`, `beat_one`, `scenes`, `protect`, `window` and `mode_chosen` hold the
+answers. An item's `beat` names the beat index `n`, the `error_frames` and,
+on a bar line, the `bar`.
 
 ## `color.json`
 
@@ -240,19 +253,32 @@ seconds in the soundtrack.
 {
   "schema": 1,
   "enabled": true,
-  "look": { "lut": "looks/cinematic-rec709-soft.cube", "strength": 0.6 },
+  "look": { "name": "soft-film", "lut": "looks/soft-film-4131e1b3.cube", "lut_hash": "4131e1b3…", "strength": 0.6 },
   "groups": [
-    { "id": "pocket-log", "convert": "luts/dji-dlog-rec709.cube", "trim": {} },
-    { "id": "pocket-normal", "convert": null, "trim": { "saturation": 0.9 } },
-    { "id": "photos", "convert": "icc-to-rec709", "trim": {} }
+    { "id": "pocket-d-log", "key": "pocket-d-log", "kind": "video", "profile": "log", "mode": "D-Log", "device": "pocket",
+      "convert": "luts/dji-dlog-rec709-ca8bc7d3.cube", "lut_hash": "ca8bc7d3…", "trim": {},
+      "look_strength": 1.0, "maps": false, "media": ["m001"] },
+    { "id": "pocket-rec-709", "key": "pocket-rec-709", "kind": "video", "profile": "normal", "mode": "Rec.709", "device": "pocket",
+      "convert": null, "trim": { "saturation": 0.9 }, "look_strength": 1.0, "maps": false, "media": ["m002"] },
+    { "id": "photos", "key": "photos", "kind": "photo", "profile": "photo", "mode": "", "device": "",
+      "convert": "icc-to-rec709", "trim": {}, "look_strength": 1.0, "maps": false, "media": ["m003"] }
   ],
-  "shots": { "s014": { "group": "pocket-log", "exposure": 0.2, "reason": "Darker than s013" } }
+  "shots": { "s014": { "group": "pocket-d-log", "exposure": 0.2, "reason": "Darker than s013" } }
 }
 ```
 
-The supplied LUT is copied into the job folder with its hash. Each timeline
-revision records the hash of the `color.json` it was approved with in
-`timeline.json` `color_hash`, and an export uses that pair.
+`look` is `null` until the user picks one (`--pick`). `trim` holds group
+balance (`exposure`, `temperature`, `tint`, `saturation`, `contrast`) within
+`BALANCE_LIMITS`; `shots` holds one shot's match (`exposure`, `temperature`,
+`tint`) within `MATCH_LIMITS`, with its `reason`. `convert` is `null`, a
+`.cube` path under `color/luts/`, or one of `hlg-to-rec709`,
+`pq-to-rec709`, `bt2020-to-rec709`, `icc-to-rec709`. A map item is graded
+only when its group has `maps: true`.
+
+The supplied LUT is copied into the job folder with its hash (`lut_hash`). Each
+timeline revision records the SHA-256 of the `color.json` it was approved with
+in `timeline.json` `color_hash` (absent when colour is off), and an export uses
+that pair; a copy of `color.json` is kept as `revisions/rNNN.color.json`.
 
 ## Exports
 
@@ -261,10 +287,16 @@ revision records the hash of the `color.json` it was approved with in
   metadata.
 - **Premiere XML** (`.xml`): tracks, clips, dissolves, markers, title
   generators and media links. Disabled tracks are left out; track roles, item
-  metadata, photo moves and colour are listed in `loss-report.json`.
+  metadata and colour are listed in `loss-report.json`.
+- **Photos** that move, or that an editor would show differently, are baked to
+  silent clips by both. The report lists each as `photo_baked`.
+- **CapCut, Remotion and MP4** are described in `export-matrix.md`.
 - Both add an audio track called `camera-sound` with the main shots' own sound.
   B-roll is silent. Sound is cut where the picture dissolves.
-- Neither format carries a LUT. Resolve and Premiere get the original clips and
-  the `.cube` files from `color/`.
+- Neither format carries a LUT. Resolve and Premiere get the original clips,
+  the `.cube` files under `luts/`, and `grade.md`/`grade.json` listing which
+  cube goes where (Media Pool LUT per source group, shots with their own
+  correction separately). Photos need no LUT: each use has its own graded
+  still under `photos/`, or its colour is in the baked clip.
 
 Each export folder holds the export file, `loss-report.json` and `export.json`.

@@ -129,11 +129,15 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["move"] = spec.get("move", "none")
         if item["treatment"] not in PHOTO_TREATMENTS or item["move"] not in PHOTO_MOVES:
             raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
+        if spec.get("focus") is not None:
+            item["focus"] = list(spec["focus"])
     transition = parse_transition(spec.get("transition"), rate)
     if transition:
         item["transition"] = transition
     # Web b-roll and maps wait for the user's yes.  Their own footage does not.
-    item["status"] = spec.get("status") or ("proposed" if kind in ("broll", "map") else "approved")
+    # Web b-roll stays proposed wherever it is placed, until the user keeps it.
+    from_web = entry is not None and (entry.get("broll") or {}).get("source") in ("pexels", "pixabay", "youtube")
+    item["status"] = spec.get("status") or ("proposed" if kind in ("broll", "map") or from_web else "approved")
     if spec.get("locked"):
         item["locked"] = True
     fit_source(item, entry, rate)
@@ -235,7 +239,7 @@ def relay(
                 notes.append(f"{item['id']}: the dissolve was shortened to fit the shorter shot")
         previous = item
     if lost_beats:
-        notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music match' again")
+        notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music --apply' again")
 
     def follow(item_id: str, at: int) -> Optional[int]:
         if item_id in anchors:

@@ -212,15 +212,85 @@ def _parse_time(entry: dict) -> Optional[datetime]:
     return None
 
 
+# A pin this close to a hidden or area pin takes the same, stricter visibility,
+# so a second stop at the same address cannot reveal what its neighbour hides.
+NEARBY_KM = 0.25
+# Area pins are rounded to this many decimal places, about 1.1 km of latitude.
+AREA_DECIMALS = 2
+_VISIBILITY_RANK = {"exact": 0, "area": 1, "hidden": 2}
+
+
+def reading_tier(gps: dict, kind: Optional[str] = None) -> int:
+    """0 user pin, 1 photo or camera-track fix, 2 phone video tag, 3 estimate."""
+    source = str(gps.get("source") or "").lower()
+    if source == "user" or gps.get("user_set"):
+        return 0
+    if source.startswith("exif") or "track" in source or "gpmf" in source:
+        return 1
+    if source.startswith("container") or source.startswith("video"):
+        return 2
+    return 3
+
+
+def is_estimated_source(gps: dict) -> bool:
+    return reading_tier(gps) == 3
+
+
 def _reading_rank(entry: dict) -> tuple:
     gps = entry.get("gps") or {}
     confidence = {"high": 0, "medium": 1, "low": 2}.get(gps.get("confidence"), 3)
     accuracy = gps.get("accuracy_m")
     kind = entry.get("kind")
-    # Photos and camera tracks are stronger than a phone's tagged location.
-    source = str(gps.get("source") or "")
-    source_rank = 0 if source.startswith("exif") else (1 if entry.get("kind") == "video" else 2)
-    return (confidence, accuracy if accuracy is not None else 1e9, source_rank, 0 if kind == "photo" else 1, entry.get("id", ""))
+    # A user pin beats a photo or camera track, which beats a phone video tag,
+    # which beats an estimate borrowed from another device.
+    tier = reading_tier(gps, kind)
+    return (tier, confidence, accuracy if accuracy is not None else 1e9, 0 if kind == "photo" else 1, entry.get("id", ""))
+
+
+def effective_visibility(pin: dict, pins: list[dict]) -> str:
+    """The pin's own visibility, or stricter when another pin is within 250 m."""
+    result = pin.get("visibility", "exact")
+    for other in pins:
+        if other is pin or other.get("id") == pin.get("id"):
+            continue
+        if haversine_km(pin["lat"], pin["lng"], other["lat"], other["lng"]) <= NEARBY_KM:
+            if _VISIBILITY_RANK[other.get("visibility", "exact")] > _VISIBILITY_RANK[result]:
+                result = other.get("visibility", "exact")
+    return result
+
+
+def public_position(pin: dict, pins: list[dict]) -> Optional[tuple[float, float]]:
+    """Position that may leave the job: full, rounded to an area, or None."""
+    visibility = effective_visibility(pin, pins)
+    if visibility == "hidden":
+        return None
+    lat, lng = pin["lat"], pin["lng"]
+    if visibility == "area":
+        lat, lng = round(lat, AREA_DECIMALS), round(lng, AREA_DECIMALS)
+    return (0.0 if lat == 0 else lat, 0.0 if lng == 0 else lng)
+
+
+def origin_text(pin: dict) -> str:
+    """Plain words for where a pin's reading came from."""
+    source = pin.get("source")
+    if isinstance(source, dict):
+        source = source.get("field") or source.get("media")
+    text = str(source or "")
+    if pin.get("edited_by_user") and text == "user":
+        return "set by you"
+    if pin.get("edited_by_user") and pin.get("named_by") == "user" and text not in ("user", "exif.gps", "container.location"):
+        return "set by you"
+    if pin.get("estimated") or is_estimated_source({"source": text}):
+        return "estimated from another device"
+    if text.startswith("exif"):
+        return "from the photo" if pin.get("source_media") or pin.get("media") else "from a photo"
+    if "track" in text or "gpmf" in text:
+        return "from a camera track"
+    if text.startswith("container"):
+        return "from the video"
+    if text == "user":
+        return "set by you"
+    return f"from {text}" if text else "origin unknown"
 
 
 def build_places(
@@ -305,13 +375,16 @@ def build_places(
             "lat": lat,
             "lng": lng,
             "visibility": visibility,
-            "confidence": gps.get("confidence", "low"),
-            "source": gps.get("source", "unknown"),
+            "confidence": (matched or {}).get("confidence", gps.get("confidence", "low")) if user_edited else gps.get("confidence", "low"),
+            "source": (matched or {}).get("source", gps.get("source", "unknown")) if user_edited else gps.get("source", "unknown"),
             "media": [m["id"] for m in media_entries],
             "named_by": named_by,
             "auto": not user_edited,
         }
         if not user_edited:
+            pin["source_media"] = best["id"]
+            if reading_tier(gps, best.get("kind")) >= 3:
+                pin["estimated"] = True
             for key in ("altitude_m", "accuracy_m", "heading_deg", "fix_utc"):
                 if gps.get(key) is not None:
                     pin[key] = gps[key]
@@ -328,10 +401,27 @@ def build_places(
                         "downloaded_at": gazetteer.get("downloaded_at"),
                     }
         else:
-            for key in ("altitude_m", "accuracy_m", "heading_deg", "fix_utc", "geoname_id", "country", "distance_km", "named_from"):
+            for key in ("altitude_m", "accuracy_m", "heading_deg", "fix_utc", "geoname_id", "country", "distance_km",
+                        "named_from", "source_media", "estimated", "visibility_by_user", "airport"):
                 if key in matched:
                     pin[key] = matched[key]
+        for key in ("visibility_by_user", "airport"):
+            if key in (matched or {}):
+                pin[key] = matched[key]
+        if user_edited and matched and matched.get("edited_by_user"):
+            pin["edited_by_user"] = True
         places.append(pin)
+
+    # Pins the user hid, set or gave an airport to stay when their footage is
+    # regrouped, so a privacy choice is never undone by a refresh.
+    placed_ids = {pin["id"] for pin in places}
+    for pin in existing_places.values():
+        if pin["id"] in placed_ids:
+            continue
+        if pin.get("edited_by_user") or pin.get("visibility_by_user") or pin.get("airport"):
+            kept = dict(pin)
+            kept["auto"] = False
+            places.append(kept)
 
     if enabled is None:
         enabled = bool((existing or {}).get("enabled", False))

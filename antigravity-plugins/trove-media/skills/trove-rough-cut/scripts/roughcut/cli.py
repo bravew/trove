@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json, utc_now, write_json
+from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json
 
 
 def _load_media(job: Job) -> dict:
@@ -48,13 +48,24 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
         places = validate_places(read_json(job.places_file))
     timeline = _load_timeline(job, media, places)
+    from .maps import stale_map_items
+
+    stale = stale_map_items(timeline, media, places)
+    if stale:
+        raise RoughCutError("Nothing was exported:\n" + "\n".join(f"  - {line}" for line in stale))
     job_doc = job.load()
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
     if target in ("otio", "resolve", "premiere", "xml"):
+        from .color import export_grade
         from .export_otio import export_file
+        from .photos import bake_for_export
 
-        result = export_file(timeline, media, job.media_root(job_doc), out_dir, target)
-        return {
+        # A baked photo already has its colour; a plain still gets a graded copy.
+        swaps = bake_for_export(job, timeline, media)
+        stills, grade = export_grade(job, timeline, media, out_dir, target, skip=swaps)
+        result = export_file(timeline, _editor_media(job, media, job_doc), job.media_root(job_doc), out_dir, target,
+                             baked={**stills, **swaps})
+        report = {
             "command": "export",
             "target": target,
             "revision": timeline.get("revision", 0),
@@ -62,19 +73,44 @@ def cmd_export(args: argparse.Namespace) -> dict:
             "loss_report": display_path(result["loss_report"], job.directory),
             "lost": len(result["report"]["lost"]),
         }
+        if grade is not None:
+            report["grade"] = display_path(out_dir / "grade.md", job.directory)
+            report["luts"] = len(grade["media_pool"]) + len(grade["clip_luts"]) + len(grade["photos"])
+        return _with_credits(job, timeline, out_dir, report)
     if target == "mp4":
         from .preview import export_mp4
 
-        return export_mp4(job, timeline, media, out_dir)
+        return _with_credits(job, timeline, out_dir, export_mp4(job, timeline, media, out_dir))
     if target == "capcut":
         from .export_capcut import export_capcut
 
-        return export_capcut(job, timeline, media, out_dir)
+        return _with_credits(job, timeline, out_dir, export_capcut(job, timeline, media, out_dir))
     if target == "remotion":
         from .export_remotion import export_remotion
 
         return export_remotion(job, timeline, media, out_dir)
     raise RoughCutError(f"unknown export target {target!r}")
+
+
+def _editor_media(job: Job, media: dict, job_doc: dict) -> dict:
+    """Editors open real paths; a rendered map clip lives inside the job folder."""
+    files = [
+        {**entry, "path": str(job.media_path(entry["path"], job_doc))} if entry["path"].startswith("@job/") else entry
+        for entry in media["files"]
+    ]
+    return {**media, "files": files}
+
+
+def _with_credits(job: Job, timeline: dict, out_dir: Path, result: dict) -> dict:
+    """Add credits.md beside the export and name any b-roll whose rights are open."""
+    from .ledger import write_export_credits
+
+    warnings = write_export_credits(job, timeline, out_dir)
+    if (out_dir / "credits.md").is_file():
+        result["credits"] = display_path(out_dir / "credits.md", job.directory)
+    if warnings:
+        result["rights_warnings"] = warnings
+    return result
 
 
 def cmd_check(args: argparse.Namespace) -> dict:
@@ -105,6 +141,10 @@ def cmd_check(args: argparse.Namespace) -> dict:
         try:
             timeline = _load_timeline(job, media, places)
             checked.append("timeline.json")
+            from .maps import stale_map_items
+
+            if media is not None:
+                problems.extend(stale_map_items(timeline, media, places))
             for item in (i for t in timeline["tracks"] for i in t["items"]):
                 if item["type"] in ("clip", "broll", "map", "photo") and media is not None:
                     path = job.media_path(next(f["path"] for f in media["files"] if f["id"] == item["media"]), job_doc)
@@ -117,6 +157,19 @@ def cmd_check(args: argparse.Namespace) -> dict:
             problems.extend(exc.errors)
     else:
         problems.append("timeline.json is missing; run storyboard build")
+    from .timeline import validate_color_doc, validate_music_doc, validate_sync_doc
+
+    for path, validate in (
+        (job.sync_file, validate_sync_doc), (job.music_file, validate_music_doc), (job.color_file, validate_color_doc),
+    ):
+        if path.is_file():
+            errors = validate(read_json(path))
+            problems.extend(errors)
+            if not errors:
+                checked.append(path.name)
+    from .ledger import verify_files
+
+    problems.extend(verify_files(job))
     return {
         "command": "check",
         "ok": not problems,
@@ -248,16 +301,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--utc-offset", help="the time zone the device was set to, e.g. +08:00, when its files do not say")
     p.add_argument("--from-media", help="use the capture time of this media as the truth")
 
-    add("sync", cmd_sync, "align overlapping recordings").add_argument(
-        "--anchor", action="append", default=[], help="anchor such as A=12:03.4,B=14:10.9"
-    )
+    p = add("sync", cmd_sync, "align overlapping recordings")
+    p.add_argument("--anchor", action="append", default=[], help="anchor such as A=12:03.4,B=14:10.9")
+    p.add_argument("--clear-anchors", action="store_true", help="forget earlier anchors")
+    p.add_argument("--camera", action="append", default=[], metavar="NAME=IDS", help="say which files one camera shot")
 
-    p = add("music", cmd_music, "build music.json from a soundtrack")
+    p = add("music", cmd_music, "build music.json from a soundtrack, and match cuts to its beat")
     p.add_argument("track", nargs="?", help="soundtrack file")
     p.add_argument("--mode", choices=["key-moments", "full-rhythm", "background"], default=None)
-    p.add_argument("--apply", action="store_true", help="move cuts to the rhythm within the small window")
+    p.add_argument("--apply", action="store_true", help="place the soundtrack and move cuts to the rhythm")
     p.add_argument("--scenes", nargs="*", help="limit beat matching to these scene ids")
-    p.add_argument("--speech", nargs="*", default=[], help="protected speech windows, as item=start-end seconds")
+    p.add_argument("--protect", "--speech", dest="protect", nargs="*", default=None, metavar="ITEM[=START-END]",
+                   help="cuts that stay, or ranges of a shot in source seconds that no cut may enter")
+    p.add_argument("--points", nargs="*", default=None, metavar="SECONDS", help="hand-picked beat times in the song")
+    p.add_argument("--beat-one", type=float, default=None, metavar="SECONDS", help="the first beat of a bar, confirmed by ear")
+    p.add_argument("--window", type=int, default=None, help=f"how many frames a cut may move (default {6})")
 
     p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md")
     p.add_argument("action", choices=["build", "apply", "check", "restore"])
@@ -268,40 +326,78 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 
     p = add("pins", cmd_pins, "map pin settings")
-    p.add_argument("action", choices=["on", "off", "set", "hide"])
+    p.add_argument("action", choices=["on", "off", "set", "hide", "list"])
     p.add_argument("place_id", nargs="?", help="place id")
     p.add_argument("--visibility", choices=["exact", "area", "hidden"])
     p.add_argument("--name", help="place name")
     p.add_argument("--lat", type=float)
     p.add_argument("--lng", type=float)
+    p.add_argument("--airport", metavar="LAT,LNG", help="airport coordinates for a flight leg")
 
     p = add("broll", cmd_broll, "source b-roll with clear rights")
-    p.add_argument("action", choices=["search", "fetch", "add", "list"])
-    p.add_argument("query", nargs="*", help="search words or a pasted link")
-    p.add_argument("--source", choices=["folder", "pexels", "pixabay", "youtube"], default=None)
-    p.add_argument("--approve", help="approval reference for a download")
+    p.add_argument("action", choices=["search", "fetch", "add", "score", "list"])
+    p.add_argument("query", nargs="*", help="subject words, a pasted link, a result id or a file")
+    p.add_argument("--source", choices=["folder", "unused", "pexels", "pixabay", "youtube"], default=None)
+    p.add_argument("--folder", help="the user's b-roll folder or trove-broll-ingest library")
+    p.add_argument("--scene", help="take place, season and time of day from this scene")
+    p.add_argument("--place", help="take them from this place id")
+    p.add_argument("--place-name", help="place name to search for")
+    p.add_argument("--season", choices=["winter", "spring", "summer", "autumn"])
+    p.add_argument("--time", choices=["night", "sunrise", "morning", "midday", "afternoon", "sunset", "evening"])
+    p.add_argument("--cc-only", action="store_true", help="YouTube's Creative Commons filter (not tried live)")
+    p.add_argument("--dry-run", action="store_true", help="show the search words and send nothing")
+    p.add_argument("--section", help="part of a YouTube clip, e.g. 1:10-1:25")
+    p.add_argument("--approve", help="the approval code shown for one clip")
+    p.add_argument("--out", help="folder for downloaded b-roll (default: JOB/broll)")
+    p.add_argument("--own", action="store_true", help="the user's own footage, with confirmed rights")
+    p.add_argument("--licence", help="the licence the user stated for a local file")
+    p.add_argument("--creator", help="who made a local file")
+    p.add_argument("--link", help="where a local file came from")
+    p.add_argument("--seen", help="what in the frames shows the score")
+    p.add_argument("--place-match", choices=["contradicted", "possible", "supported", "unknown"])
+    p.add_argument("--season-match", choices=["contradicted", "possible", "supported", "unknown"])
+    p.add_argument("--time-match", choices=["contradicted", "possible", "supported", "unknown"])
     p.add_argument("--limit", type=int, default=6)
-    p.add_argument("--url", help="pasted link or approved result url")
+    p.add_argument("--url", help="pasted YouTube link")
 
     p = add("map", cmd_map, "map pins and map transition clips")
-    p.add_argument("action", choices=["plan", "place"])
+    p.add_argument("action", choices=["plan", "place", "credits"])
     p.add_argument("--clip", help="rendered map clip path")
     p.add_argument("--from-place", help="starting place id")
     p.add_argument("--to-place", help="ending place id")
-    p.add_argument("--mode", choices=["car", "train", "plane"], default="car")
+    p.add_argument("--mode", choices=["car", "train", "plane", "walk", "cycle", "ferry", "bus", "boat"], default=None,
+                   help="travel mode the user confirmed (the renderer animates only car, train and plane)")
+    p.add_argument("--engine", choices=["offline", "maplibre", "google"], default=None)
+    p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark"], default=None)
+    p.add_argument("--online-approved", action="store_true",
+                   help="the user agreed that stops may be sent to an online map service")
 
-    p = add("color", cmd_color, "colour plan, before/after sheet and settings")
+    p = add("color", cmd_color, "colour plan, approval sheet, settings and film look")
     p.add_argument("action", choices=["plan", "sheet", "set", "off", "on", "look"])
-    p.add_argument("--lut", help="LUT file for a log group or a look")
-    p.add_argument("--group", help="group id")
-    p.add_argument("--item", help="item id")
-    p.add_argument("--strength", type=float)
-    p.add_argument("--exposure", type=float)
-    p.add_argument("--temperature", type=float)
+    p.add_argument("--lut", help="camera maker's LUT for a log group, or a .cube for the look")
+    p.add_argument("--group", help="group id (one camera and mode)")
+    p.add_argument("--item", help="item id (one shot for --exposure and friends)")
+    p.add_argument("--samples", nargs="*", help="item ids to show in look samples")
+    p.add_argument("--pick", help="look to apply: soft-film, warm-print, faded-cool, a .cube path, or none")
+    p.add_argument("--strength", type=float, help="look strength 0..1")
+    p.add_argument("--exposure", type=float, help="exposure change in stops (small, bounded)")
+    p.add_argument("--temperature", type=float, help="warm (+) or cool (-) shift (small, bounded)")
+    p.add_argument("--tint", type=float, help="magenta (+) or green (-) shift (small, bounded)")
+    p.add_argument("--saturation", type=float, help="saturation multiplier, 0.85..1.15 (group balance)")
+    p.add_argument("--contrast", type=float, help="contrast multiplier, 0.90..1.10 (group balance)")
+    p.add_argument("--look-strength", type=float, help="how much look this group takes, 0..1")
+    p.add_argument("--profile", choices=["log", "normal"], help="override the detected colour profile")
+    p.add_argument("--reason", help="what a shot is matched to (required for shot changes)")
+    p.add_argument("--reset", action="store_true", help="clear the group's balance or the shot's match")
+    p.add_argument("--maps", dest="maps", action="store_true", default=None, help="grade map clips in this group too")
+    p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
-    p.add_argument("action", choices=["plan", "bake", "bursts"], default="plan", nargs="?")
+    p.add_argument("action", choices=["plan", "bake", "bursts", "set"], default="plan", nargs="?")
     p.add_argument("--item", help="item id")
+    p.add_argument("--treatment", help="slideshow, snapshot or full-screen (set)")
+    p.add_argument("--move", help="none, push-in, push-out, pan-left, pan-right, pan-up or pan-down (set)")
+    p.add_argument("--focus", metavar="X,Y", help="the subject, as shares of the upright photo from its top left, or 'none' (set)")
 
     p = add("preview", cmd_preview, "render a proxy preview of the cut")
     p.add_argument("--scene", help="render one scene only")
@@ -338,6 +434,10 @@ def _print_human(result: dict) -> None:
     if command == "export":
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")
+        for warning in result.get("rights_warnings", []):
+            print(f"rights: {warning}")
+        if result.get("credits"):
+            print(f"credits: {result['credits']}")
         return
     if command == "check":
         if result["ok"]:

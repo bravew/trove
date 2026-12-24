@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Optional
 
 NTSC_RATES = {
     Fraction(24000, 1001): "23.976",
@@ -463,10 +463,17 @@ class Job:
         return root
 
     def media_path(self, relative: str, job: Optional[dict] = None) -> Path:
-        root = self.media_root(job)
+        """Resolve a media path.  ``@job/...`` points inside the job folder.
+
+        Rendered map clips live under ``JOB/maps/`` because the footage folder
+        is read only, so their media entries carry the ``@job/`` prefix.
+        """
         candidate = Path(relative)
         if candidate.is_absolute():
             return candidate
+        if str(relative).startswith("@job/"):
+            return ensure_within(self.directory, self.directory / str(relative)[len("@job/"):])
+        root = self.media_root(job)
         return root / candidate
 
     def revision_dir(self, revision: int, target: str) -> Path:

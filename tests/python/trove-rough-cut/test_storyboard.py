@@ -484,3 +484,23 @@ def test_repeated_and_left_out_footage_is_pointed_out(job):
 @pytest.mark.parametrize("text, seconds", [("0:01:05", 65), ("1:05", 65), ("1:05.5", Fraction(131, 2)), ("90", 90)])
 def test_colons_mean_minutes_and_seconds(text, seconds):
     assert parse_time_value(text, RATE) == seconds
+
+
+def test_check_reads_every_optional_file(job, capsys):
+    from roughcut.cli import main
+
+    def check():
+        capsys.readouterr()
+        main(["check", "--job", str(job.directory), "--json"])
+        return json.loads(capsys.readouterr().out)
+
+    job.sync_file.write_text('{"schema": 1, "cameras": [], "anchors": []}')
+    result = check()
+    assert "sync.json" in result["checked"] and not any("sync.json" in p for p in result["problems"])
+    job.sync_file.write_text('{"schema": 1, "cameras": [{"id": "cam-a", "status": "probably"}]}')
+    job.music_file.write_text('{"schema": 1, "track": "", "mode": "off"}')
+    job.color_file.write_text('{"schema": 1, "enabled": "yes"}')
+    result = check()
+    assert not result["ok"]
+    for name in ("sync.json", "music.json", "color.json"):
+        assert any(name in p for p in result["problems"]) and name not in result["checked"]

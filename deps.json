@@ -118,7 +118,10 @@
       "trove-security-review"
     ],
     "trove-rough-cut": [
+      "trove-broll-ingest",
+      "trove-cinetic-studio",
       "trove-ffmpeg",
+      "trove-video-mapview",
       "trove-video-review"
     ],
     "trove-secret-scan": [],
@@ -198,6 +201,12 @@
     ],
     "trove-brainstorm": [
       "trove-plan"
+    ],
+    "trove-broll-ingest": [
+      "trove-rough-cut"
+    ],
+    "trove-cinetic-studio": [
+      "trove-rough-cut"
     ],
     "trove-commit": [
       "trove-ship"
@@ -299,6 +308,9 @@
       "trove-perf",
       "trove-refactor",
       "trove-tdd"
+    ],
+    "trove-video-mapview": [
+      "trove-rough-cut"
     ],
     "trove-video-review": [
       "trove-food-video",

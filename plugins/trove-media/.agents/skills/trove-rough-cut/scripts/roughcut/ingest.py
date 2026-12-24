@@ -17,7 +17,6 @@ from .common import (
     job_from_args,
     RoughCutError,
     SchemaError,
-    display_path,
     frac_str,
     fraction_from_float,
     parse_fraction,
@@ -25,7 +24,7 @@ from .common import (
     write_json,
 )
 from .places import build_places, ensure_gazetteer
-from .timeline import load_media, validate_media_doc, validate_places_doc
+from .timeline import load_media, validate_media_doc
 
 PANORAMA_TILE_RE = re.compile(r"^PANO_\d+\.(?:jpe?g|dng|tiff?|png)$", re.IGNORECASE)
 GOPRO_SPLIT_RE = re.compile(r"^(G[XH])(\d{2})(\d{4})\.(?:mp4|360)$", re.IGNORECASE)
@@ -353,6 +352,9 @@ def ingest_folder(args) -> dict:
             if path.suffix.lower() in metadata.PROXY_EXTENSIONS:
                 proxies_by_stem.setdefault((current, _proxy_stem(path.stem)), path)
 
+    # A soundtrack added from outside the folder keeps its line and its id.
+    external = [e for e in existing_media.values() if e.get("external") is True]
+    external_by_file = {Path(e["path"]).resolve(): e for e in external}
     used_ids = {entry["id"] for entry in existing_media.values()}
     entries: list[dict] = []
     unreadable: list[dict] = []
@@ -373,9 +375,11 @@ def ingest_folder(args) -> dict:
             if path in growing_set:
                 growing_entries.append({"id": None, "path": relative, "reason": "still being copied"})
             continue
-        previous = existing_media.get(relative)
+        previous = existing_media.get(relative) or external_by_file.get(path.resolve())
         if previous is not None and isinstance(previous.get("id"), str):
             entry_id = previous["id"]
+            if previous.get("external"):
+                external.remove(previous)
         else:
             entry_id = _new_media_id(used_ids)
             used_ids.add(entry_id)
@@ -442,6 +446,7 @@ def ingest_folder(args) -> dict:
                     entry["proxy"] = _relative(proxy, folder)
                     entry["proxy_info"] = proxy_info
 
+    entries += [e for e in external if e["id"] not in {x["id"] for x in entries}]
     device_names = _friendly_device_names(device_keys_seen)
     for entry, key in pending_device:
         entry["device"] = device_names[key]
@@ -456,8 +461,21 @@ def ingest_folder(args) -> dict:
         if clock.get("offset_s"):
             _apply_clock(affected, parse_fraction(clock["offset_s"]))
 
+    # Rendered map clips live in the job folder, not the footage folder, so a
+    # refresh keeps their media entries instead of scanning for them.
+    for path, previous in existing_media.items():
+        if str(path).startswith("@job/") and previous.get("id") not in {e["id"] for e in entries}:
+            kept = dict(previous)
+            kept.pop("copying", None)
+            entries.append(kept)
+    entries.sort(key=lambda e: e["id"])
+
     panoramas = _detect_panoramas(entries, folder)
     recordings = _detect_split_recordings(entries)
+
+    # B-roll added by 'roughcut broll' lives outside the folder; it stays in media.json.
+    kept_broll = [e for e in existing_media.values() if isinstance(e, dict) and e.get("broll")]
+    entries += kept_broll
 
     media_doc: dict[str, Any] = {
         "schema": 1,

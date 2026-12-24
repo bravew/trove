@@ -73,13 +73,24 @@ def _check_rate_field(value: Any, where: str, errors: list[str]) -> Optional[Fra
         return None
 
 
-def _check_rel_path(value: Any, where: str, errors: list[str]) -> None:
+def _check_rel_path(value: Any, where: str, errors: list[str], *, external: bool = False) -> None:
     if not isinstance(value, str) or not value.strip():
         errors.append(f"{where}: path must be a non-empty string")
         return
+    raw = value
+    if value.startswith("@job/"):
+        value = value[len("@job/"):]
+        if not value.strip():
+            errors.append(f"{where}: @job/ needs a path inside the job folder ({raw!r})")
+            return
     parts = Path(value).parts
+    if external:
+        # A soundtrack can live anywhere; its own full path is how it is found.
+        if not Path(value).is_absolute() or ".." in parts:
+            errors.append(f"{where}: an external file needs its full path ({value!r})")
+        return
     if Path(value).is_absolute() or ".." in parts:
-        errors.append(f"{where}: path must be relative to the media root and may not contain '..' ({value!r})")
+        errors.append(f"{where}: path must be relative to the media root and may not contain '..' ({raw!r})")
 
 
 def _check_schema(doc: Any, label: str, errors: list[str]) -> bool:
@@ -114,7 +125,11 @@ def validate_media_doc(doc: Any) -> list[str]:
             if entry_id in seen:
                 errors.append(f"{where}: duplicate id {entry_id!r}")
             seen.add(entry_id)
-        _check_rel_path(entry.get("path"), f"{where}.path", errors)
+        if "external" in entry and not isinstance(entry["external"], bool):
+            errors.append(f"{where}.external: must be true or false")
+        # A soundtrack or b-roll clip can live outside the footage folder.
+        external = entry.get("external") is True or entry.get("broll") is not None
+        _check_rel_path(entry.get("path"), f"{where}.path", errors, external=external)
         kind = entry.get("kind")
         if kind not in MEDIA_KINDS:
             errors.append(f"{where}.kind: must be one of {', '.join(MEDIA_KINDS)}, got {kind!r}")
@@ -207,6 +222,8 @@ def validate_timeline_doc(
         return errors
     if not _is_int(doc.get("revision")) or doc.get("revision", -1) < 0:
         errors.append("timeline.json: revision must be a non-negative integer")
+    if "color_hash" in doc and (not isinstance(doc["color_hash"], str) or not doc["color_hash"]):
+        errors.append("timeline.json: color_hash must be a non-empty string when present")
     rate = _check_rate_field(doc.get("rate"), "timeline.json.rate", errors)
     size = doc.get("size")
     if (not isinstance(size, list) or len(size) != 2 or not all(_is_int(v) and v > 0 for v in size)):
@@ -372,6 +389,12 @@ def validate_timeline_doc(
                     errors.append(f"{iwhere}.treatment: must be one of {', '.join(PHOTO_TREATMENTS)}")
                 if "move" in item and item["move"] not in PHOTO_MOVES:
                     errors.append(f"{iwhere}.move: must be one of {', '.join(PHOTO_MOVES)}")
+                focus = item.get("focus")
+                if focus is not None and not (
+                    isinstance(focus, list) and len(focus) == 2
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus)
+                ):
+                    errors.append(f"{iwhere}.focus: must be [x, y], each between 0 and 1")
             transition = item.get("transition")
             if transition is not None:
                 if not isinstance(transition, dict):

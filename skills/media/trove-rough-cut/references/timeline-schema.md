@@ -63,8 +63,10 @@ One entry per file. Every claim carries its origin and confidence.
 ```
 
 - `path` and `proxy` are relative to the media root and may not contain `..`.
-  An audio entry with `"external": true` instead holds the full path of a
-  soundtrack from outside the folder; `ingest` keeps it and its id.
+  Two kinds of entry hold the full path of a file outside the folder: one with
+  `"external": true` (a soundtrack) and one with a `broll` record. `ingest`
+  keeps both, and their ids. A path that starts with `@job/` is inside the job
+  folder; rendered map clips use it, with `"origin": "map"`.
 - `kind` is `video`, `photo` or `audio`.
 - `duration` and `rate` are required for video; `duration` for audio.
 - `color.profile` is `normal`, `log`, `hdr` or `unknown`.
@@ -126,7 +128,7 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | Type | Media | Meaning |
 |---|---|---|
 | `clip` | video (or audio on an audio track) | a cut from a recording |
-| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down` |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
 | `title` | none | `text` is required; no `media` or `in` |
@@ -210,14 +212,16 @@ precision and their accuracy value.
   "cameras": [
     { "id": "cam-a", "status": "verified", "offset_s": "0/1", "drift_ppm": 0.0,
       "recordings": [{ "media": "m010", "offset_s": "0/1", "status": "verified" }] },
-    { "id": "cam-b", "status": "unsynced", "offset_s": null }
+    { "id": "cam-b", "status": "unsynced", "offset_s": null,
+      "recordings": [{ "media": "m021", "offset_s": null, "status": "unsynced", "reason": "the sound does not match" }] }
   ],
   "anchors": []
 }
 ```
 
 `status` is `verified`, `user-set` or `unsynced`. An unsynced camera is never
-cut to. A restarted camera has one offset per recording.
+cut to. A restarted camera has one offset per recording. Recordings share a
+clock only when their `group` is the same.
 
 ## `music.json`
 
@@ -283,12 +287,16 @@ that pair; a copy of `color.json` is kept as `revisions/rNNN.color.json`.
   metadata.
 - **Premiere XML** (`.xml`): tracks, clips, dissolves, markers, title
   generators and media links. Disabled tracks are left out; track roles, item
-  metadata, photo moves and colour are listed in `loss-report.json`.
+  metadata and colour are listed in `loss-report.json`.
+- **Photos** that move, or that an editor would show differently, are baked to
+  silent clips by both. The report lists each as `photo_baked`.
+- **CapCut, Remotion and MP4** are described in `export-matrix.md`.
 - Both add an audio track called `camera-sound` with the main shots' own sound.
   B-roll is silent. Sound is cut where the picture dissolves.
 - Neither format carries a LUT. Resolve and Premiere get the original clips,
   the `.cube` files under `luts/`, and `grade.md`/`grade.json` listing which
   cube goes where (Media Pool LUT per source group, shots with their own
-  correction separately, photos as graded copies under `photos/`).
+  correction separately). Photos need no LUT: each use has its own graded
+  still under `photos/`, or its colour is in the baked clip.
 
 Each export folder holds the export file, `loss-report.json` and `export.json`.

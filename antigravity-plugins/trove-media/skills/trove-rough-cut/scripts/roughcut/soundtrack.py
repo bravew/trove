@@ -17,6 +17,7 @@ from .timeline import main_track, visible_tracks
 
 RATE = 48000
 EDGE = 240  # 5 ms, enough to stop a click
+MUSIC_FADE_S = 1.5  # a song that ends before the picture fades out instead of stopping
 
 
 def has_sound(canvas: Canvas, entry: dict) -> bool:
@@ -89,6 +90,18 @@ def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[
     return bed if used else None
 
 
+def _fade_music(bed: np.ndarray, items: list[dict], first: int, total: int, rate: Fraction) -> None:
+    """Fade a song that ends before the picture, so it does not stop dead."""
+    if not items:
+        return
+    end = sample(max(i["at"] + i["frames"] for i in items) - first, rate)
+    if end >= total:
+        return  # the mix fades the bed at the end of the programme
+    count = min(end, round(MUSIC_FADE_S * RATE))
+    if count > 0:
+        bed[end - count:end] *= np.linspace(1, 0, count, dtype=np.float32)[:, None]
+
+
 def build(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[np.ndarray, Optional[np.ndarray]]:
     """``(main sound, music bed or None)`` for programme frames ``[first, last)``."""
     total = sample(last - first, canvas.rate)
@@ -100,6 +113,7 @@ def build(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[np.nda
         if bed is None:
             continue
         if track.get("role") == "music":
+            _fade_music(bed, track.get("items", []), first, total, canvas.rate)
             music = bed if music is None else music + bed
         else:
             main += bed

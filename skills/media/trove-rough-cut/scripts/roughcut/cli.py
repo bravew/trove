@@ -157,6 +157,16 @@ def cmd_check(args: argparse.Namespace) -> dict:
             problems.extend(exc.errors)
     else:
         problems.append("timeline.json is missing; run storyboard build")
+    from .timeline import validate_color_doc, validate_music_doc, validate_sync_doc
+
+    for path, validate in (
+        (job.sync_file, validate_sync_doc), (job.music_file, validate_music_doc), (job.color_file, validate_color_doc),
+    ):
+        if path.is_file():
+            errors = validate(read_json(path))
+            problems.extend(errors)
+            if not errors:
+                checked.append(path.name)
     from .ledger import verify_files
 
     problems.extend(verify_files(job))
@@ -372,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--strength", type=float, help="look strength 0..1")
     p.add_argument("--exposure", type=float, help="exposure change in stops (small, bounded)")
     p.add_argument("--temperature", type=float, help="warm (+) or cool (-) shift (small, bounded)")
-    p.add_argument("--tint", type=float, help="green (+) or magenta (-) shift (small, bounded)")
+    p.add_argument("--tint", type=float, help="magenta (+) or green (-) shift (small, bounded)")
     p.add_argument("--saturation", type=float, help="saturation multiplier, 0.85..1.15 (group balance)")
     p.add_argument("--contrast", type=float, help="contrast multiplier, 0.90..1.10 (group balance)")
     p.add_argument("--look-strength", type=float, help="how much look this group takes, 0..1")

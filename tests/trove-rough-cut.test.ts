@@ -7,7 +7,7 @@ import * as path from "node:path";
 const ROOT = path.resolve(import.meta.dir, "..");
 const SKILL = "trove-rough-cut";
 // Skills whose scripts it runs. Every host installs them side by side.
-const SIBLINGS = ["trove-ffmpeg"];
+const SIBLINGS = ["trove-ffmpeg", "trove-cinetic-studio", "trove-broll-ingest", "trove-video-mapview"];
 
 describe("trove-rough-cut Python suite", () => {
   const has = (command: string, args: string[]) =>

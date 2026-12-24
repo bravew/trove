@@ -106,28 +106,38 @@ def speech_ranges(samples: np.ndarray) -> Ranges:
     return result
 
 
-def transcript(job: Job, media_id: str) -> Optional[Ranges]:
-    """Sentence ranges from ``transcripts/<media id>.json``, ``.srt`` or ``.vtt``."""
+def transcript_lines(job: Job, media_id: str) -> Optional[list[tuple[float, float, str]]]:
+    """``(start, end, text)`` from ``transcripts/<media id>.json``, ``.srt`` or ``.vtt``."""
     for suffix in (".json", ".srt", ".vtt"):
         path = job.directory / "transcripts" / f"{media_id}{suffix}"
         if not path.is_file():
             continue
-        text = path.read_text("utf-8", errors="replace")
+        text = path.read_text("utf-8", errors="replace").replace("\r\n", "\n")
         try:
             if suffix == ".json":
                 document = json.loads(text)
                 rows = document.get("segments", []) if isinstance(document, dict) else document
-                return sorted((float(row["start"]), float(row["end"])) for row in rows)
-            cues = []
-            for match in _CUE_RE.finditer(text):
+                return sorted((float(row["start"]), float(row["end"]), str(row.get("text") or "")) for row in rows)
+            lines = []
+            cues = list(_CUE_RE.finditer(text))
+            for match, following in zip(cues, [*cues[1:], None]):
                 times = []
                 for hours, minutes, seconds, part in (match.groups()[:4], match.groups()[4:]):
                     times.append(int(hours or 0) * 3600 + int(minutes) * 60 + int(seconds) + int(part.ljust(3, "0")) / 1000)
-                cues.append((times[0], times[1]))
-            return sorted(cues)
+                # The words run from the line after the times to the next empty line.
+                rest = text[match.end():following.start() if following else None]
+                spoken = rest.partition("\n")[2].split("\n\n")[0]
+                lines.append((times[0], times[1], re.sub(r"<[^>]*>", "", spoken)))
+            return sorted(lines)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise RoughCutError(f"transcripts/{path.name} is not a transcript: {exc}") from exc
     return None
+
+
+def transcript(job: Job, media_id: str) -> Optional[Ranges]:
+    """Sentence ranges from the transcript of one file."""
+    lines = transcript_lines(job, media_id)
+    return None if lines is None else [(start, end) for start, end, _ in lines]
 
 
 def ranges_near(job: Job, entry: dict, source: Path, start: float, end: float) -> tuple[Ranges, str]:

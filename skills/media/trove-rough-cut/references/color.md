@@ -250,17 +250,19 @@ function other exporters (CapCut, Remotion) should call:
 What `roughcut export` writes when colour is on (OTIO, Resolve XML, Premiere
 XML):
 
-- **Original clips** in the timeline (photos are pointed at their graded JPEG
-  copies under `photos/`).
+- **Original clips** in the timeline. A still photo points at a graded copy
+  under `photos/`, one per use, because the same photo can have a different
+  match in two places. A photo baked to a clip already holds its colour.
 - **`luts/`** with every `.cube` used, **`grade.json`** and **`grade.md`**:
   - **Media Pool LUT** section: one 3D LUT per source group and the original
     clip paths it covers (a Media Pool LUT covers a whole source).
   - **Shots with their own correction**: listed separately by item id, source
     `in` and LUT, explicitly marked as applied on the timeline clip in the Color
     page to **replace** the Media Pool LUT for that clip.
-  - **Photos**: the graded JPEG copies (link them in place of the originals).
+  - **No LUT needed**: photos and baked clips. A second LUT would grade them
+    twice.
 - Loss report text updated to point at `luts/` and `grade.md` for OTIO and
   Premiere XML (those formats have no per-source LUT field).
 
-CapCut and Remotion exporters do not have a `.cube` field in their timelines;
-they should call `graded_copy` per item and use the returned path.
+The CapCut and Remotion packages carry no LUT. Their clips are graded copies
+from `graded_copy`.

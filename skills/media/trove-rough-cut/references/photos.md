@@ -120,10 +120,9 @@ the photo is never turned twice. `rotate_fix` (clockwise degrees from `scan
 zooms on the centre and pans only on one axis. Our renderer does all of that
 itself, in one place, so the preview and the baked clip are the same code.
 
-`load_photo` ignores an embedded ICC profile (Pillow decodes the values as
-RGB). A Display P3 photo from a phone therefore looks a little less saturated
-than in Preview. Converting photo colour to Rec.709 belongs to the colour
-step; do not add a second conversion in photos.
+`load_photo` converts an embedded ICC profile (Display P3 on many phones) to
+sRGB, whether the colour step is on or off. A damaged profile is ignored. Do
+not add a second conversion anywhere else.
 
 ## Baked clips and exports
 
@@ -147,9 +146,9 @@ is the one function CapCut, Remotion and the OTIO/XML exports call.
   Changing any of those produces a new file; old files in `baked/` are never
   deleted, because an editor project may still point at them.
 - The picture is the preview's (`make_canvas(..., originals=True)` with
-  `render_segment`). For a snapshot over a clip, the held frame therefore
-  shows the clip with the preview's viewing look (for example a viewing LUT),
-  while an editor plays the ungraded clip.
+  `render_segment`), with the item's own colour when colour is on. For a
+  snapshot over a log clip with colour off, the held frame shows the clip with
+  the preview's viewing LUT, while an editor plays the ungraded clip.
 
 ### OTIO and XML export
 
