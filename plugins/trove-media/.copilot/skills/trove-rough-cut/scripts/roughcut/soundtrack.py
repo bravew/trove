@@ -111,6 +111,12 @@ def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[
     return bed if used else None
 
 
+def headroom(bed: np.ndarray) -> tuple[np.ndarray, float]:
+    """``bed`` turned down until nothing clips in a WAV, and by how many dB."""
+    peak = float(np.abs(bed).max()) if len(bed) else 0.0
+    return (bed / peak, float(20 * np.log10(peak))) if peak > 1 else (bed, 0.0)
+
+
 def _fade_music(bed: np.ndarray, items: list[dict], first: int, total: int, rate: Fraction) -> None:
     """Fade a song that ends before the picture, so it does not stop dead."""
     if not items:

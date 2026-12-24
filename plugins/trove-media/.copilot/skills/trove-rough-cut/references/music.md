@@ -46,6 +46,10 @@ Ask before choosing one. Give each song a cue:
 - Each song starts at the first shot of its scene, `+SECONDS` into the song, and
   plays to the next cue or to its own end. The same song may be used twice.
 - Songs that touch fade into each other over one second.
+- Every song plays as loud as the first, measured over the part you hear, and
+  `notes` gives the change. Set your own with `shot MU_ID --gain DB`,
+  such as `shot mu002 --gain=-3`. `--gain 0` hands it back to the matching at the
+  next `music --apply`.
 - `notes` says when a song ends before the next one. Move a cue, start earlier
   in the song, or keep the gap for a moment of real sound.
 - Give the cues in the order of the film, one for each scene.

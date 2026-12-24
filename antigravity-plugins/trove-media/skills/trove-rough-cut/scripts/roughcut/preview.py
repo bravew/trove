@@ -28,6 +28,7 @@ FULL_LONG_SIDE = 1920
 FLASH_FRAMES = 6
 MUSIC_FADE_S = 1.5
 LOUDNESS_LUFS = -14
+MUSIC_DB, ALONE_DB = -14, -3  # the music under other sound, and on its own
 
 
 def engine(script: str, args: list[str], what: str) -> dict:
@@ -234,10 +235,13 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
     if music is not None:
         bed = work / "music.wav"
         made.append(bed)
+        music, lowered = soundtrack.headroom(music)
         decode.write_wav(bed, music)
         args += ["--music", str(bed), "--music-fade-out", str(MUSIC_FADE_S)]
         # With no other sound there is nothing to stay under.
-        args += ["--duck"] if peak > 0.003 else ["--music-volume", "-3"]
+        heard = peak > 0.003
+        args += ["--duck"] if heard else []
+        args += ["--music-volume", f"{(MUSIC_DB if heard else ALONE_DB) + lowered:.2f}"]
     engine("audio.py", [*args, "-o", str(mixed)], "mixing the sound")
     return mixed, peak
 

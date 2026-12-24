@@ -417,19 +417,38 @@ def test_a_cut_never_moves_into_speech(tmp_path, footage):
     result = run_cli("music", str(track), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
     items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
     assert items[1]["at"] == 90 and any("speech" in line for line in result["off_beat"])
-    # Four frames earlier would cut the first words off s2, even though the new cut itself is between words.
+    # Four frames later would also lose the first word of s2, even though the new cut itself is between words.
     write_json(job.directory / "transcripts" / "m0.json", {"segments": []})
     write_json(job.directory / "transcripts" / "m1.json", {"segments": [{"start": 1.02, "end": 1.12, "text": "yes"}]})
-    earlier = beat_song(tmp_path / "earlier.wav", 0.06, 0.4, 24.0)  # the beat at 2.86 s is frame 86
-    result = run_cli("music", str(earlier), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
+    result = run_cli("music", str(track), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
     items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
     assert items[1]["at"] == 90 and any("cut words off s2" in line for line in result["off_beat"])
-    # With nothing spoken there, the same cut moves four frames earlier and keeps every other frame in place.
-    write_json(job.directory / "transcripts" / "m1.json", {"segments": []})
+    # Four frames earlier brings in the footage before s2, so a word there would be cut in half.
+    earlier = beat_song(tmp_path / "earlier.wav", 0.06, 0.4, 24.0)  # the beat at 2.86 s is frame 86
+    write_json(job.directory / "transcripts" / "m1.json", {"segments": [{"start": 0.7, "end": 0.98, "text": "well"}]})
+    result = run_cli("music", str(earlier), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
+    items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
+    assert items[1]["at"] == 90 and any("cut into speech in s2" in line for line in result["off_beat"])
+    # The word at the start of s2 stays whole when the cut moves earlier, so that move is allowed.
+    write_json(job.directory / "transcripts" / "m1.json", {"segments": [{"start": 1.02, "end": 1.12, "text": "yes"}]})
     result = run_cli("music", str(earlier), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
     items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
     assert items[1]["at"] == 86 and result["matched"][0]["moved"] == -4
     assert parse_fraction(items[1]["in"]) == Fraction(26, RATE)
+
+
+def test_a_cut_never_moves_before_the_start_of_the_next_file(tmp_path, footage):
+    # The next shot starts at its file's first frame, as a map clip does.
+    main = [_shot("s1", "m0", 0, 0, 90), _shot("s2", "m1", 0, 90, 90)]
+    job, _ = project(tmp_path, footage, main)
+    earlier = beat_song(tmp_path / "earlier.wav", 0.06, 0.4, 24.0)  # frame 86, which would need four frames before the file
+    result = run_cli("music", str(earlier), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
+    items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
+    assert items[1]["at"] == 90 and any("the file of s2 starts there" in line for line in result["off_beat"])
+    later = beat_song(tmp_path / "later.wav", 0.35, 0.4, 24.0)  # frame 94 only trims the start of s2
+    result = run_cli("music", str(later), "--mode", "full-rhythm", "--apply", "--job", str(job.directory))
+    items = json.loads(job.timeline_file.read_text())["tracks"][0]["items"]
+    assert items[1]["at"] == 94 and parse_fraction(items[1]["in"]) == Fraction(4, RATE)
 
 
 def test_soundtrack_is_placed_whole_trimmed_and_faded(tmp_path, footage):
@@ -587,6 +606,42 @@ def test_each_song_starts_at_its_scene_and_fades_into_the_next(tmp_path, footage
     run_cli("music", str(first), "--apply", *where)
     songs = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
     assert len(songs) == 1 and "cues" not in json.loads(job.music_file.read_text())
+
+
+def test_a_quiet_song_is_turned_up_to_match_the_first_without_clipping(tmp_path, footage):
+    job, _ = project(tmp_path, footage, _three_scenes())
+    loud = beat_song(tmp_path / "loud.wav", 0.0, 0.5, 24.0)
+    quiet = tmp_path / "quiet.wav"
+    _ffmpeg("-i", str(loud), "-af", "volume=-9dB", str(quiet))
+    where = ("--job", str(job.directory))
+    result = run_cli("music", "--cue", f"{loud}@sc001", "--cue", f"{quiet}@sc002", "--cue", f"{loud}@sc003", "--apply", *where)
+    timeline = json.loads(job.timeline_file.read_text())
+    songs = next(t for t in timeline["tracks"] if t.get("role") == "music")["items"]
+    assert "gain" not in songs[0] and "gain" not in songs[2] and songs[1]["gain"] == pytest.approx(9, abs=0.6)
+    assert any("quiet.wav plays" in n and "louder to match loud.wav" in n for n in result["notes"])
+    # A volume the user chose stays, and asking again changes nothing.
+    run_cli("shot", songs[1]["id"], "--gain", "3", *where)
+    run_cli("music", "--apply", *where)
+    again = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    assert again[1]["gain"] == 3.0
+    run_cli("shot", songs[1]["id"], "--gain", "0", *where)
+    run_cli("music", "--apply", *where)
+    back = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    assert back[1]["gain"] == songs[1]["gain"]
+    with pytest.raises(RoughCutError, match="--sound is for shots"):
+        storyboard.run_shot_command(SimpleNamespace(job=str(job.directory), items=[songs[1]["id"]], gain=None, sound="off", style=None))
+
+    # One song over the whole film keeps a chosen volume too.
+    run_cli("music", str(quiet), "--apply", *where)
+    only = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    run_cli("shot", only[0]["id"], "--gain=-4", *where)
+    run_cli("music", "--apply", *where)
+    only = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    assert len(only) == 1 and only[0]["gain"] == -4.0
+
+    bed, lowered = soundtrack.headroom(np.array([[0.5, 2.0], [-1.0, 0.0]], np.float32))
+    assert float(np.abs(bed).max()) == 1.0 and lowered == pytest.approx(6.02, abs=0.01)
+    assert soundtrack.headroom(np.full((4, 2), 0.5, np.float32))[1] == 0.0
 
 
 def test_a_song_that_runs_out_is_reported_and_wrong_cues_are_refused(tmp_path, footage, capsys):

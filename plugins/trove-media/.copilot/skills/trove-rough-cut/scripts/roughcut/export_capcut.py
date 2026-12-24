@@ -212,7 +212,7 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     for name, bed in (("music.wav", music), ("sounds.wav", sounds if sounds.any() else None)):
         (out_dir / name).unlink(missing_ok=True)
         if bed is not None:
-            decode.write_wav(out_dir / name, bed)
+            decode.write_wav(out_dir / name, soundtrack.headroom(bed)[0])
             beds.append(name)
 
     texts = []

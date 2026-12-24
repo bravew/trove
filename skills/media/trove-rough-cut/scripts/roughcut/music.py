@@ -12,6 +12,7 @@ import argparse
 import copy
 import functools
 import importlib.util
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -63,6 +64,8 @@ WINDOW_FRAMES = 6
 SHORTEST_SHOT_S = Fraction(1, 2)
 FLASH_FRAMES = 6  # the preview reports anything shorter
 POINTS, POINT_GAP_S = 6, 3.0
+SILENT_LUFS = -60.0
+MATCH_DB = 15  # the most one song is turned up or down to match the first
 CUE_FADE_S = Fraction(1)  # one song turns into the next over this long
 STILLS = ("photo", "title")
 
@@ -399,7 +402,7 @@ class Guard:
         if item["type"] not in STILLS:
             start = parse_fraction(item["in"])
             head = frames_to_seconds(own // 2, rate)
-            moved = start - frames_to_seconds(frames, rate)  # the roll starts it earlier as the cut goes later
+            moved = start + frames_to_seconds(frames, rate)  # its source rolls with the cut, as in move()
             if moved < 0 or (moved - head < 0 and moved - head < start - head):
                 return f"the file of {item['id']} starts there"
         item = cut.before
@@ -444,7 +447,7 @@ class Guard:
         start = parse_fraction(item["in"])
         step = float(frames_to_seconds(frames, self.rate))
         old = float(start + frames_to_seconds(item["frames"], self.rate) if leaving else start)
-        new = old + step if leaving else old - step
+        new = old + step  # both sides roll the same way, as in move()
         span = (min(old, new), max(old, new))
         loses = new < old if leaving else new > old
         for low, high in self.windows.get(item["id"], []):
@@ -635,8 +638,11 @@ def place(timeline: dict, entry: dict) -> list[str]:
     if frames < 1:
         raise RoughCutError("the soundtrack has no sound left after its start point")
     item_id = old["id"] if old else new_id("mu", all_ids(timeline))
-    track.update(enabled=True, items=[{"id": item_id, "type": "clip", "media": entry["id"], "in": frac_str(start),
-                                       "at": 0, "frames": frames, "status": "approved"}])
+    item = {"id": item_id, "type": "clip", "media": entry["id"], "in": frac_str(start),
+            "at": 0, "frames": frames, "status": "approved"}
+    if old and old.get("gain"):
+        item["gain"] = old["gain"]
+    track.update(enabled=True, items=[item])
     if frames < length:
         return [f"the song ends {float(frames_to_seconds(length - frames, rate)):.1f} s before the picture and fades out there"]
     return []
@@ -698,6 +704,37 @@ def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]
     if at[0] > 0:
         notes.append(f"there is no music for the first {float(frames_to_seconds(at[0], rate)):.1f} s")
     return track["items"], notes
+
+
+def song_loudness(track: Path, start: Fraction, seconds: Fraction) -> Optional[float]:
+    """The loudness of one stretch of a song in LUFS, or None when it is silent."""
+    done = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-ss", f"{float(start):.3f}", "-t", f"{float(seconds):.3f}",
+         "-i", str(track), "-map", "0:a:0", "-vn", "-af", "ebur128", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    found = re.findall(r"^\s+I:\s+(-?[\d.]+) LUFS", done.stderr, re.M)
+    if done.returncode != 0 or not found:
+        raise RoughCutError(f"could not measure the loudness of {track.name}")
+    return float(found[-1]) if float(found[-1]) > SILENT_LUFS else None
+
+
+def match_loudness(items: list[dict], tracks: list[Path], rate: Fraction) -> list[str]:
+    """Play every song as loud as the first one.  A volume that is already set stays."""
+    if len(set(tracks)) < 2:
+        return []
+    notes: list[str] = []
+    heard = [song_loudness(t, parse_fraction(i["in"]), frames_to_seconds(i["frames"], rate)) for t, i in zip(tracks, items)]
+    if heard[0] is None:
+        return []
+    for item, track, loud in zip(items[1:], tracks[1:], heard[1:]):
+        # Two parts of one song keep the balance its makers gave them.
+        if loud is None or item.get("gain") or track == tracks[0]:
+            continue
+        change = round(min(max(heard[0] + (items[0].get("gain") or 0) - loud, -MATCH_DB), MATCH_DB), 1)
+        if abs(change) >= 1:
+            item["gain"] = change
+            notes.append(f"{track.name} plays {abs(change):g} dB {'louder' if change > 0 else 'quieter'} to match {tracks[0].name}")
+    return notes
 
 
 def cue_beats(items: list[dict], lists: list[list[dict]], rate: Fraction) -> list[dict]:
@@ -820,7 +857,7 @@ def _run_cues(args: argparse.Namespace, job: Job, stored: dict, settings: dict) 
     if edited:
         notes.append(f"changed since the last match, so left where they are: {', '.join(edited)}")
     items, said = place_cues(timeline, [{**c, "entry": media_entry(job, media_doc, c["track"])} for c in cues])
-    notes += said
+    notes += said + match_loudness(items, [c["track"] for c in cues], rate)
     unknown = [s for s in settings["scenes"] if s not in {x["id"] for x in timeline.get("scenes", [])}]
     if unknown:
         raise RoughCutError(f"there is no scene {', '.join(unknown)}; see the storyboard for the scene order")

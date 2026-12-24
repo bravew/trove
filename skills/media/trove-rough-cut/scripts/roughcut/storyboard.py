@@ -1293,8 +1293,12 @@ def run_shot_command(args: argparse.Namespace) -> dict:
                 item["style"] = title_style(args.style)
                 changes.append(f"{item_id}: style {item['style']}")
             if args.gain is not None or args.sound is not None:
-                if item["type"] != "clip" or not media[item["media"]].get("has_audio"):
+                entry = media[item["media"]] if item["type"] == "clip" else {}
+                song = entry.get("kind") == "audio"
+                if not song and not entry.get("has_audio"):
                     raise ValueError("it has no sound in the cut")
+                if song and args.sound is not None:
+                    raise ValueError("--sound is for shots; change the music cues to leave a song out")
                 gain = shot_gain(args.gain) if args.gain is not None else item.get("gain", 0)
                 item.pop("gain", None)
                 if gain:

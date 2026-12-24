@@ -401,8 +401,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep", choices=["storyboard", "timeline"], help="settle a conflict; the other side is backed up")
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 
-    p = add("shot", cmd_shot, "change a shot's own volume, or a title's style")
-    p.add_argument("items", nargs="+", metavar="ID", help="shot or title ids")
+    p = add("shot", cmd_shot, "change the volume of a shot or a song, or a title's style")
+    p.add_argument("items", nargs="+", metavar="ID", help="shot, song or title ids")
     p.add_argument("--gain", metavar="DB", help="louder or quieter in dB, such as --gain=-6; 0 puts it back")
     p.add_argument("--sound", choices=["on", "off"], help="turn the shot's own sound off, or on again")
     p.add_argument("--style", choices=["plain", "big", "label", "poster"], help="how a title looks")
