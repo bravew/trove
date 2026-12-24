@@ -376,6 +376,8 @@ def parse(text: str) -> Board:
                 board.requests.append(request)
         elif section == "left out" and line.startswith("|"):
             board.left.append(" | ".join(_split_row(line)))
+        elif section == "scene" and re.fullmatch(r"!\[Scene \d+\]\(sheets/[^)]*\)", line):
+            continue  # the scene's own picture, also when its title was changed
         elif section not in ("history", "stops"):
             board.loose.append((f"(scene {scene.title}) " if section == "scene" and scene else "") + " ".join(line.split()))
     seen: Counter = Counter(row["ID"] for s in board.scenes for row in s.rows if row["ID"])

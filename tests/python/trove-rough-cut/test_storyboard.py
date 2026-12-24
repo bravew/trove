@@ -255,6 +255,17 @@ def test_transition_notes_titles_and_description(job):
     assert "transition" not in item(job, "s003")
 
 
+def test_the_picture_in_a_renamed_scene_is_not_a_request(job, monkeypatch):
+    monkeypatch.setattr(storyboard.captures, "scene_strips", lambda job, number, shots, entries: [f"sheets/board-{number}-001.jpg"])
+    edit(job, "s003", Notes="louder")
+    run(job, "apply")
+    assert "![Scene 2](sheets/board-2-001.jpg)" in job.storyboard_file.read_text()
+    swap(job, "## Scene 2. Canal", "## Scene 2. The canal")
+    swap(job, "![Scene 1](sheets/board-1-001.jpg)", "![Scene 1](sheets/board-1-001.jpg)\n\nMake this scene calmer")
+    result = run(job, "check")
+    assert len(result["requests"]) == 1 and "calmer" in result["requests"]["1"]
+
+
 def test_place_names_and_pins(job):
     swap(job, "Place: Old Port · Pin p001 · 45.50884123456789, -73.5540017", "Place: Vieux-Port · Pin p001 · 45.51, -73.56")
     result = run(job, "apply")
