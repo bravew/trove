@@ -110,6 +110,12 @@ def _with_credits(job: Job, timeline: dict, out_dir: Path, result: dict) -> dict
     """Add credits.md beside the export and name any b-roll whose rights are open."""
     from .ledger import write_export_credits
 
+    if result["target"] != "capcut":  # that package has its own captions file
+        from .subtitles import export as export_subtitles
+
+        written = export_subtitles(job, timeline, _load_media(job), out_dir)
+        if written:
+            result["subtitles"] = display_path(out_dir / written, job.directory)
     warnings = write_export_credits(job, timeline, out_dir)
     if (out_dir / "credits.md").is_file():
         result["credits"] = display_path(out_dir / "credits.md", job.directory)
@@ -175,7 +181,13 @@ def cmd_check(args: argparse.Namespace) -> dict:
             if not errors:
                 checked.append(path.name)
     from .ledger import verify_files
+    from .subtitles import FILE as subtitles_name, validate_doc
 
+    if (job.directory / subtitles_name).is_file():
+        errors = validate_doc(read_json(job.directory / subtitles_name), media)
+        problems.extend(errors)
+        if not errors:
+            checked.append(subtitles_name)
     problems.extend(verify_files(job))
     return {
         "command": "check",
@@ -231,6 +243,18 @@ def cmd_storyboard(args: argparse.Namespace) -> dict:
     from .storyboard import run_storyboard_command
 
     return run_storyboard_command(args)
+
+
+def cmd_shot(args: argparse.Namespace) -> dict:
+    from .storyboard import run_shot_command
+
+    return run_shot_command(args)
+
+
+def cmd_derive(args: argparse.Namespace) -> dict:
+    from .derive import run_derive_command
+
+    return run_derive_command(args)
 
 
 def cmd_pins(args: argparse.Namespace) -> dict:
@@ -373,6 +397,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--loop", metavar="TRANSITION", help="turn the last picture into the first, such as 'dissolve 0.8', or 'off' (build)")
     p.add_argument("--keep", choices=["storyboard", "timeline"], help="settle a conflict; the other side is backed up")
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
+
+    p = add("shot", cmd_shot, "change a shot's own volume, or a title's style")
+    p.add_argument("items", nargs="+", metavar="ID", help="shot or title ids")
+    p.add_argument("--gain", metavar="DB", help="louder or quieter in dB, such as --gain=-6; 0 puts it back")
+    p.add_argument("--sound", choices=["on", "off"], help="turn the shot's own sound off, or on again")
+    p.add_argument("--style", choices=["plain", "big", "label", "poster"], help="how a title looks")
+
+    p = add("derive", cmd_derive, "make a freeze frame, another speed or a closer view as a new clip")
+    p.add_argument("media", help="media id of the footage")
+    p.add_argument("--from", dest="start", help="start in source seconds")
+    p.add_argument("--to", dest="end", help="end in source seconds")
+    p.add_argument("--speed", help="2 is twice as fast, 0.5 is half speed; the new clip has no sound")
+    p.add_argument("--zoom", help="1.4 for a closer view, or 1:1.4 to move closer")
+    p.add_argument("--focus", metavar="X,Y", help="what stays in view, as shares of the picture from its top left (default 0.5,0.5)")
+    p.add_argument("--freeze", metavar="SECONDS", help="hold the picture at this source time")
+    p.add_argument("--hold", metavar="SECONDS", help="how long a freeze lasts (default 2)")
 
     p = add("pins", cmd_pins, "map pin settings")
     p.add_argument("action", choices=["on", "off", "set", "hide", "list"])

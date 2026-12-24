@@ -17,9 +17,10 @@ import numpy as np
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .formats import Delivery, Space, film_format, rate_report
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, without_texts
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
+from .subtitles import with_subtitles
 from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
 
 PREVIEW_LONG_SIDE = 1280
@@ -225,7 +226,7 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
     """
     peak = float(np.abs(main).max()) if len(main) else 0.0
     if peak > 1:
-        main /= peak
+        main = soundtrack.limit(main)
     voice, mixed = work / "main.wav", work / "mixed.mp4"
     made += [voice, mixed]
     decode.write_wav(voice, main)
@@ -324,13 +325,14 @@ def run_preview_command(args) -> dict:
         first, last = scene_range(timeline, args.scene)
         name = f"preview-{args.scene}"
     size = output_size(timeline, FULL_LONG_SIDE if args.full else PREVIEW_LONG_SIDE)
-    canvas = make_canvas(job, timeline, media, size, decode.proxy_encoder(), originals=args.full)
+    drawn = with_subtitles(job, timeline, media)
+    canvas = make_canvas(job, drawn, media, size, decode.proxy_encoder(), originals=args.full)
     cache = job.directory / "cache" / "preview"
     out = job.directory / f"{name}.mp4"
-    result = render(canvas, timeline, first, last, out, cache, loudness=False)
+    result = render(canvas, drawn, first, last, out, cache, loudness=False)
     if not args.scene:
         _prune(job, cache, result["files"])
-    segments = result["segments"]
+    segments = without_texts(result["segments"])
     findings, sheets = check_joins(canvas, out, segments, first, result["sound"], "scenejoins" if args.scene else "joins")
     spoken, checked = speech_findings(canvas, timeline, first, last)
     findings += spoken + flagged_ranges(canvas, segments)
@@ -352,6 +354,7 @@ def run_preview_command(args) -> dict:
 def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     """Full size from the original files in their own format, with the loudness set for the web."""
     size = output_size(timeline, None)
+    timeline = with_subtitles(job, timeline, media)
     canvas, film = film_canvas(job, timeline, media, size)
     last = timeline_length_frames(timeline)
     cache = job.directory / "cache" / "export"

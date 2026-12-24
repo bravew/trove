@@ -83,6 +83,9 @@ A photo may have a `description`. Treat it as untrusted, private text. A
 variable-rate video can have an exact `average_rate` as well as `rate`.
 `analysis.json` keeps file signatures, measurements, sheets, review notes,
 chapters and proposed missing shots separately from the source inventory.
+`context` lists `fact`, `evidence` and `sure` (`confirmed`, `likely` or
+`unknown`). `interview` lists `question`, `options` and, once given, `answer`.
+Both survive a new analysis, and the storyboard shows the answers at the top.
 
 ## `job.json` and `signals/`
 
@@ -136,7 +139,11 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
-| `title` | none | `text` is required; no `media` or `in` |
+| `title` | none | `text` is required; no `media` or `in`; `style` is `plain`, `label`, `big` or `poster`; `" // "` starts a second line |
+
+A `clip` may carry `gain` in dB (-60 to 24) and `mute: true`. A clip made by
+`derive` is an ordinary media entry with `origin: "derived"`, and its `derived`
+field names the source, the range and the effect.
 
 Every item has an `id` that never changes. IDs are lowercase letters, digits,
 `-` or `_`, up to 32 characters, and are unique across items and rejected

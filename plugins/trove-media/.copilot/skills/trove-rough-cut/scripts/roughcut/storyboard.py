@@ -45,7 +45,9 @@ from .layout import (
     overlay_track,
     parse_transition,
     relay,
+    shot_gain,
     source_rate,
+    title_style,
     transition_text,
     typed_seconds,
 )
@@ -70,6 +72,7 @@ HELP = (
     "scene titles, place names and pins. The other columns are calculated. "
     "To add a shot, add a row with an empty ID and fill in Source, In and Out."
 )
+SOUND_LINE = re.compile(r"Sound: \S+ (?:off|[-+][\d.]+ dB)(?:, \S+ (?:off|[-+][\d.]+ dB))*")
 HISTORY_SHOWN = 10
 BEAT_TEXT = {"off": "off", "key-moments": "key moments", "full-rhythm": "full rhythm"}
 
@@ -217,6 +220,12 @@ def _rows(timeline: dict) -> list[tuple[Optional[str], dict, Optional[dict]]]:
     return rows
 
 
+def _sound_line(shots: list[dict]) -> str:
+    """Shots whose own sound is changed, for reading only; the shot command sets them."""
+    parts = [f"{i['id']} {'off' if i.get('mute') else format(i['gain'], '+g') + ' dB'}" for i in shots if i.get("mute") or i.get("gain")]
+    return "Sound: " + ", ".join(parts) if parts else ""
+
+
 def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) -> str:
     rate = parse_rate(timeline["rate"])
     names = _source_names(media_doc)
@@ -239,6 +248,10 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         lines += [rates, ""]
     if features.get("loop"):
         lines += [f"The film loops: its last picture turns into the first ({transition_text({'kind': 'dissolve', **features['loop']}, rate)}).", ""]
+    review_path = job.directory / "analysis.json"
+    said = analysis.answered(read_json(review_path)) if review_path.is_file() else []
+    if said:
+        lines += ["You chose: " + "; ".join(f"{_cell(row['question'])} {_cell(row['answer'])}" for row in said) + ".", ""]
     if timeline.get("assumptions"):
         lines += ["Assumed, because nobody was asked: " + "; ".join(_cell(a) for a in timeline["assumptions"]) + ".", ""]
     lines += [HELP, ""]
@@ -258,6 +271,9 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
             strips = []
         for path in strips:
             lines += [f"![Scene {number}]({path})", ""]
+        sound = _sound_line(shots)
+        if sound:
+            lines += [sound, ""]
         lines += [header, rule]
         for owner, item, host in rows:
             if owner == scene["id"]:
@@ -378,6 +394,8 @@ def parse(text: str) -> Board:
             board.left.append(" | ".join(_split_row(line)))
         elif section == "scene" and re.fullmatch(r"!\[Scene \d+\]\(sheets/[^)]*\)", line):
             continue  # the scene's own picture, also when its title was changed
+        elif section == "scene" and SOUND_LINE.fullmatch(line):
+            continue
         elif section not in ("history", "stops"):
             board.loose.append((f"(scene {scene.title}) " if section == "scene" and scene else "") + " ".join(line.split()))
     seen: Counter = Counter(row["ID"] for s in board.scenes for row in s.rows if row["ID"])
@@ -826,7 +844,7 @@ def apply_diff(
                                 raise ValueError("a row that starts with 'Over' needs a shot above it")
                             offset = round_frames(typed_seconds(spec["offset"] or "0", rate), rate)
                             anchors[item["id"]] = (host, offset)
-                            overlay_track(timeline)["items"].append(item)
+                            overlay_track(timeline, item["type"])["items"].append(item)
                     except ValueError as exc:
                         problems.append(f"new row in '{scene.title}': {exc}")
                         continue
@@ -1065,7 +1083,7 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
                         raise ValueError("'over' needs a shot before it in the same scene")
                     start = host["at"] + round_frames(typed_seconds(spec.get("offset") or "0", parse_rate(timeline["rate"])), parse_rate(timeline["rate"]))
                     item["at"] = start
-                    track = overlay_track(timeline)["items"]
+                    track = overlay_track(timeline, item["type"])["items"]
                     if start >= host["at"] + host["frames"]:
                         raise ValueError(f"it starts after {host['id']} ends")
                     if track and track[-1]["at"] + track[-1]["frames"] > start:
@@ -1164,6 +1182,11 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
     pending = analysis.unreviewed(job, media_doc, review)
     if args.draft:
         draft = read_json(args.draft)
+        if previous is None and review and not analysis.answered(review) and not draft.get("assumptions"):
+            raise RoughCutError(
+                "nobody was asked what this film should be. Interview the user with options that come from the footage, "
+                "record it under 'interview' with 'analyze --notes', then build. If they said to just do it, list every "
+                "default under 'assumptions' in the draft.")
         timeline = from_draft(draft, media_doc, places, previous)
         if not timeline.get("title"):
             timeline["title"] = job.load().get("title") or "Rough cut"
@@ -1192,7 +1215,8 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
         "storyboard": "storyboard.md", "scenes": len(timeline["scenes"]), "shots": len(main_track(timeline)["items"]),
         "length": _clock(frames_to_seconds(timeline_length_frames(timeline), rate)),
         "unreviewed": pending, "broll_ideas": len(timeline.get("broll_ideas", [])),
-        "notes": footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else []),
+        "notes": footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else [])
+        + [f"Still open, ask the user: {point}" for point in analysis.open_points(review)],
         "rates": rate_report(timeline, media_doc),
     }
 
@@ -1219,7 +1243,7 @@ def restore(timeline: dict, item_id: str, media_doc: dict) -> str:
     if entry.get("over"):
         if entry["over"] not in ids:
             raise RoughCutError(f"{item_id} covered {entry['over']}, which is left out too. Restore {entry['over']} first")
-        overlay_track(timeline)["items"].append(item)
+        overlay_track(timeline, item["type"])["items"].append(item)
         relay(timeline, old, media_doc, anchors={item_id: (entry["over"], entry["offset"])})
         return f"{item_id} is back over {entry['over']}"
     after, gone = entry.get("after"), {e.get("id"): e for e in timeline["rejected"]}
@@ -1246,6 +1270,45 @@ def restore(timeline: dict, item_id: str, media_doc: dict) -> str:
     main.insert(index, item)
     relay(timeline, old, media_doc)
     return f"{item_id} is back " + (f"after {main[index - 1]['id']}" if index else "as the first shot")
+
+
+def run_shot_command(args: argparse.Namespace) -> dict:
+    """Settings of shots that the storyboard table has no column for."""
+    job = job_from_args(args)
+    waiting = require_applied(job)
+    media_doc, places = load_media(job.media_file), _load_places(job)
+    timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+    media, items = media_index(media_doc), {i["id"]: i for t in timeline["tracks"] for i in t["items"]}
+    if args.gain is None and args.sound is None and args.style is None:
+        raise RoughCutError("give --gain, --sound or --style")
+    changes = []
+    for item_id in args.items:
+        item = items.get(item_id)
+        if item is None:
+            raise RoughCutError(f"no shot with the id {item_id!r}")
+        try:
+            if args.style is not None:
+                if item["type"] != "title":
+                    raise ValueError("only a title has a style")
+                item["style"] = title_style(args.style)
+                changes.append(f"{item_id}: style {item['style']}")
+            if args.gain is not None or args.sound is not None:
+                if item["type"] != "clip" or not media[item["media"]].get("has_audio"):
+                    raise ValueError("it has no sound in the cut")
+                gain = shot_gain(args.gain) if args.gain is not None else item.get("gain", 0)
+                item.pop("gain", None)
+                if gain:
+                    item["gain"] = gain
+                if args.sound == "off":
+                    item["mute"] = True
+                elif args.sound == "on":
+                    item.pop("mute", None)
+                changes.append(f"{item_id}: sound {'off' if item.get('mute') else format(gain, '+g') + ' dB'}")
+        except ValueError as exc:
+            raise RoughCutError(f"{item_id}: {exc}") from exc
+    timeline["requests"] = waiting.requests if waiting else timeline.get("requests", [])
+    commit(job, timeline, media_doc, places)
+    return {"command": "shot", "ok": True, "revision": timeline["revision"], "changes": changes}
 
 
 def run_storyboard_command(args: argparse.Namespace) -> dict:

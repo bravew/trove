@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Iterator, Optional
@@ -26,7 +26,7 @@ from . import color_math as cm
 from . import decode
 from .color_probe import filter_value
 from .common import Job, RoughCutError, frames_to_seconds, parse_fraction
-from .fonts import font_for
+from .fonts import bold_for, font_for
 from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
@@ -151,6 +151,18 @@ def flatten(timeline: dict, first: int = 0, last: Optional[int] = None) -> list[
         else:
             segments.append(Segment(start, stop - start, *what))
     return segments
+
+
+def without_texts(segments: list[Segment]) -> list[Segment]:
+    """The same picture with a title or subtitle no longer splitting it, for checks of the picture itself."""
+    joined: list[Segment] = []
+    for segment in segments:
+        segment = replace(segment, texts=())
+        if joined and replace(joined[-1], start=0, frames=0) == replace(segment, start=0, frames=0):
+            joined[-1] = replace(joined[-1], frames=joined[-1].frames + segment.frames)
+        else:
+            joined.append(segment)
+    return joined
 
 
 # ── pictures in planar 4:2:0 ─────────────────────────────────────────────────
@@ -356,15 +368,37 @@ def snapshot_backgrounds(timeline: dict) -> dict[str, tuple[str, int]]:
 
 
 def layer_over(layer: Image.Image, space: Space = SDR):
-    """A function that lays an RGBA picture over a planar frame."""
-    alpha = np.asarray(layer.getchannel("A"), dtype=np.float32) / 255
-    height, width = alpha.shape
-    small = alpha.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3)).ravel()
-    weight = np.concatenate([alpha.ravel(), small, small])
-    colour = rgb_to_yuv(layer.convert("RGB"), space).astype(np.float32) * weight
+    """A function that lays an RGBA picture over a planar frame.  Only the part with something on it is touched."""
+    box = layer.getchannel("A").getbbox()
+    if box is None:
+        return lambda frame: frame
+    width, height = layer.size
+    left, top, right, bottom = box[0] // 2 * 2, box[1] // 2 * 2, -(-box[2] // 2) * 2, -(-box[3] // 2) * 2
+    part = layer.crop((left, top, right, bottom))
+    wide, high = part.size
+    alpha = np.asarray(part.getchannel("A"), dtype=np.float32) / 255
+    small = alpha.reshape(high // 2, 2, wide // 2, 2).mean(axis=(1, 3))
+    colour = rgb_to_yuv(part.convert("RGB"), space).astype(np.float32)
+    luma, chroma = wide * high, wide * high // 4
+    patches = []
+    for offset, columns, half_size, weight, plane in (
+        (0, width, 1, alpha, colour[:luma]),
+        (width * height, width // 2, 2, small, colour[luma:luma + chroma]),
+        (width * height * 5 // 4, width // 2, 2, small, colour[luma + chroma:]),
+    ):
+        rows = height // half_size
+        patches.append((slice(offset, offset + rows * columns), (rows, columns), slice(top // half_size, bottom // half_size),
+                        slice(left // half_size, right // half_size), 1 - weight, plane.reshape(weight.shape) * weight))
     kind = frame_values(space)[1]
-    keep = 1 - weight
-    return lambda frame: (frame * keep + colour).round().astype(kind)
+
+    def over(frame: np.ndarray) -> np.ndarray:
+        frame = frame.astype(kind)  # a copy: the same frame can be shown again
+        for where, shape, rows, columns, keep, add in patches:
+            plane = frame[where].reshape(shape)
+            plane[rows, columns] = (plane[rows, columns] * keep + add).round()
+        return frame
+
+    return over
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
@@ -381,8 +415,76 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     return lines
 
 
-def draw_title(text: str, size: tuple[int, int], *, over: bool) -> Image.Image:
-    """A plain title: centred on a card, or low on the picture with a soft shadow."""
+TITLE_BREAK = " // "  # between the main line of a title and its second line
+ACCENT = (255, 196, 61, 255)
+FADES_S = {"big": (Fraction(1, 5), Fraction(1, 5)), "poster": (Fraction(1, 10), Fraction(1, 5)), "label": (Fraction(3, 10), Fraction(3, 10))}
+LANDS = ("big", "poster")  # styles that arrive with a small zoom
+TITLE_RENDERER = 3  # raise it when styled text is drawn differently, so no old picture is reused
+
+
+def _fit(draw: ImageDraw.ImageDraw, text: str, points: int, box: tuple[int, int], bold: bool) -> tuple[list[str], object, int, int]:
+    """``(lines, font, outline, points)`` of a text made smaller until it fits."""
+    while True:
+        font, outline = bold_for(text, points) if bold else (font_for(text, points), 0)
+        lines = _wrap(draw, text, font, box[0])
+        if points <= 12 or (points * 1.25 * len(lines) <= box[1] and max(draw.textlength(line, font=font) for line in lines) <= box[0]):
+            return lines, font, outline, points
+        points = round(points * 0.9)
+
+
+def _styled_title(text: str, size: tuple[int, int], style: str, over: bool, raised: bool = False) -> Image.Image:
+    """``big`` in the middle, ``label`` at the top left, ``poster`` large and low, ``subtitle`` at the bottom."""
+    width, height = size
+    side = min(size)
+    parts = [part for part in (text.split("\n") if style == "subtitle" else text.split(TITLE_BREAK)) if part.strip()]
+    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    scales = {"big": (0.15, 0.062), "label": (0.066, 0.046), "poster": (0.2, 0.062), "subtitle": (0.052, 0.048)}[style]
+    room = (round(width * (0.86 if style != "label" else 0.6)), round(height * {"big": 0.45, "poster": 0.26}.get(style, 0.2)))
+    rows = []  # (line, font, outline, points, part number)
+    for number, part in enumerate(parts):
+        lines, font, outline, points = _fit(probe, part, round(side * scales[min(number, 1)]), room, style == "subtitle" or number == 0)
+        rows += [(line, font, outline, points, number) for line in lines]
+    tall = [round(points * 1.25) for *_, points, _ in rows]
+    if style == "big":
+        top = (height - sum(tall)) // 2
+    elif style == "label":
+        top = round(height * 0.08)
+    else:
+        top = round(height * (0.82 if raised and style == "poster" else 0.955)) - sum(tall)
+    margin = round(width * 0.05)
+    places, y = [], top
+    for (line, font, outline, points, number), step in zip(rows, tall):
+        x = margin + round(side * 0.022) if style == "label" else (width - probe.textlength(line, font=font)) / 2
+        places.append((x, y, line, font, outline, points, number))
+        y += step
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0) if over else (12, 12, 14, 255))
+    if over:
+        shadow = Image.new("RGBA", size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(shadow)
+        for x, y_at, line, font, outline, points, _ in places:
+            draw.text((x, y_at), line, font=font, fill=(0, 0, 0, 230), stroke_width=outline + max(1, points // 14), stroke_fill=(0, 0, 0, 230))
+        canvas = shadow.filter(ImageFilter.GaussianBlur(max(1, side / (260 if style == "subtitle" else 130))))
+    draw = ImageDraw.Draw(canvas)
+    if style == "label":
+        draw.rectangle((margin, top + round(side * 0.008), margin + max(2, round(side * 0.006)), y - round(side * 0.004)), fill=ACCENT)
+    for x, y_at, line, font, outline, points, number in places:
+        # The second language has its own colour, so the eye finds its line.
+        fill = (255, 226, 150, 255) if style == "subtitle" and number else ACCENT if style == "poster" and not number else (250, 250, 250, 255)
+        if over:  # a hard dark edge keeps small or bright text readable on grass and lights
+            edge = outline + max(1, round(points * (0.05 if style == "poster" else 0.06)))
+            draw.text((x, y_at), line, font=font, fill=(10, 10, 12, 255), stroke_width=edge, stroke_fill=(10, 10, 12, 255))
+        draw.text((x, y_at), line, font=font, fill=fill, stroke_width=outline, stroke_fill=fill)
+    return canvas
+
+
+def draw_title(text: str, size: tuple[int, int], *, over: bool, style: str = "plain", raised: bool = False) -> Image.Image:
+    """A title: centred on a card, or low on the picture with a soft shadow.  See ``_styled_title`` for the others.
+
+    ``raised`` leaves room for subtitles below a title that stands low.
+    """
+    if style != "plain":
+        return _styled_title(text, size, style, over, raised)
+    text = text.replace(TITLE_BREAK, " · ")
     width, height = size
     canvas = Image.new("RGBA", size, (0, 0, 0, 0) if over else (12, 12, 14, 255))
     draw = ImageDraw.Draw(canvas)
@@ -394,7 +496,7 @@ def draw_title(text: str, size: tuple[int, int], *, over: bool) -> Image.Image:
         if points <= 12 or (step * len(lines) <= height * 0.7 and max(draw.textlength(l, font=font) for l in lines) <= width * 0.9):
             break
         points = round(points * 0.9)
-    top = round(height * 0.88) - step * len(lines) if over else (height - step * len(lines)) // 2
+    top = round(height * (0.78 if raised else 0.88)) - step * len(lines) if over else (height - step * len(lines)) // 2
     if over:
         shadow = Image.new("RGBA", size, (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(shadow)
@@ -407,6 +509,40 @@ def draw_title(text: str, size: tuple[int, int], *, over: bool) -> Image.Image:
         x = (width - draw.textlength(line, font=font)) / 2
         draw.text((x, top + index * step), line, font=font, fill=(245, 245, 245, 255))
     return canvas
+
+
+def title_state(item: dict, frame: int, rate: Fraction) -> tuple[float, float]:
+    """``(opacity, size)`` of a title on one of its frames.  Styled titles fade, and a large one lands with a small zoom."""
+    fades = FADES_S.get(item.get("style", "plain"))
+    if fades is None:
+        return 1.0, 1.0
+    head, tail = (max(1, min(item["frames"] // 3, round(rate * seconds))) for seconds in fades)
+    come, go = min(1.0, (frame + 1) / head), min(1.0, (item["frames"] - frame) / tail)
+    ease = 1 - (1 - come) ** 3
+    return round(min(ease, go), 4), round(1 + 0.18 * (1 - ease), 4) if item["style"] in LANDS else 1.0
+
+
+def _with_texts(canvas: Canvas, segment: Segment, shown: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
+    items = [canvas.items[text_id] for text_id in segment.texts]
+    raised = any(item.get("style") == "subtitle" for item in items)
+    art = [draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised) for item in items]
+    width, height = canvas.size
+    state, over = None, None
+    for index, frame in enumerate(shown):
+        now = [title_state(item, segment.start + index - item["at"], canvas.rate) for item in items]
+        if now != state:
+            layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+            for picture, (opacity, zoom) in zip(art, now):
+                if zoom != 1:
+                    wide, high = round(width * zoom), round(height * zoom)
+                    left, top = (wide - width) // 2, (high - height) // 2
+                    picture = picture.resize((wide, high), Image.Resampling.BICUBIC).crop((left, top, left + width, top + height))
+                if opacity < 1:
+                    picture = picture.copy()
+                    picture.putalpha(picture.getchannel("A").point(lambda value, k=opacity: round(value * k)))
+                layer = Image.alpha_composite(layer, picture)
+            state, over = now, layer_over(layer, canvas.space)
+        yield over(frame)
 
 
 # ── rendering ────────────────────────────────────────────────────────────────
@@ -608,7 +744,7 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     item = canvas.items[item_id]
     first = start - item["at"]
     if item["type"] == "title":
-        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False), canvas.space)
+        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False, style=item.get("style", "plain")), canvas.space)
         for _ in range(count):
             yield card
         return
@@ -682,15 +818,7 @@ def _composite(canvas: Canvas, segment: Segment) -> Iterator[np.ndarray]:
                 yield blend(segment.style, a, b, (offset + index + 0.5) / segment.fade_frames, canvas.size, white)
 
         shown = blended(shown, incoming)
-    if not segment.texts:
-        yield from shown
-        return
-    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    for text_id in segment.texts:
-        layer = Image.alpha_composite(layer, draw_title(canvas.items[text_id]["text"], canvas.size, over=True))
-    over = layer_over(layer, canvas.space)
-    for frame in shown:
-        yield over(frame)
+    yield from _with_texts(canvas, segment, shown) if segment.texts else shown
 
 
 def frame_count(path: Path) -> int:
@@ -710,6 +838,8 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             continue
         item = canvas.items[item_id]
         part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
+        if item.get("style"):
+            part["style"] = [item["style"], TITLE_RENDERER]
         part["first"] = segment.start + shift - item["at"]
         if item["type"] == "photo":
             part["length"] = item["frames"]
@@ -730,7 +860,9 @@ def _key(canvas: Canvas, segment: Segment) -> str:
                 part["look"] = canvas.grade.key(item, entry)
         parts.append(part)
     parts.append([segment.start - segment.fade_start, segment.fade_frames, segment.style] if segment.b else None)
-    parts.append([canvas.items[i]["text"] for i in segment.texts])
+    for item in (canvas.items[i] for i in segment.texts):
+        style = item.get("style", "plain")
+        parts.append([item["text"], style, *([segment.start - item["at"], item["frames"]] if style in FADES_S else []), *([TITLE_RENDERER] if style != "plain" else [])])
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 

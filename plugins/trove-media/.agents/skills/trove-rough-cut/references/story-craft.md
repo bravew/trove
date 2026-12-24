@@ -37,6 +37,99 @@ review is complete. Set `broll_ideas` in the draft to override them. Scene
 strips show source pictures, not final titles, crops or grading. Missing or
 offline media can leave a gap in a strip. Check each label against its row.
 
+## Know the trip first
+
+A cut that only follows the clock is a list of clips. Before proposing a story,
+work out and record under `context`:
+
+| Find out | From |
+|---|---|
+| Days, times and the order of places | Capture times, GPS, station and shop signs, tickets, screens |
+| What each place is | Signs in the picture first, then a web search for that name |
+| Weather and events on those dates | Sweat, umbrellas and what people say, then local news and weather reports |
+| Who is there and how they relate | What they call each other. Faces and age prove nothing |
+| What the people care about | Repeated words, jokes, complaints, what they film twice |
+| How it changes | A plan that failed, a promise, a fear, something that comes back later |
+
+```json
+{
+  "context": [
+    {"fact":"Night train from Porto on 3 May", "evidence":"m031 at 4 s, departure board", "sure":"confirmed"},
+    {"fact":"It rained all day", "evidence":"web: weather report for that date; m033 wet ground", "sure":"likely"},
+    {"fact":"Whether the two adults are a couple", "evidence":"never said", "sure":"unknown"}
+  ],
+  "interview": [
+    {"question":"What should lead?", "options":["The missed train", "The food", "The two cities"], "answer":"The missed train"}
+  ]
+}
+```
+
+- `confirmed` is seen, heard or told by the user. `likely` rests on research or
+  inference, so word it carefully on screen. `unknown` has to be asked.
+- Search only public facts: the place, the date, the event. Never send names,
+  faces, file names, a home, a hotel or exact coordinates.
+- A sign outranks a search result. If the two disagree, ask.
+
+## The interview
+
+Write each option from this footage, never from a stock list. "People lead: the
+missed train and the rain jokes" is an option. "Cinematic" is not.
+
+- Offer stories that differ in what leads: the people, the places, the clock or
+  one subject. Name the clips behind each.
+- Say what a choice costs: "vertical crops the wide shots".
+- Ask about people before naming a relationship, and offer "keep it unsaid".
+- List private or unkind moments you found, such as somebody asleep, a child, a
+  stranger's face or a joke at someone's expense, and ask which to leave out.
+- Offer openings taken from real moments, and say what each would show.
+- Two rounds of up to four questions are usually enough. Ask again later when
+  something new is uncertain.
+
+## Give it a line
+
+Write the film in one sentence with a change in it: "They miss the last ferry,
+and the night they did not plan becomes the best one." Then:
+
+- Set up the promise or question early, let it return, and pay it off late.
+- Each scene moves that line or explains a place it needs. Cut the rest.
+- Tell strangers where and when they are at each jump in place or day.
+- Alternate: a loud scene and a quiet one, a wide place and a face.
+
+## Titles, voices and effects
+
+| Title style | Use |
+|---|---|
+| `plain` | A sentence low on the picture, or a card of its own |
+| `label` | Place and time at the top left |
+| `big` | Centred, for a jump in time over an empty view |
+| `poster` | Very large and low, for a punchline under faces |
+
+`" // "` separates the main line from a smaller second line. Check that no
+title covers a face or repeats what is heard. A title must be true: use "Coffee
+stop" when the name of the cafe is not certain, and give a quote only to
+the person who said it.
+
+Subtitles live in `JOB/subtitles.json`, in source seconds, so they follow the
+shot when the cut changes. Each line can carry one or two languages:
+
+```json
+{"schema": 1, "show": true, "lines": [
+  {"media": "m007", "in": "4.0", "out": "5.5", "text": ["Did we miss it?", "On l'a raté ?"]}]}
+```
+
+Tell the user which lines are your reading of unclear speech.
+
+Mute shots that only show something (`"mute": true` in the draft) and lift the
+voices that matter (`"gain": 6`). Music drops only while the main sound is
+above about -26 dBFS, so a quiet voice needs gain before the music gives way.
+Loud peaks are limited where they happen.
+
+`derive` makes a new clip from a source range: `--freeze`, `--speed`, or
+`--zoom 1:1.6 --focus 0.4,0.3` to move closer. Only a closer view keeps sound.
+Give each effect a reason: a freeze for a punchline, speed for a dull walk, a
+slow move closer for a reaction. A film in which every shot has one looks
+restless.
+
 ## Choosing
 
 1. Read every sheet in capture order. Note what happens, not what is visible:
@@ -114,6 +207,7 @@ seconds or `H:MM:SS.mmm`. The script snaps them to frames.
 - `place` takes a pin id or a name. Without it, the scene uses the pin that
   most of its footage belongs to.
 - `assumptions` lists every question that was not asked.
+- `gain`, `mute` and a title's `style` are described above.
 - List every range you rejected. The user can restore it by its ID.
 - A new draft for an existing job must keep locked shots under the same id.
   Prefer editing the storyboard, because a draft replaces the whole order.

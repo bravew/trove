@@ -67,7 +67,8 @@ def sound_signature(timeline: dict) -> list:
     """The same list as ``soundSignature`` in timeline.ts."""
     tracks = [main_track(timeline), *visible_tracks(timeline, "audio")]
     items = [
-        [track.get("role"), i["media"], i.get("in"), i["at"], i["frames"], _dissolve(i)]
+        [track.get("role"), i["media"], i.get("in"), i["at"], i["frames"], _dissolve(i),
+         i.get("gain"), bool(i.get("mute"))]
         for track in tracks for i in track.get("items", []) if i.get("media")
     ]
     return [programme_frames(timeline), items]
@@ -244,6 +245,9 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
             lost.append({"kind": "transition_style", "item": i["id"], "style": style,
                          "detail": f"the {style} transition on {i['id']} is drawn as a plain cross fade; "
                                    "use the MP4 export to keep it"})
+    looks = [i["id"] for i in items if i["type"] == "title" and i.get("style", "plain") != "plain"]
+    if looks:
+        lost.append({"kind": "title_style", "detail": f"these titles are drawn plain, without their style: {', '.join(looks)}"})
     loop = (timeline.get("features") or {}).get("loop")
     if loop:
         lost.append({"kind": "loop", "frames": loop.get("frames"), "style": loop.get("style"),

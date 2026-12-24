@@ -22,10 +22,11 @@ from .common import (
     round_frames,
     snap_to_frame,
 )
-from .timeline import PHOTO_MOVES, PHOTO_TREATMENTS, all_ids, main_track, media_index, new_id
+from .timeline import GAIN_DB, PHOTO_MOVES, PHOTO_TREATMENTS, TITLE_STYLES, all_ids, main_track, media_index, new_id
 from .transitions import STYLES
 
 PREFIX = {"clip": "s", "photo": "p", "broll": "b", "map": "x", "title": "t"}
+TITLE_TRACK = "titles"
 DEFAULT_DISSOLVE_S = Fraction(1, 2)
 DEFAULT_STILL_S = Fraction(3)
 
@@ -72,6 +73,23 @@ def find_media(media_doc: dict, name: str) -> dict:
     if hits:
         raise ValueError(f"{wanted!r} matches several files: {', '.join(e['path'] for e in hits)}. Use the full path.")
     raise ValueError(f"no source called {wanted!r} in media.json")
+
+
+def title_style(text: Any) -> str:
+    if text not in TITLE_STYLES:
+        raise ValueError(f"{text!r} is not a title style; write {', '.join(TITLE_STYLES)}")
+    return text
+
+
+def shot_gain(value: Any) -> float:
+    """How much louder or quieter a shot plays, in dB."""
+    try:
+        gain = round(float(str(value).lower().removesuffix("db").strip()), 1)
+    except ValueError:
+        raise ValueError(f"{value!r} is not a volume change; write decibels such as -6") from None
+    if not GAIN_DB[0] <= gain <= GAIN_DB[1]:
+        raise ValueError(f"a volume change goes from {GAIN_DB[0]} to {GAIN_DB[1]} dB")
+    return gain
 
 
 def source_rate(entry: Optional[dict], fallback: Fraction) -> Fraction:
@@ -128,6 +146,8 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["text"] = " ".join(str(spec.get("text") or text).split())
         if not item["text"]:
             raise ValueError("a title needs text")
+        if spec.get("style") not in (None, "", "plain"):
+            item["style"] = title_style(spec["style"])
     elif text:
         item["why"] = text
     if spec.get("notes"):
@@ -139,6 +159,11 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
             raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
         if spec.get("focus") is not None:
             item["focus"] = list(spec["focus"])
+    if entry is not None and entry.get("has_audio") and not spec.get("over"):
+        if spec.get("gain") not in (None, "", 0):
+            item["gain"] = shot_gain(spec["gain"])
+        if spec.get("mute"):
+            item["mute"] = True
     transition = parse_transition(spec.get("transition"), rate)
     if transition:
         item["transition"] = transition
@@ -187,10 +212,21 @@ def host_at(items: list[dict], at: int) -> Optional[dict]:
     return next((i for i in items if i["at"] <= at < i["at"] + i["frames"]), None)
 
 
-def overlay_track(timeline: dict) -> dict:
-    """The track for b-roll laid over the main picture, made when missing."""
+def overlay_track(timeline: dict, kind: str = "broll") -> dict:
+    """The track for b-roll laid over the main picture, made when missing.
+
+    Titles have one of their own on top, so a title can stand on b-roll.
+    """
+    if kind == "title":
+        for track in timeline["tracks"]:
+            if track["id"] == TITLE_TRACK:
+                return track
+        track = {"id": TITLE_TRACK, "kind": "video", "role": "overlay", "enabled": True, "items": []}
+        last = max(i for i, t in enumerate(timeline["tracks"]) if t.get("kind") == "video")
+        timeline["tracks"].insert(last + 1, track)
+        return track
     for track in timeline["tracks"]:
-        if track.get("role") == "overlay":
+        if track.get("role") == "overlay" and track["id"] != TITLE_TRACK:
             return track
     taken = {track["id"] for track in timeline["tracks"]}
     number = 2

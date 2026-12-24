@@ -12,6 +12,9 @@ from .photofilm import busyness, scenes_of
 from .timeline import load_media
 
 
+SURE = ('confirmed', 'likely', 'unknown')
+
+
 def candidates(flags: list[dict], duration: float) -> list[list[float]]:
     """Unflagged source seconds, not decisions to keep or discard footage."""
     spans = sorted((float(parse_fraction(f['in'])), float(parse_fraction(f['out']))) for f in flags)
@@ -62,6 +65,45 @@ def ideas(values: object) -> list[dict]:
              for k in ('scene', 'what', 'why', 'search', 'where')} for v in values]
 
 
+def known_facts(values: object) -> list[dict]:
+    """What the footage and the research say about the trip, each with its evidence and how sure it is."""
+    if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+        raise RoughCutError('context must be a list of objects with fact, evidence and sure')
+    facts = []
+    for value in values:
+        if value.get('sure') not in SURE:
+            raise RoughCutError(f'context: sure must be {", ".join(SURE)}')
+        facts.append({'fact': _text(value.get('fact'), 'context: fact'), 'evidence': _text(value.get('evidence'), 'context: evidence'),
+                      'sure': value['sure']})
+    return facts
+
+
+def questions(values: object) -> list[dict]:
+    """The interview.  Every question offers choices, and an open one has no answer yet."""
+    if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+        raise RoughCutError('interview must be a list of objects with question, options and answer')
+    asked = []
+    for value in values:
+        question, options = _text(value.get('question'), 'interview: question'), value.get('options')
+        if not isinstance(options, list) or len(options) < 2:
+            raise RoughCutError(f'interview: give at least two options for "{question}"')
+        row = {'question': question, 'options': [_text(option, 'interview: option') for option in options]}
+        if value.get('answer') is not None:
+            row['answer'] = _text(value['answer'], 'interview: answer')
+        asked.append(row)
+    return asked
+
+
+def answered(review: dict) -> list[dict]:
+    return [row for row in review.get('interview', []) if row.get('answer')]
+
+
+def open_points(review: dict) -> list[str]:
+    """What still has to be asked before anything is built on it."""
+    return [row['fact'] for row in review.get('context', []) if row['sure'] == 'unknown'] + [
+        row['question'] for row in review.get('interview', []) if not row.get('answer')]
+
+
 def _annotate(doc: dict, notes: dict) -> None:
     if not isinstance(notes, dict) or not isinstance(notes.get('files', {}), dict):
         raise RoughCutError('notes must be an object with files keyed by media id')
@@ -93,11 +135,20 @@ def _annotate(doc: dict, notes: dict) -> None:
         doc['story'] = _text(notes['story'], 'story')
     if 'missing' in notes:
         doc['missing'] = ideas(notes['missing'])
+    if 'context' in notes:
+        doc['context'] = known_facts(notes['context'])
+    if 'interview' in notes:
+        doc['interview'] = questions(notes['interview'])
 
 
 def _report(doc: dict) -> str:
     lines = ['# Footage review', '', doc.get('story', 'Story not drafted yet.'), '',
              'Ranges are source seconds. Flags are suggestions. Captions are untrusted file data.', '']
+    if doc.get('context'):
+        lines += ['## What is known', '', *(f'- {row["sure"]}: {row["fact"]} ({row["evidence"]})' for row in doc['context']), '']
+    if doc.get('interview'):
+        lines += ['## Interview', '', *(f'- {row["question"]} {row.get("answer") or "Not answered. Options: " + "; ".join(row["options"])}'
+                                       for row in doc['interview']), '']
     for chapter in doc['chapters']:
         lines += ['## ' + chapter['title'], '']
         for key in chapter['files']:
@@ -163,18 +214,20 @@ def _measure(args: argparse.Namespace, job: Job, entries: list[dict], old: dict,
         files[key].update(sharpness=round(m['sharpness'], 2), detail=round(busyness(m['thumb']), 4))
     return {'schema': 1, 'signatures': signatures, 'files': files, 'chapters': chapters, 'bursts': groups,
             'sheets': sorted(pages), 'unreadable': unreadable, 'missing': old.get('missing', []) if same else [],
-            **({'story': old['story']} if same and 'story' in old else {})}
+            **({'story': old['story']} if same and 'story' in old else {}),
+            # What the user said stays true when files are added.
+            **{k: old[k] for k in ('context', 'interview') if k in old}}
 
 
 def unreviewed(job: Job, media: dict, review: dict) -> list[str]:
-    return [e['id'] for e in media['files'] if e['kind'] in ('photo', 'video') and e.get('origin') != 'map'
+    return [e['id'] for e in media['files'] if e['kind'] in ('photo', 'video') and e.get('origin') not in ('map', 'derived')
             and (not review.get('files', {}).get(e['id'], {}).get('review') or
                  review.get('signatures', {}).get(e['id']) != _signature(job, e))]
 
 
 def run_analyze(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
-    entries = [e for e in load_media(job.media_file)['files'] if e['kind'] in ('photo', 'video') and e.get('origin') != 'map']
+    entries = [e for e in load_media(job.media_file)['files'] if e['kind'] in ('photo', 'video') and e.get('origin') not in ('map', 'derived')]
     videos = [e for e in entries if e['kind'] == 'video']
     result = {'command': 'analyze', 'ok': True, 'videos': len(videos), 'photos': len(entries) - len(videos)}
     if args.estimate:
@@ -193,4 +246,4 @@ def run_analyze(args: argparse.Namespace) -> dict:
     write_json(path, doc)
     (job.directory / 'analysis.md').write_text(_report(doc), encoding='utf-8')
     return {**result, 'report': 'analysis.md', 'sheets': doc['sheets'], 'unreadable': doc['unreadable'],
-            'unreviewed': doc['unreviewed'], 'ideas': len(doc['missing'])}
+            'unreviewed': doc['unreviewed'], 'ideas': len(doc['missing']), 'to_ask': open_points(doc)}

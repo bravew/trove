@@ -85,7 +85,7 @@ def _item_metadata(item: dict) -> dict:
     keys = (
         "id", "type", "scene", "place", "why", "notes", "status", "locked",
         "beat", "transition", "treatment", "move", "focus", "layout", "text", "style",
-        "title", "camera",
+        "title", "camera", "gain", "mute",
     )
     payload = {key: item[key] for key in keys if key in item and item[key] is not None}
     return {"roughcut": payload}
@@ -417,6 +417,12 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                             "detail": "OTIO keeps the photo and its exact length; the move is metadata, not a rendered effect",
                         }
                     )
+    levels = [f"{item['id']} {item['gain']:+g} dB" for item in items if item.get("gain") and not item.get("mute")]
+    if levels:
+        lost.append({"kind": "clip_gain", "detail": f"set the volume of these clips by hand: {', '.join(levels)}"})
+    looks = [item["id"] for item in items if item.get("type") == "title" and item.get("style", "plain") != "plain"]
+    if looks:
+        lost.append({"kind": "title_style", "detail": f"these titles come as plain text without their style: {', '.join(looks)}"})
     styled = [f"{item['id']} ({item['transition']['style']})" for item in items if _transition_frames(item) and item["transition"].get("style")]
     if styled:
         lost.append({"kind": "transition_style", "detail": "these transitions are plain dissolves of the same length in the editor: " + ", ".join(styled)})

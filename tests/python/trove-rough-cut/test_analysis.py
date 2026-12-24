@@ -50,9 +50,26 @@ def test_mixed_review_and_storyboard(tmp_path: Path) -> None:
     assert 'Coming home' in (job.directory / 'analysis.md').read_text()
     draft = tmp_path / 'draft.json'
     write_json(draft, {'scenes': [{'title': 'Arrival', 'items': [{'media': 'v', 'in': '1', 'out': '2'}, {'media': 'p'}]}]})
+    with pytest.raises(RoughCutError, match='nobody was asked'):
+        run('storyboard', 'build', '--from', str(draft))
+    asked = {'question': 'What should lead?', 'options': ['The boat', 'The people']}
+    heat = {'fact': 'A hot day', 'evidence': 'web: city heat alert', 'sure': 'likely'}
+    who = {'fact': 'Who is on the pier', 'evidence': 'v at 1 s, two people', 'sure': 'unknown'}
+    for wrong in ({'interview': [{**asked, 'options': ['Only this']}]}, {'context': [{**heat, 'sure': 'maybe'}]}, {'context': [{'fact': 'x', 'sure': 'likely'}]}):
+        write_json(path, wrong)
+        with pytest.raises(RoughCutError):
+            run('analyze', '--notes', str(path))
+    write_json(path, {'context': [heat, who], 'interview': [asked]})
+    assert run('analyze', '--notes', str(path))['to_ask'] == ['Who is on the pier', 'What should lead?']
+    with pytest.raises(RoughCutError, match='nobody was asked'):
+        run('storyboard', 'build', '--from', str(draft))
+    write_json(path, {'interview': [{**asked, 'answer': 'The people'}]})
+    run('analyze', '--notes', str(path))
     result = run('storyboard', 'build', '--from', str(draft))
     assert result['broll_ideas'] == 1 and result['unreviewed'] == []
+    assert 'Still open, ask the user: Who is on the pier' in result['notes']
     board = job.storyboard_file.read_text()
+    assert 'You chose: What should lead? The people.' in board
     assert '![Scene 1](sheets/board-' in board and 'gulls' in board
     assert len(list(job.sheets_dir.glob('board-*.jpg'))) == 1
     base = storyboard.parse(board)
@@ -61,7 +78,9 @@ def test_mixed_review_and_storyboard(tmp_path: Path) -> None:
     Image.new('RGB', (320, 180), 'blue').save(tmp_path / 'p.jpg')
     with pytest.raises(RoughCutError, match='current footage'):
         run('analyze', '--notes', str(path))
-    assert run('analyze')['unreviewed'] == ['p']
+    again = run('analyze')
+    assert again['unreviewed'] == ['p'] and again['to_ask'] == ['Who is on the pier']
+    assert analysis.answered(read_json(job.directory / 'analysis.json'))
 
 
 def test_bed_longer_than_picture_does_not_extend_preview() -> None:

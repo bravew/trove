@@ -37,6 +37,8 @@ BEAT_MODES = ("off", "key-moments", "full-rhythm")
 UNEVEN_MODES = ("motion", "nearest")  # clips whose rate does not divide evenly
 PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen")
 PHOTO_MOVES = ("none", "push-in", "push-out", "pan-left", "pan-right", "pan-up", "pan-down")
+TITLE_STYLES = ("plain", "big", "label", "poster")
+GAIN_DB = (-60, 24)
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 # A source range may run at most half a timeline frame past a file's end,
@@ -405,6 +407,13 @@ def validate_timeline_doc(
                     and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus)
                 ):
                     errors.append(f"{iwhere}.focus: must be [x, y], each between 0 and 1")
+            if kind == "title" and item.get("style", "plain") not in TITLE_STYLES:
+                errors.append(f"{iwhere}.style: a title can be {', '.join(TITLE_STYLES)}")
+            gain = item.get("gain")
+            if gain is not None and not (isinstance(gain, (int, float)) and not isinstance(gain, bool) and GAIN_DB[0] <= gain <= GAIN_DB[1]):
+                errors.append(f"{iwhere}.gain: must be from {GAIN_DB[0]} to {GAIN_DB[1]} dB")
+            if "mute" in item and not isinstance(item["mute"], bool):
+                errors.append(f"{iwhere}.mute: must be true or false")
             transition = item.get("transition")
             if transition is not None:
                 if not isinstance(transition, dict):

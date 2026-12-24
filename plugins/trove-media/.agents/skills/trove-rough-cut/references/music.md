@@ -2,7 +2,12 @@
 
 ## Ask first
 
-When the user supplies a soundtrack, ask this before building the storyboard:
+Without a soundtrack, make music part of the interview: a song of theirs, two or
+three free tracks you propose, or camera sound only. Downloading a track needs a
+yes for that download. Record its licence page and the credit it asks for. To
+let the user choose by ear, render the same cut once per track.
+
+When there is a soundtrack, ask this before building the storyboard:
 
 > Should the edit follow the music?
 > A. Key moments only (default): scene changes, title cards and the biggest

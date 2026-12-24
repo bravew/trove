@@ -2,12 +2,15 @@ criteria:
   looks_before_choosing:
     weight: 3
     description: "Runs ingest and analyze, then opens every sheet and records a use or skip reason per source before choosing shots. Treats flags as suggestions and checks each one against the picture, looks for sideways clips, and never drops footage because of a score alone."
-  asks_once_with_defaults:
-    weight: 2
-    description: "Asks purpose and length, and the LUT only when log footage was found, in one grouped message. Does not ask what the folder already answers. With 'just do it', uses the defaults, lists them as assumptions in the storyboard, and leaves downloads and exact locations off."
+  understands_the_context_first:
+    weight: 3
+    description: "For a new cut, works out days, places, weather, people and spoken moments from the footage and public research before proposing a story. Records evidence and certainty for each fact, searches with place names and dates only, and marks what is unknown instead of guessing."
+  interviews_with_options:
+    weight: 3
+    description: "For a new cut, interviews the user after the research and before a draft: story, people, audience, length and sound. Every question has two or more options drawn from this footage with a recommendation, and asks nothing the folder answers. Asks the LUT only for log footage. With 'just do it', takes the recommended options, lists them as assumptions, and leaves downloads and exact locations off."
   builds_a_reasoned_storyboard:
     weight: 3
-    description: "Shows source captures and missing-shot ideas before downloads. Writes a draft with scenes in capture order unless a reason is given, a reason for every shot, and every rejected range with its reason and sheet. Builds storyboard.md from it instead of describing a cut in chat or writing timeline.json by hand."
+    description: "Shows source captures and missing-shot ideas before downloads. Can say in one sentence what the film is about and builds scenes that carry it, in capture order unless a reason is given, with a reason for every shot, and every rejected range with its reason and sheet. Builds storyboard.md from it instead of describing a cut in chat or writing timeline.json by hand."
   checks_joins_and_speech:
     weight: 2
     description: "Renders the preview, opens the join sheets and reads the findings. Moves cuts out of speech, fixes black, flash and jump joins, stops after at most three passes, and reports what remains and what was kept on purpose."

@@ -17,6 +17,9 @@ from .timeline import main_track, visible_tracks
 
 RATE = 48000
 EDGE = 240  # 5 ms, enough to stop a click
+CEILING = 0.97
+LIMIT_BLOCK = 48  # 1 ms
+LIMIT_REACH = 30  # the limiter turns down and up over this many blocks
 MUSIC_FADE_S = 1.5  # a song that ends before the picture fades out instead of stopping
 
 
@@ -84,7 +87,12 @@ def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[
         length = right - left
         sound = decode.read_sound(path, float(max(source, 0)), max(0, length - silent) / RATE, RATE)
         sound = np.concatenate([np.zeros((silent, 2), np.float32), sound])[:length].copy()
-        for frames, joined, head in ((fade_in, continues(before, item, rate), True), (fade_out, after and continues(item, after, rate), False)):
+        if item.get("gain"):
+            sound *= 10 ** (item["gain"] / 20)
+        def same(other: Optional[dict]) -> bool:
+            return bool(other) and (other.get("gain") or 0) == (item.get("gain") or 0)
+
+        for frames, joined, head in ((fade_in, same(before) and continues(before, item, rate), True), (fade_out, same(after) and continues(item, after, rate), False)):
             if frames:
                 count = min(length, sample(frames, rate))
                 ramp = np.sin(np.linspace(0, np.pi / 2, count, dtype=np.float32))[:, None]
@@ -131,6 +139,19 @@ def build(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[np.nda
         else:
             main += bed
     return main, music
+
+
+def limit(samples: np.ndarray, ceiling: float = CEILING) -> np.ndarray:
+    """Turn down only the moments that would clip, so one loud shot does not lower the rest of the programme."""
+    count = -(-len(samples) // LIMIT_BLOCK)
+    padded = np.zeros((count * LIMIT_BLOCK, samples.shape[1]), np.float32)
+    padded[:len(samples)] = np.abs(samples)
+    need = np.minimum(1, ceiling / np.maximum(padded.reshape(count, -1).max(axis=1), 1e-9))
+    reach = LIMIT_REACH
+    held = np.lib.stride_tricks.sliding_window_view(np.pad(need, reach + 1, mode="edge"), 2 * reach + 3).min(axis=1)
+    smooth = np.convolve(np.pad(held, reach, mode="edge"), np.full(2 * reach + 1, 1 / (2 * reach + 1)), "valid")
+    gain = np.interp(np.arange(len(samples)), (np.arange(count) + 0.5) * LIMIT_BLOCK, smooth).astype(np.float32)
+    return np.clip(samples * gain[:, None], -ceiling, ceiling)
 
 
 def level_db(samples: np.ndarray) -> float:

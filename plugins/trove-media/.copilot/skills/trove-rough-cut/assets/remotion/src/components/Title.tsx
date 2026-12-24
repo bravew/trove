@@ -30,7 +30,8 @@ const layout = (text: string, [width, height]: Pair, over: boolean) => {
 
 // `over`: low on the picture with a soft shadow. Otherwise a card of its own.
 // The text is a React child, so it is shown as text, whatever it contains.
-export const Title: React.FC<{text: string; frame: Pair; over: boolean}> = ({text, frame, over}) => {
+export const Title: React.FC<{text: string; frame: Pair; over: boolean}> = ({text: written, frame, over}) => {
+  const text = written.replaceAll(' // ', ' · ');
   const {points, step, lines, top, ascent} = layout(text, frame, over);
   const id = React.useId();
   const words = lines.map((line, index) => (

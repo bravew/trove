@@ -12,6 +12,8 @@ export type Item = {
   treatment?: string;
   move?: string;
   focus?: [number, number] | null;
+  gain?: number;
+  mute?: boolean;
   transition?: {kind: string; frames?: number; style?: string} | null;
 };
 export type Track = {id: string; kind: string; role?: string; enabled?: boolean; items?: Item[]};
@@ -155,7 +157,7 @@ export const soundSignature = (timeline: Timeline): unknown[] => {
   const items = tracks.flatMap((track) =>
     (track.items ?? [])
       .filter((i) => i.media)
-      .map((i) => [track.role ?? null, i.media, i.in ?? null, i.at, i.frames, dissolveFrames(i)]),
+      .map((i) => [track.role ?? null, i.media, i.in ?? null, i.at, i.frames, dissolveFrames(i), i.gain ?? null, Boolean(i.mute)]),
   );
   return [programmeFrames(timeline), items];
 };

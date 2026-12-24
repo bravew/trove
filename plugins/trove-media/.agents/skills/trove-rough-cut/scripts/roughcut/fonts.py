@@ -34,6 +34,10 @@ def candidates() -> tuple[str, ...]:
     return tuple(found)
 
 
+# The bold face inside a collection, by its place there.  Other fonts get a thin outline instead.
+_BOLD = {"HelveticaNeue.ttc": 1, "Hiragino Sans GB.ttc": 2, "AppleSDGothicNeo.ttc": 6}
+
+
 def _shape(font, text: str) -> tuple:
     mask = font.getmask(text)
     return mask.size, bytes(mask)
@@ -50,6 +54,18 @@ def _pick(chars: str, size: int):
         except (OSError, ValueError):
             continue
     return None
+
+
+def bold_for(text: str, size: int) -> tuple:
+    """``(font, outline)``: a bold face, or the ordinary one with an outline that thickens it."""
+    font = font_for(text, size)
+    index = _BOLD.get(Path(str(getattr(font, "path", ""))).name)
+    if index is not None:
+        try:
+            return ImageFont.truetype(font.path, size, index=index), 0
+        except (OSError, ValueError):
+            pass
+    return font, max(1, size // 36)
 
 
 def _characters(text: str) -> str:

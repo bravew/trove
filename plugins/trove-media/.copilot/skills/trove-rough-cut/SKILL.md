@@ -72,18 +72,44 @@ with the full pass before making final choices. Read `analysis.md` and
    visual description and usable ranges, or a reason to skip it. Resolve every
    `unreviewed` ID and report unreadable files. Never invent a description.
    Take place names from signs, GPS or the user. A folder name proves nothing,
-   and one trip can span several cities.
-4. Propose a story and missing shots. Look for unused local footage first.
-   Give a reason, scene, search terms and possible source for each outside
-   shot. These are ideas only. Do not search online or download anything yet.
+   and one trip can span several cities. An unknown colour profile is no
+   reason to skip a clip.
+4. **Listen.** Transcribe clips with speech when a local engine is available
+   (`trove-ffmpeg`'s `caption.py --transcribe`), and save the result in
+   `JOB/transcripts/`. Jokes, names and plans are usually spoken. Engines
+   invent text on noise, so check a line against the picture before using it.
+5. **Research the context.** Follow "Know the trip first" in
+   `references/story-craft.md`: the sequence of days and places, the weather,
+   the events, the people. Search the web for public facts with place names
+   and dates only. Record each fact under `context` in the notes with its
+   evidence, and mark it `confirmed`, `likely` or `unknown`.
+6. Propose two to four stories this footage can carry, and the missing shots.
+   Look for unused local footage first. Give a reason, scene, search terms and
+   possible source for each outside shot. Do not search for clips or download
+   anything yet.
 
-## 2. Ask once
+## 2. Interview the user
 
-Ask everything in one message, and only what the folder does not answer.
+Do this after the research and before any draft. The first build stops until
+an answer is recorded. Read `references/story-craft.md`, "The interview".
+
+- Start with what you found: the days, places, people and best moments, in a
+  few lines, and what you are not sure of.
+- **Give every question two to four options** drawn from this footage, with
+  the recommended one first and why. Use the host's question tool when it has
+  one. The user can always write their own answer.
+- First round: the story, the people and what to call them, the audience and
+  length, the sound. Second round, built on those answers: opening, music,
+  language of titles and subtitles, anything to leave out.
+- Turn every `unknown` that reaches the screen into a question. Never fill it
+  with a guess, and do not ask what the footage already answers.
+- Record questions, options and answers under `interview` in the notes.
+
+Then ask only the rows below that apply.
 
 | Question | When | Default |
 |---|---|---|
-| What is this for, and how long should it be? | Always | YouTube, 16:9. Length follows the kept material |
+| Length and shape | Always, with the audience | YouTube, 16:9. Length follows the kept material |
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
 | Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. It is slow and works in 8-bit. For 10-bit footage, name the shots it would touch and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
@@ -94,9 +120,10 @@ Ask everything in one message, and only what the folder does not answer.
 | Do you want colour grading, and separately a film look? | Always, in one line | Both off |
 | Which editor will you finish in? | Before the first export | Preview and storyboard only |
 
-If the user says "just do it", take the defaults and list each one under
-`assumptions` in the draft, so the storyboard shows them at the top. That
-shortcut never switches on downloads or shows exact locations.
+If the user says "just do it", take the recommended options and list each one
+under `assumptions` in the draft, so the storyboard shows them at the top.
+Leave out names, relationships and places you are not sure of. That shortcut
+never switches on downloads or shows exact locations.
 
 Trove ships no camera maker's LUT. Point to the maker's download page, and
 never guess one. See `references/color.md`.
@@ -112,8 +139,9 @@ photo film, start with `photos film` below and use `JOB/film-draft.json`.
 ```
 
 Open `storyboard.md` and its scene strips. Show the user the proposed story,
-actual source captures and B-roll ideas. Ask which gaps to fill before any
-outside search. Check that the common frame rate suits the footage **before**
+actual source captures and B-roll ideas. Say in one sentence what the film is
+about. If the scenes do not carry that sentence, change them before rendering.
+Ask which gaps to fill before any outside search. Check that the common frame rate suits the footage **before**
 judging motion or transitions. Use the small cached copy for edits:
 
 ```sh
@@ -132,9 +160,17 @@ with the frames on both sides of every join. Do this for at most three passes:
 After the third pass, stop and tell the user what remains. A finding can be a
 choice, such as a deliberate jump cut. Say which ones you kept and why.
 
-Speech is found in the sound when there is no transcript. To use a transcript,
-save it as `JOB/transcripts/<media id>.srt`, `.vtt` or `.json`. It is never
-required.
+Transcripts are read from `JOB/transcripts/<media id>.srt`, `.vtt` or `.json`.
+Without one, speech is found in the sound.
+
+**Finishing touches** (`references/story-craft.md`, "Titles, voices and
+effects"). Styled titles, subtitles in one or two languages, a freeze frame,
+another speed, a closer view, and volume per shot:
+
+```sh
+... derive m007 --freeze 5.4 --hold 2 --job JOB
+... shot s012 --gain=6 --job JOB
+```
 
 ## 4. Change the cut
 

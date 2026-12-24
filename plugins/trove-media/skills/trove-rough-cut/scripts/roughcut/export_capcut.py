@@ -19,13 +19,13 @@ from typing import Iterator, Optional
 
 import numpy as np
 
-from . import decode, soundtrack, speech
+from . import decode, soundtrack, speech, subtitles
 from .common import Job, RoughCutError, format_timecode, frames_to_seconds, parse_fraction, parse_rate, utc_now, write_json
 from .ledger import clean, md
 from .picture import Canvas, Segment, frame_count, held_frames, render_all, shallow_shots
 from .preview import MUSIC_FADE_S, PREVIEW_LONG_SIDE, engine, film_canvas, make_canvas, output_size, render
 from .sheets import clock_label
-from .timeline import main_track, timeline_length_frames, visible_tracks
+from .timeline import load_media, main_track, timeline_length_frames, visible_tracks
 
 DRAFT_BUILDS: tuple[str, ...] = ()  # versions that open, edit, save and reopen a draft: none proven yet
 
@@ -55,7 +55,10 @@ def draft_allowed(version: Optional[str]) -> bool:
 # ── captions ─────────────────────────────────────────────────────────────────
 
 def programme_captions(job: Job, timeline: dict) -> list[tuple[Fraction, Fraction, str]]:
-    """Transcript lines of the main shots, moved to programme time."""
+    """The subtitles, or without them the transcript lines of the main shots, in programme time."""
+    written = subtitles.timed(job, timeline, load_media(job.media_file))
+    if written:
+        return written
     rate = parse_rate(timeline["rate"])
     found = []
     for item in soundtrack.dialogue_items(timeline):
@@ -80,17 +83,6 @@ def programme_titles(timeline: dict) -> list[tuple[Fraction, Fraction, str]]:
         for track in visible_tracks(timeline, "video") if track is not base
         for item in track.get("items", []) if item["type"] == "title"
     )
-
-
-def _srt_clock(seconds: Fraction) -> str:
-    whole = round(seconds * 1000)
-    return f"{whole // 3600000:02d}:{whole // 60000 % 60:02d}:{whole // 1000 % 60:02d},{whole % 1000:03d}"
-
-
-def write_srt(path: Path, cues: list[tuple[Fraction, Fraction, str]]) -> None:
-    # An arrow in the words would read as another line of times.
-    blocks = [f"{n}\n{_srt_clock(a)} --> {_srt_clock(b)}\n{text.replace('-->', '→')}\n" for n, (a, b, text) in enumerate(cues, 1)]
-    path.write_text("\n".join(blocks), "utf-8")
 
 
 # ── clips ────────────────────────────────────────────────────────────────────
@@ -227,11 +219,12 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     for name, cues in (("captions.srt", programme_captions(job, timeline)), ("titles.srt", programme_titles(timeline))):
         (out_dir / name).unlink(missing_ok=True)
         if cues:
-            write_srt(out_dir / name, cues)
+            subtitles.write_srt(out_dir / name, cues)
             texts.append(name)
 
-    guide_canvas = make_canvas(job, timeline, media, output_size(timeline, PREVIEW_LONG_SIDE), decode.proxy_encoder(), originals=False)
-    render(guide_canvas, timeline, 0, total, out_dir / "guide.mp4", job.directory / "cache" / "preview", loudness=False)
+    drawn = subtitles.with_subtitles(job, timeline, media)
+    guide_canvas = make_canvas(job, drawn, media, output_size(timeline, PREVIEW_LONG_SIDE), decode.proxy_encoder(), originals=False)
+    render(guide_canvas, drawn, 0, total, out_dir / "guide.mp4", job.directory / "cache" / "preview", loudness=False)
 
     (out_dir / "list.md").write_text(_guide(timeline, clips, overlays, beds, texts, size), "utf-8")
     files = ["list.md", "guide.mp4", *beds, *texts, *(r["file"] for r in [*clips, *overlays])]
