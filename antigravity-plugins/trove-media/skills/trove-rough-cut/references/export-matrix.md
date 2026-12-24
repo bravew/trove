@@ -33,7 +33,8 @@ when the source bitstream must remain intact.
 Before compositing, the renderer converts every shot to one constant rate.
 The default minimizes time with uneven cadence. Integer ratios drop or repeat
 frames. Other conversions can use motion interpolation. It can distort fast
-movement, runs on the CPU and uses 8-bit precision for that shot. Compare the
+movement, runs on the CPU and uses 8-bit precision for that shot. The loss report
+names each 10-bit shot this happened to. Compare the
 result with `storyboard build --uneven-rates nearest` if speed, precision or
 artifacts matter. Resolve and Premiere conform the linked originals themselves.
 They receive standard dissolves rather than styled transitions or a loop.

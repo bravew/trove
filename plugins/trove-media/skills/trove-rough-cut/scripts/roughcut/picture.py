@@ -776,6 +776,25 @@ def render_all(canvas: Canvas, segments: list[Segment], folder: Path, progress=N
     return files, reused
 
 
+def shallow_shots(canvas: Canvas, segments: list[Segment]) -> list[str]:
+    """Shots that lose bit depth in a deep film, because the motion filter works in 8-bit."""
+    if canvas.space.depth <= 8:
+        return []
+    shots = []
+    for item_id in dict.fromkeys(i for segment in segments for i in (segment.a, segment.b) if i is not None):
+        item = canvas.items[item_id]
+        if item["type"] not in ("clip", "broll", "map"):
+            continue
+        entry = canvas.media[item["media"]]
+        depth = (decode.probe(canvas.source(entry)).get("hdr") or {}).get("bit_depth") or 8
+        if depth > 8 and conversion(clip_rate(entry), canvas.rate, canvas.uneven) == "motion":
+            shots.append(item_id)
+    if not shots:
+        return []
+    return [f"{', '.join(shots)}: new frames were made from the motion in 8-bit, so fine shades are lost there; "
+            "'storyboard build --uneven-rates nearest' keeps the depth, but movement can stutter"]
+
+
 def held_frames(canvas: Canvas, segments: list[Segment]) -> list[str]:
     """Places where a file has too little picture, so a frame stands still."""
     notes = []

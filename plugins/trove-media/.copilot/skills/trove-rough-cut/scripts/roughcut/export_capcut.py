@@ -22,7 +22,7 @@ import numpy as np
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, format_timecode, frames_to_seconds, parse_fraction, parse_rate, utc_now, write_json
 from .ledger import clean, md
-from .picture import Canvas, Segment, frame_count, held_frames, render_all
+from .picture import Canvas, Segment, frame_count, held_frames, render_all, shallow_shots
 from .preview import MUSIC_FADE_S, PREVIEW_LONG_SIDE, engine, film_canvas, make_canvas, output_size, render
 from .sheets import clock_label
 from .timeline import main_track, timeline_length_frames, visible_tracks
@@ -263,7 +263,8 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     unused = [t["id"] for t in timeline["tracks"] if t.get("enabled", True) is False and t.get("items")]
     if unused:
         lost.append({"kind": "disabled_track", "detail": f"unused angles are left out: {', '.join(unused)}"})
-    lost += [{"kind": "note", "detail": note} for note in [*film.notes, *canvas.notes] + held_frames(canvas, segments)]
+    lost += [{"kind": "note", "detail": note} for note in
+             [*film.notes, *canvas.notes, *shallow_shots(canvas, segments), *held_frames(canvas, segments)]]
     report = {
         "target": "capcut", "revision": timeline.get("revision", 0), "lost": lost,
         "notes": [f"clips are {film.summary()}, like the footage", f"every clip has a constant {float(rate):.3f} frames per second, whatever its source had"],

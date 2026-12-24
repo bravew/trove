@@ -17,7 +17,7 @@ import numpy as np
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .formats import Delivery, Space, film_format, rate_report
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, snapshot_backgrounds
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
 from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
@@ -357,7 +357,8 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     cache = job.directory / "cache" / "export"
     out = out_dir / "roughcut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
-    lost = [{"kind": "note", "detail": note} for note in [*film.notes, *canvas.notes] + held_frames(canvas, result["segments"])]
+    lost = [{"kind": "note", "detail": note} for note in
+            [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"])]]
     report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
               "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s",
                         loudness_note(result.get("loudness"))]}

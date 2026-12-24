@@ -71,6 +71,8 @@ with the full pass before making final choices. Read `analysis.md` and
 3. Record observations with `analyze --notes JOB/notes.json`. Give each file a
    visual description and usable ranges, or a reason to skip it. Resolve every
    `unreviewed` ID and report unreadable files. Never invent a description.
+   Take place names from signs, GPS or the user. A folder name proves nothing,
+   and one trip can span several cities.
 4. Propose a story and missing shots. Look for unused local footage first.
    Give a reason, scene, search terms and possible source for each outside
    shot. These are ideas only. Do not search online or download anything yet.
@@ -83,7 +85,7 @@ Ask everything in one message, and only what the folder does not answer.
 |---|---|---|
 | What is this for, and how long should it be? | Always | YouTube, 16:9. Length follows the kept material |
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
-| Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. Explain its cost and 8-bit limit |
+| Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. It is slow and works in 8-bit. For 10-bit footage, name the shots it would touch and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
 | May photos be shown with a slow move, or as a snapshot over the clip they were taken during? | There are photos | Yes |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |

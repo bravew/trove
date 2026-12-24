@@ -43,9 +43,9 @@ def bar_positions(path: Path) -> np.ndarray:
     return np.array([(np.arange(SIZE[0]) * (c > 0.5)).sum() / max(1, (c > 0.5).sum()) for c in columns])
 
 
-def deep(path: Path, codec: str = "libx265", *, transfer: str = "bt709", seconds: float = 2) -> None:
+def deep(path: Path, codec: str = "libx265", *, transfer: str = "bt709", seconds: float = 2, rate: str = "30000/1001") -> None:
     space, primaries = ("bt2020nc", "bt2020") if transfer != "bt709" else ("bt709", "bt709")
-    _ffmpeg("-f", "lavfi", "-i", f"gradients=size={SIZE[0]}x{SIZE[1]}:rate=30000/1001:duration={seconds}:speed=0.01:c0=0x202020:c1=0xb0b0b0:nb_colors=2",
+    _ffmpeg("-f", "lavfi", "-i", f"gradients=size={SIZE[0]}x{SIZE[1]}:rate={rate}:duration={seconds}:speed=0.01:c0=0x202020:c1=0xb0b0b0:nb_colors=2",
             "-vf", f"scale=out_color_matrix={'bt2020' if transfer != 'bt709' else 'bt709'}:out_range=tv,format={TEN_BIT},"
                    f"setparams=range=tv:color_primaries={primaries}:color_trc={transfer}:colorspace={space}",
             "-c:v", codec, "-preset", "ultrafast", "-crf", "8", "-tag:v", "hvc1", "-x265-params", "log-level=error",
@@ -219,6 +219,22 @@ def test_a_10_bit_hevc_cut_comes_out_as_10_bit_hevc(tmp_path, monkeypatch, softw
     assert (found["codec_name"], found["codec_tag_string"], found["profile"]) == ("hevc", "hvc1", "Main 10")
     assert found["color_transfer"] == "bt709" and found["r_frame_rate"] == "30000/1001"
     _ffmpeg("-xerror", "-i", str(job.directory / result["output"]), "-f", "null", "-")
+
+
+def test_a_10_bit_film_says_which_shots_went_through_the_8_bit_motion_filter(tmp_path):
+    deep(tmp_path / "a.mp4")
+    deep(tmp_path / "pal.mp4", rate="25")
+    ball(tmp_path / "flat.mp4", "25", 2)
+    files = [video("a", "a.mp4"), video("b", "pal.mp4", "25/1"), video("c", "flat.mp4", "25/1")]
+    items = [clip("s1", "a", 0, 20), clip("s2", "b", 20, 10), clip("s3", "c", 30, 10)]
+    job, timeline, media = project(tmp_path, files, items)
+    result = preview.export_mp4(job, timeline, media, job.revision_dir(1, "mp4"))
+    said = [note for note in result["notes"] if "8-bit" in note]
+    assert len(said) == 1 and "s2" in said[0] and "s1" not in said[0] and "s3" not in said[0]
+    assert "nearest" in said[0] and "10-bit" in result["format"]
+    timeline["features"]["uneven_rates"] = "nearest"
+    canvas, _ = preview.film_canvas(job, timeline, media, SIZE)
+    assert picture.shallow_shots(canvas, picture.flatten(timeline)) == []
 
 
 def test_an_hlg_cut_stays_hlg_and_a_preview_of_it_is_rec709(tmp_path):
