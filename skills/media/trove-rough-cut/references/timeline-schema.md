@@ -1,0 +1,232 @@
+# Timeline contract
+
+`timeline.json` is the source of truth for a rough cut. `storyboard.md`,
+previews and every export read it. This reference defines the files, the three
+clocks, item types, validation rules and what each export can carry.
+
+Every file has `"schema": 1`. Validation collects every problem and fails with
+all of them listed.
+
+## Three clocks
+
+| Clock | Where it lives | Unit |
+|---|---|---|
+| Capture time | `media.json` `captured.utc` / `captured.local` | ISO 8601 with UTC offset |
+| Source time | item `in`, media `duration`, `timecode` | exact fraction of a second, e.g. `"372/30"` |
+| Programme time | item `at` and `frames` | whole timeline frames |
+
+Rates are exact fractions (`"30000/1001"`, `"25/1"`). Never store source or
+programme times as floating-point seconds. Ranges include the first frame and
+exclude the last (`in` + `frames` at the timeline rate). Source timecode is a
+label on a file and is never treated as the time of day.
+
+A source range may end at most half a timeline frame past the end of its file,
+because a whole-frame item can round up from a non-frame-aligned duration. Any
+larger overshoot is rejected.
+
+## `media.json`
+
+One entry per file. Every claim carries its origin and confidence.
+
+```json
+{
+  "schema": 1,
+  "files": [
+    {
+      "id": "m014",
+      "path": "pocket/DJI_0014.MP4",
+      "kind": "video",
+      "device": "pocket-a",
+      "recording": "r009",
+      "duration": "1843/60",
+      "rate": "60000/1001",
+      "variable_rate": false,
+      "proxy": "pocket/DJI_0014.LRF",
+      "size": [3840, 2160],
+      "rotation": 0,
+      "color": { "tag": "bt709", "profile": "log", "source": "dji.metadata", "group": "pocket-log" },
+      "captured": {
+        "utc": "2026-10-03T14:05:09Z",
+        "local": "2026-10-03T10:05:09-04:00",
+        "source": "filename+creation_time",
+        "confidence": "high"
+      },
+      "gps": {
+        "lat": 45.5088, "lng": -73.5540,
+        "accuracy_m": null, "altitude_m": null, "heading_deg": null,
+        "source": "paired-phone", "confidence": "medium"
+      },
+      "timecode": { "value": "01:00:00;02", "rate": "30000/1001", "drop_frame": true }
+    }
+  ]
+}
+```
+
+- `path` and `proxy` are relative to the media root and may not contain `..`.
+- `kind` is `video`, `photo` or `audio`.
+- `duration` and `rate` are required for video; `duration` for audio.
+- `color.profile` is `normal`, `log`, `hdr` or `unknown`.
+- A void or `0,0` GPS reading is missing and is never stored as a fix.
+- `raw` may hold the untouched probe tags beside the interpreted values.
+
+## `timeline.json`
+
+```json
+{
+  "schema": 1,
+  "revision": 12,
+  "title": "Montreal, October 2026",
+  "rate": "30000/1001",
+  "size": [3840, 2160],
+  "features": { "map_pins": true, "beat_match": "key-moments" },
+  "scenes": [{ "id": "sc001", "title": "Old Port at sunset", "place": "p03" }],
+  "tracks": [
+    {
+      "id": "V1", "kind": "video", "role": "main", "enabled": true,
+      "items": [
+        {
+          "id": "s014", "type": "clip", "media": "m014",
+          "in": "372/30", "at": 1236, "frames": 144,
+          "scene": "sc001", "place": "p03",
+          "why": "Kids reach the rail and the boat passes behind them",
+          "status": "approved", "locked": false,
+          "transition": { "kind": "dissolve", "frames": 12 },
+          "beat": { "n": 96, "error_frames": 0 },
+          "notes": ""
+        }
+      ]
+    }
+  ],
+  "markers": [{ "id": "mk001", "at": 180, "label": "Sunset" }],
+  "rejected": [
+    { "id": "r031", "media": "m015", "in": "0/1", "out": "41/1",
+      "reason": "lens covered", "evidence": "sheets/m015-01.jpg" }
+  ],
+  "color_hash": "sha256:…"
+}
+```
+
+### Item types
+
+| Type | Media | Meaning |
+|---|---|---|
+| `clip` | video (or audio on an audio track) | a cut from a recording |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down` |
+| `broll` | video | sourced b-roll, linked to `ledger.json` |
+| `map` | video | a rendered map clip from `trove-video-mapview` |
+| `title` | none | `text` is required; no `media` or `in` |
+
+Every item has an `id` that never changes. IDs are lowercase letters, digits,
+`-` or `_`, up to 32 characters, and are unique across items and rejected
+ranges, so "make s014 longer" or "restore r031" works in any session.
+
+### Tracks
+
+`kind` is `video` or `audio`. `role` is `main`, `overlay`, `camera`, `music` or
+`sound`. `enabled: false` marks an unused camera angle: it stays in
+`timeline.json` and in OTIO on a disabled track, and is left out of Premiere
+XML.
+
+Items on one track may not overlap. Items on different tracks may (b-roll over
+main picture). Gaps are allowed; exports write them as gaps.
+
+A `transition` sits on the incoming item. `cut` has no frames; `dissolve` has a
+positive whole frame count no longer than the shorter neighbouring item.
+
+### Rejected ranges
+
+`rejected` lists every range left out, with a stable `id`, the media, the
+source range, the reason and the evidence sheet. Nothing is deleted; `storyboard
+restore --id r031` puts a range back.
+
+## `places.json`
+
+Written when map pins are on.
+
+```json
+{
+  "schema": 1,
+  "enabled": true,
+  "places": [
+    {
+      "id": "p03", "name": "Old Port, Montreal",
+      "lat": 45.5088412, "lng": -73.5540017,
+      "altitude_m": 47.1, "accuracy_m": 4.7, "heading_deg": 218.3,
+      "fix_utc": "2026-10-03T14:05:08Z",
+      "source": { "media": "m019", "field": "exif.gps" },
+      "confidence": "high", "visibility": "exact",
+      "media": ["m014", "m019"]
+    }
+  ]
+}
+```
+
+`visibility` is `exact`, `area` or `hidden`. Coordinates keep full source
+precision and their accuracy value.
+
+## `sync.json`
+
+```json
+{
+  "schema": 1,
+  "cameras": [
+    { "id": "cam-a", "status": "verified", "offset_s": "0/1", "drift_ppm": 0.0,
+      "recordings": [{ "media": "m010", "offset_s": "0/1", "status": "verified" }] },
+    { "id": "cam-b", "status": "unsynced", "offset_s": null }
+  ],
+  "anchors": []
+}
+```
+
+`status` is `verified`, `user-set` or `unsynced`. An unsynced camera is never
+cut to. A restarted camera has one offset per recording.
+
+## `music.json`
+
+```json
+{
+  "schema": 1,
+  "track": "broll/song.mp3",
+  "mode": "key-moments",
+  "bpm": 120.0,
+  "beats": [{ "t": "1/2", "bar": 1, "beat": 1 }],
+  "sections": [{ "start": "0/1", "end": "10/1", "accepted": true }],
+  "matched": [{ "item": "s014", "beat": 96, "error_frames": 0 }]
+}
+```
+
+`mode` is `off`, `key-moments` or `full-rhythm`. Beat times are exact source
+seconds in the soundtrack.
+
+## `color.json`
+
+```json
+{
+  "schema": 1,
+  "enabled": true,
+  "look": { "lut": "looks/cinematic-rec709-soft.cube", "strength": 0.6 },
+  "groups": [
+    { "id": "pocket-log", "convert": "luts/dji-dlog-rec709.cube", "trim": {} },
+    { "id": "pocket-normal", "convert": null, "trim": { "saturation": 0.9 } },
+    { "id": "photos", "convert": "icc-to-rec709", "trim": {} }
+  ],
+  "shots": { "s014": { "group": "pocket-log", "exposure": 0.2, "reason": "Darker than s013" } }
+}
+```
+
+The supplied LUT is copied into the job folder with its hash. Each timeline
+revision records the hash of the `color.json` it was approved with in
+`timeline.json` `color_hash`, and an export uses that pair.
+
+## Exports
+
+- **OTIO** (`.otio`): tracks, clips, gaps, dissolves, markers, title
+  generators, exact source and programme times, disabled tracks and item
+  metadata.
+- **Premiere XML** (`.xml`): tracks, clips, dissolves, markers, title
+  generators and media links. Disabled tracks are left out; track roles, item
+  metadata, photo moves and colour are listed in `loss-report.json`.
+- Neither format carries a LUT. Resolve and Premiere get the original clips and
+  the `.cube` files from `color/`.
+
+Each export folder holds the export file, `loss-report.json` and `export.json`.

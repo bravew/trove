@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "roughcut"
+version = "0.1.0"
+description = "Rough cuts for travel vlogs and multi-camera games: ingest, scan, storyboard, preview and editor export."
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=2.0.0",
+  "pillow>=11.0.0",
+  "pillow-heif>=0.18.0",
+  "opentimelineio==0.18.1",
+  "otio-fcp-adapter==1.0.0",
+]
+
+[project.scripts]
+roughcut = "roughcut.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["roughcut"]
