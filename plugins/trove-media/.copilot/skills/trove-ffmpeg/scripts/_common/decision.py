@@ -1140,6 +1140,40 @@ def encoder_args(codec: str, crf: int, preset: str, meta: Optional[Dict[str, Any
     return _maybe_hw(codec, crf, meta, keep_bt709, _cpu_encoder_args(codec, crf, preset, meta, keep_bt709))
 
 
+COLOR10_FORMATS = {"hevc": "yuv420p10le", "prores": "yuv422p10le"}
+
+
+def color10_args(codec: str, crf: int, preset: str) -> List[str]:
+    """Encode an already graded, BT.709-labelled 10-bit picture, never an HDR encoder line."""
+    cpu_name = "libx265" if codec == "hevc" else "prores_ks"
+    hw: List[str] = []
+    have = ffmpeg_encoders() if STATE.hw or STATE.hw_source != "flag" else set()
+    if platform.system() == "Darwin" and hw_platform_reason() is None and f"{codec}_videotoolbox" in have:
+        if codec == "hevc":
+            hw = ["-c:v", "hevc_videotoolbox", "-q:v", str(vt_quality("hevc", crf)),
+                  "-profile:v", "main10", "-pix_fmt", "p010le", "-tag:v", "hvc1", "-movflags", "+faststart"]
+        else:
+            hw = ["-c:v", "prores_videotoolbox", "-profile:v", "hq", "-pix_fmt", "p210le"]
+    elif platform.system() != "Darwin" and codec == "hevc" and "hevc_nvenc" in have:
+        hw = ["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr",
+              "-cq", str(min(51, crf + 1)), "-b:v", "0", "-profile:v", "main10", "-pix_fmt", "p010le",
+              "-tag:v", "hvc1", "-movflags", "+faststart"]
+    if hw and cpu_name not in have:
+        if platform.system() == "Darwin":
+            _note_vt_in_place_of(cpu_name, hw[1])
+        return hw  # this build has no CPU encoder to fall back to
+    cpu = _cpu_encoder_args(codec, crf, preset, keep_bt709=False)
+    if codec == "hevc":
+        cpu[cpu.index("-pix_fmt") + 1] = COLOR10_FORMATS[codec]
+        cpu += ["-profile:v", "main10"]
+    if hw:
+        STATE.hw_swaps.append((list(hw), cpu))  # the existing runner retries encoder refusals only
+        return hw
+    if STATE.hw:
+        STATE.hw_notes.append(f"no 10-bit hardware encoder available for {codec}; encoded on the CPU")
+    return cpu
+
+
 def _cpu_encoder_args(codec: str, crf: int, preset: str, meta: Optional[Dict[str, Any]] = None, keep_bt709: bool = True) -> List[str]:
     """The one place that turns (--codec, --quality, --preset, source) into encoder options.
 

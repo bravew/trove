@@ -3,7 +3,9 @@
 A select is one moment, not a stretch of footage that happens to contain one.
 Read the contact sheet before deciding, and name the moment in one sentence
 before cutting anything. If the sentence has no specific second in it, the
-moment is not found yet.
+moment is not found yet. A flat-looking frame may need a Log conversion, not a
+rejection as a dull shot. Check the camera profile before grading; a Rec.709
+stream tag does not rule out Log.
 
 ## What earns a select
 

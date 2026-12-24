@@ -105,6 +105,29 @@ describe("take cut", () => {
 });
 
 describe("b-roll catalog", () => {
+  test("a Log select keeps its classification even when the raw is tagged BT.709", () => {
+    const library = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-log-"));
+    try {
+      const result = python(path.join(MEDIA, "trove-broll-ingest/scripts/catalog.py"), [
+        "--library", library, "--file", "select.mp4", "--source", "raw.mp4",
+        "--start", "0", "--end", "1", "--category", "detail", "--description", "a held shot",
+        "--transfer", "log", "--transfer-tag", "bt709", "--lut", "user-log-to-709.cube",
+      ]);
+      expect(result.status, result.stderr).toBe(0);
+      const catalog = JSON.parse(fs.readFileSync(path.join(library, "catalog.json"), "utf8"));
+      expect(catalog.selects).toHaveLength(1);
+      expect(catalog.selects[0]).toMatchObject({
+        transfer: "log", transfer_tag: "bt709", lut: "user-log-to-709.cube",
+      });
+      const schema = JSON.parse(fs.readFileSync(path.join(MEDIA, "trove-broll-ingest/references/catalog.schema.json"), "utf8"));
+      const fields = schema.properties.selects.items.properties;
+      expect(fields.transfer.enum).toContain(catalog.selects[0].transfer);
+      expect(fields.transfer_tag.type).toBe("string");
+    } finally {
+      fs.rmSync(library, { recursive: true, force: true });
+    }
+  });
+
   test("a select outside the catalog rules is refused and nothing is written", () => {
     const library = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-"));
     const result = python(path.join(MEDIA, "trove-broll-ingest/scripts/catalog.py"), [

@@ -491,7 +491,8 @@ TONEMAP_REFERENCE_NITS = 100.0
 HLG_PEAK_NITS = 1000.0
 
 
-def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: float = 0.0) -> str:
+def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: float = 0.0,
+                     *, out_fmt: str = "yuv420p") -> str:
     """PQ / HLG / Dolby Vision to BT.709 SDR: linearise at 100 nits per unit, tone-map the source
     peak (`peak` nits for PQ, 1000 for HLG) to SDR white, re-encode as BT.709 limited range."""
     v = meta["video"]
@@ -512,12 +513,12 @@ def hdr_to_sdr_chain(meta: dict, tonemap: str, peak: float = 1000.0, desat: floa
         "zscale=p=bt709",
         f"tonemap=tonemap={tonemap}:desat={desat:g}:peak={source_peak / TONEMAP_REFERENCE_NITS:g}",
         "zscale=t=bt709:m=bt709:r=tv",
-        "format=yuv420p",
+        f"format={out_fmt}",
     ]
     return ",".join(chain)
 
 
-def bt2020_sdr_to_bt709_chain(meta: dict) -> str:
+def bt2020_sdr_to_bt709_chain(meta: dict, *, out_fmt: str = "yuv420p") -> str:
     """Gamut conversion only, for BT.2020 primaries on an SDR transfer (probe: `bt2020_or_hdr`
     true, `hdr_signal` false). Such a file is already display-referred SDR: linearising it with
     its own transfer, mapping the primaries to BT.709 and re-applying the BT.709 transfer keeps
@@ -531,7 +532,7 @@ def bt2020_sdr_to_bt709_chain(meta: dict) -> str:
         "format=gbrpf32le",
         "zscale=p=bt709",
         "zscale=t=bt709:m=bt709:r=tv",
-        "format=yuv420p",
+        f"format={out_fmt}",
     ])
 
 
