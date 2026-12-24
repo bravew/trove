@@ -140,7 +140,10 @@ release process.
   and photos into a reviewed first cut. It reads capture time, place and colour
   profile from the files, finds covered, dark, shaky and left-running ranges,
   and writes a storyboard with exact timecodes that can be edited in any later
-  session. Photo moves, beat matching, b-roll, map pins and colour are optional
+  session. Scene strips show the proposed cuts alongside B-roll ideas. A
+  photo-only cut can loop on a shop display with adaptive holds and animated
+  transitions. The preview is small. MP4 uses the originals at a common frame
+  rate and follows the dominant supported codec. Beat matching, b-roll, map pins and colour are optional
   steps, each off or undone on request. It exports to DaVinci Resolve,
   Premiere, a CapCut package, a Remotion project or MP4. Camera sync, rally
   finding and angle switching for games are experimental. It has been run on

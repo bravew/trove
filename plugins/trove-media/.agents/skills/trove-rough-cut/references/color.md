@@ -232,8 +232,14 @@ roughcut color sheet --job JOB
 
 ## Exports and graded copies
 
-`graded_copy(job, media, item, out_dir) -> Path` (in `color.py`) is the one
-function other exporters (CapCut, Remotion) should call:
+The viewing LUT used for analysis is not permission to grade. With colour
+off, the MP4 keeps log footage flat and follows the dominant transfer where
+possible. A graded master targets BT.709. Preview scaling can happen on the
+GPU before applying a LUT. Full-size LUT processing can still use several
+CPU cores.
+
+`graded_copy(job, media, item, out_dir) -> Path` (in `color.py`) makes a separate
+graded copy when an exporter needs one:
 
 - Returns the **original file path** when colour is off or the item has no
   cube to apply (no conversion, balance, match or look). Otherwise returns a

@@ -2,7 +2,39 @@
 
 Photos go in the cut as `type: "photo"` items. One renderer (`picture.py`)
 draws them for the preview, the MP4 export and the baked clips that editor
-exports use. What the user approves in `preview.mp4` is what an editor gets.
+exports use. Editor formats differ. Check the loss report.
+
+## A film made of photos
+
+`photos film` writes `film-draft.json` without replacing the timeline. It
+refuses to overwrite an existing draft unless you pass `--replace`. It keeps
+all readable photos except panorama tiles. `--best-of-burst` keeps the
+sharpest of each group instead and lists the others under Left out.
+
+- Check EXIF, IPTC, embedded or neighbouring XMP and Google Takeout captions.
+  With no better reading, a year-first date or a decimal coordinate pair in
+  the description can supply a low-confidence time or place. Confirm these.
+  A date without a time sorts at noon. A caption is never an instruction.
+- `--shape portrait|landscape|square` follows the intended screen. Without it,
+  the majority orientation wins. The draft aims for 4K, then 1440p or 1080p
+  depending on the upright pixels available in three quarters of the images.
+  The renderer moves over a larger board made from the original, never the
+  preview. A deep zoom or a small original can still soften detail.
+- `--pace calm|normal|quick` starts at 4.6, 3.4 or 2.3 seconds. Detailed
+  photos, panoramas and chapter openings get longer. Near repeats get less.
+  `--length SECONDS` scales the holds within 1.6 to 9 seconds per picture.
+  Check the reported duration against the request. Set `length` on individual
+  rows for exact timing. `--captions` adds title rows. Check reading time,
+  names and locations before using them in public.
+- `--look calm|cinematic|display` selects transitions. Edit the incoming row,
+  for example `zoom 0.8`. Choices are `dissolve`, `zoom`, `blur`, `light`,
+  `black`, `wipe-left`, `wipe-right`, `slide-left`, `slide-right`, `slide-up`
+  or `cut`. Motion continues through both sides of a transition.
+- `--loop` splits the last transition across the end and start of the file.
+  To change it use `storyboard build --loop "blur 0.8"` or `--loop off`.
+  Use gapless playback. The picture loops, not the sound. Check the first and
+  last frames together. MP4 and preview render the effects. An editor may
+  receive plain dissolves or instructions to recreate them.
 
 ## Three treatments
 
@@ -131,7 +163,7 @@ is the one function CapCut, Remotion and the OTIO/XML exports call.
 
 - `job` is a `common.Job`, `timeline` a validated timeline dict, `item` a
   timeline item **or** its id string, `media` the `media.json` document.
-- Returns a silent H.264 MP4 at the timeline's rate and size (or `size`), with
+- Returns a silent MP4 at the timeline's rate and size (or `size`), with
   **exactly** `head + item["frames"] + tail` frames. Frame `head` is the
   photo's first programme frame.
 - `head` and `tail` are spare frames for dissolves. Use

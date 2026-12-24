@@ -3,6 +3,40 @@
 Read this before writing `draft.json` and before answering a request that
 changes the story.
 
+## Visual review before the draft
+
+`analyze` writes `analysis.json` and `analysis.md`. `chapters` groups files by
+capture time and place. For each video, check the shake estimate, flags,
+median frame difference, possible speech share and unflagged ranges of at
+least two seconds. A static camera may be filming a crucial moment. A night
+scene may look like a covered lens. For photos, compare sharpness only within
+a burst. `detail` measures edges, not importance.
+
+Open every sheet. Record what you saw in `JOB/notes.json`, for example:
+
+```json
+{
+  "files": {
+    "m001": {"kind":"wide", "what":"A boat rounds the pier", "use":[{"in":"4.5", "out":"9", "why":"Reveals the port"}]},
+    "m002": {"kind":"detail", "what":"A hand on the mooring rope"},
+    "m003": {"skip":"Duplicate of m002 with the hand cut off"}
+  },
+  "story":"Follow the boat into port, then cut to the rope pulling tight.",
+  "missing":[{"scene":"Arrival", "what":"View from the quay", "why":"Show who is waiting", "search":"quay crowd wide daylight", "where":"Local folder, then Pexels"}]
+}
+```
+
+Run `analyze --notes JOB/notes.json`. You can add notes in batches. A file's
+new note replaces its old one. Supply the complete `missing` list when you
+change it. Use `[]` if nothing is missing. No note authorizes a search.
+Never put identifying details, exact positions or file paths in search terms.
+
+Use `story` and `use` as the basis of the draft below. Check cuts against the
+actual frames and speech. `storyboard build` includes the ideas once the
+review is complete. Set `broll_ideas` in the draft to override them. Scene
+strips show source pictures, not final titles, crops or grading. Missing or
+offline media can leave a gap in a strip. Check each label against its row.
+
 ## Choosing
 
 1. Read every sheet in capture order. Note what happens, not what is visible:

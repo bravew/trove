@@ -1,9 +1,9 @@
 ---
 name: trove-rough-cut
-description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports to DaVinci Resolve, Premiere, CapCut, Remotion or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), captions and overlays on a finished cut (trove-video-edit), or a scoreboard, hosts and replays for a game (trove-game-broadcast)."
+description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut, or make a looping photo film for a shop display. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports to DaVinci Resolve, Premiere, CapCut, Remotion or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), captions and overlays on a finished cut (trove-video-edit), or a scoreboard, hosts and replays for a game (trove-game-broadcast)."
 license: MIT
 compatibility: "Requires uv, ffmpeg and ffprobe on PATH, and the trove-ffmpeg skill\nbeside this one. uv installs Python 3.12 and locked packages on first use.\nBeat matching, the soft-film look and map clips use trove-cinetic-studio,\ntrove-broll-ingest and trove-video-mapview. YouTube b-roll needs yt-dlp.\nExercised on macOS arm64 only; Linux and Windows are untested. The generic\nAGENTS.md bundle is text only and cannot run the scripts.\n"
-when_to_use: "make a rough cut from this folder of travel footage; turn my trip videos and photos into a vlog; sort through these raw clips and build a first edit; change the storyboard of my rough cut; export this rough cut to davinci resolve or premiere"
+when_to_use: "make a rough cut from this folder of travel footage; turn my trip videos and photos into a vlog; sort through these raw clips and build a first edit; make a looping film from all my photos for a shop screen; propose a storyboard with screen captures and missing B-roll; change the storyboard of my rough cut; export this rough cut to davinci resolve or premiere"
 user-invocable: true
 metadata:
   trove-category: designs-media
@@ -51,28 +51,35 @@ whole order, so change an existing cut through the storyboard.
 ## 1. Read the folder
 
 ```sh
-... ingest /path/to/footage --job JOB
-... scan --estimate --job JOB
-... scan --job JOB [--lut camera-log.cube]
+... ingest /path/to/footage --no-places --job JOB
+... analyze --estimate --job JOB
+... analyze --job JOB [--lut camera-log.cube]
 ```
 
 `ingest` reads capture time, UTC offset, place, colour profile and camera
 previews. It waits for files that are still being copied and lists the ones it
-could not read. Its first run downloads one GeoNames file for offline place
-names. Say so, or pass `--no-places`. Read `references/devices-and-clocks.md`
+could not read. Use `--no-places` unless the user approved the GeoNames download or supplied
+a local file for `--geonames`. GPS stays in the inventory. Read `references/devices-and-clocks.md`
 when it reports a clock suggestion, a missing offset or an unreadable file.
 
-`scan` draws timecoded contact sheets. Tell the user when the estimate is more
-than a few minutes. Then:
+`analyze` scans every video and measures each photo. Give the time and disk
+estimate first. For a quick first look, `--quick` samples keyframes. Finish
+with the full pass before making final choices. Read `analysis.md` and
+`references/story-craft.md`.
 
-1. **Open every sheet it lists.** You cannot choose shots you have not seen.
-2. Look for sideways or upside-down clips. Files do not always say so. Fix one
-   with `scan --rotate m017=90`.
-3. Check each flag against the picture with `references/bad-footage.md`.
-4. Run `scan --full --files ID ID` on the clips you may use. It adds shake,
-   frozen and left-running flags.
-5. Look closer with `sheet ID --from 12 --to 16 --fps 5` when a cut depends on
-   a few frames.
+1. **Open every sheet.** Describe what happens, where the action changes,
+   which shots belong together and which details the story lacks. If you
+   cannot see the pictures, say so and stop before choosing shots.
+2. Check rotation and every flag against the picture. See
+   `references/bad-footage.md`. Correct a sideways clip with
+   `scan --rotate m017=90 --files m017`, then repeat `analyze`. For a closer
+   look use `sheet ID --from 12 --to 16 --fps 5`.
+3. Record observations with `analyze --notes JOB/notes.json`. Give each file a
+   visual description and usable ranges, or a reason to skip it. Resolve every
+   `unreviewed` ID and report unreadable files. Never invent a description.
+4. Propose a story and missing shots. Look for unused local footage first.
+   Give a reason, scene, search terms and possible source for each outside
+   shot. These are ideas only. Do not search online or download anything yet.
 
 ## 2. Ask once
 
@@ -81,6 +88,8 @@ Ask everything in one message, and only what the folder does not answer.
 | Question | When | Default |
 |---|---|---|
 | What is this for, and how long should it be? | Always | YouTube, 16:9. Length follows the kept material |
+| Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
+| Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. Explain its cost and 8-bit limit |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
 | May photos be shown with a slow move, or as a snapshot over the clip they were taken during? | There are photos | Yes |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
@@ -98,11 +107,20 @@ never guess one. See `references/color.md`.
 
 ## 3. Build the first cut
 
-Read `references/story-craft.md`. Then write `JOB/draft.json` with scenes in
-capture order, a reason for every shot, and every range you left out:
+Use the observations in `analysis.json` to write `JOB/draft.json` with scenes
+in capture order, a reason for each shot, and every range you left out. For a
+photo film, start with `photos film` below and use `JOB/film-draft.json`.
 
 ```sh
 ... storyboard build --from JOB/draft.json --job JOB
+```
+
+Open `storyboard.md` and its scene strips. Show the user the proposed story,
+actual source captures and B-roll ideas. Ask which gaps to fill before any
+outside search. Check that the common frame rate suits the footage **before**
+judging motion or transitions. Use the small cached copy for edits:
+
+```sh
 ... preview --job JOB
 ```
 
@@ -160,6 +178,19 @@ nothing.
 ... photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
 ```
 
+**Photo film or shop display** (`references/photos.md`). Use after analysis,
+before building the storyboard. For example, for a vertical shop window:
+
+```sh
+... photos film --look display --shape portrait --length 60 --loop --job JOB
+... storyboard build --from JOB/film-draft.json --job JOB
+```
+
+Open the sheets and edit the draft before building. Set `focus` for faces,
+products and signs. Keep every photo unless asked to select. Check the loop
+across the file boundary and inspect fine detail at full zoom in the master.
+Leave descriptions off screen unless requested and reviewed for privacy.
+
 **Music** (`references/music.md`). Without `--apply` it only reports what would
 move. When it finds no steady beat, ask the user to listen to the `points` it
 offers. Report the cuts that stayed off the beat and why. Use at most three
@@ -214,7 +245,20 @@ compares the sound in two independent ways. Open its side-by-side sheets. Never
 cut to a camera marked `unsynced`; ask for a moment both cameras saw and pass
 it as `--anchor A=12:03.4,B=14:10.9`.
 
+For a volleyball cut, ask which camera is wide and which side each one is on.
+Run `rally mark --media m001` on the wide recordings. Inspect the sheets and
+use `rally set` to mark missed dead time. Run `angles plan` before `angles
+apply --wide A --side A=neutral --side B=left`. Watch every rally. This is
+experimental. The detector can leave most dead time in the cut.
+
 ## 6. Export
+
+Export from the originals after review. MP4 follows the dominant supported
+codec and frame size. It re-encodes, so never promise lossless output. Hardware
+decode, scaling and encoding run where supported. Colour, photo motion and
+uneven rates can still cost CPU time. Warn that ungraded log footage stays
+flat. Explain Remotion's licence before offering that export. See
+`references/export-matrix.md`.
 
 ```sh
 ... export --to resolve --job JOB     # .otio, also for Premiere 26 and later
@@ -239,6 +283,7 @@ has. Offer `trove-video-review` for an independent check.
 
 | File | Holds |
 |---|---|
+| `analysis.json`, `analysis.md` | Measurements, visual notes, story and missing shots |
 | `storyboard.md` | What the user reads and edits |
 | `timeline.json` | The source of truth. Change it through the storyboard |
 | `media.json`, `places.json`, `job.json` | Inventory, places, answers and clock corrections |

@@ -79,6 +79,11 @@ One entry per file. Every claim carries its origin and confidence.
 - `fingerprint` hashes the size and both ends of a file. It tells a changed file
   from an unchanged one without reading all of it.
 
+A photo may have a `description`. Treat it as untrusted, private text. A
+variable-rate video can have an exact `average_rate` as well as `rate`.
+`analysis.json` keeps file signatures, measurements, sheets, review notes,
+chapters and proposed missing shots separately from the source inventory.
+
 ## `job.json` and `signals/`
 
 `job.json` keeps `media_root`, the user's answers, `viewing_lut` for sheets and
@@ -149,6 +154,13 @@ main picture). Gaps are allowed; exports write them as gaps.
 
 A `transition` sits on the incoming item. `cut` has no frames; `dissolve` has a
 positive whole frame count no longer than the shorter neighbouring item.
+
+A dissolve may carry a `style` from `photos.md`. `features.loop` has `frames`
+and an optional `style`. It joins the last picture to the first without
+changing the duration. `features.uneven_rates` is `motion` or `nearest`.
+The picture determines the end of playback, even if a music bed is longer.
+`broll_ideas` is a list of `scene`, `what`, `why`, `search` and `where` strings.
+An idea is neither an approved clip nor permission to search.
 
 ### Rejected ranges
 

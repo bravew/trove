@@ -19,6 +19,25 @@ cube goes on which clip.
 A baked photo is a clip that looks like the preview, with spare frames for its
 dissolves. A plain photo that already has the shape of the frame stays a photo.
 
+## Review copy and master
+
+Use `preview` for changes. It caches segments and limits the long side to
+1280 pixels. `export --to mp4` goes back to the originals. It uses the most
+common frame size by time, the dominant H.264 or HEVC codec, and 10-bit when
+needed and supported. Unknown codecs and 10-bit H.264 use HEVC. The encoder
+aims above the source bitrate per pixel when that rate is known. Actual
+bitrate varies. This is a new encode, not stream copy. Check the loss report
+for changes to bit depth, HDR, chroma or transfer. Use original-linked exports
+when the source bitstream must remain intact.
+
+Before compositing, the renderer converts every shot to one constant rate.
+The default minimizes time with uneven cadence. Integer ratios drop or repeat
+frames. Other conversions can use motion interpolation. It can distort fast
+movement, runs on the CPU and uses 8-bit precision for that shot. Compare the
+result with `storyboard build --uneven-rates nearest` if speed, precision or
+artifacts matter. Resolve and Premiere conform the linked originals themselves.
+They receive standard dissolves rather than styled transitions or a loop.
+
 ## DaVinci Resolve and Premiere
 
 Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose

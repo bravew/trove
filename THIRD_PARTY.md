@@ -326,6 +326,15 @@ FFmpeg and the optional yt-dlp (Unlicense) are the user's own installations.
 Package licenses do not grant rights to the user's footage, music, stock clips
 or map imagery.
 
+The optional Remotion project installs its own dependencies. See the
+[Remotion License](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)
+before rendering. Individuals, nonprofits and for-profit teams of up to three
+people can use the free terms. Larger companies need a Company License beyond
+evaluation. The template uses React and React DOM 19.2.3 under MIT and
+TypeScript 5.9.3 under Apache-2.0. Dependencies include Mediabunny under
+MPL-2.0 and caniuse-lite under CC BY 4.0. Remotion can download a headless
+Chromium browser. None of these packages are vendored in Trove.
+
 ## Gemini DemoLab
 
 Two skills are vendored from
