@@ -11,7 +11,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 
 from fixture_builder import _clip
-from roughcut import cli, decode, photos, picture, preview
+from roughcut import cli, decode, photos, picture, preview, transitions
 from roughcut.common import Job, RoughCutError, read_json, write_json
 from roughcut.export_otio import readback
 from roughcut.metadata import _register_heif
@@ -75,7 +75,7 @@ def banded_portrait() -> Image.Image:
 
 def rgb_of(frame: np.ndarray, size=SIZE) -> np.ndarray:
     width, height = size
-    y, u, v = (p.astype(np.float32) for p in photos._planes(frame, size))
+    y, u, v = (p.astype(np.float32) for p in transitions.planes(frame, size))
     u, v = (np.repeat(np.repeat(p, 2, 0), 2, 1) - 128 for p in (u, v))
     y = (y - 16) / 219
     r, b = y + 1.5748 * v / 224, y + 1.8556 * u / 224

@@ -194,7 +194,7 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         for number, ((item, at, frames), picture) in enumerate(zip(pieces, pictures), 1):
             entry = row(number, "clips", item, at, frames)
             fade = ((item or {}).get("transition") or {})
-            entry["join"] = f"add a dissolve of {fade['frames']} frames" if fade.get("kind") == "dissolve" and fade.get("frames") else "cut"
+            entry["join"] = f"add a {fade.get('style') or 'dissolve'} of {fade['frames']} frames" if fade.get("kind") == "dissolve" and fade.get("frames") else "cut"
             target = out_dir / entry["file"]
             if sound is None:
                 shutil.copyfile(picture, target)
@@ -253,7 +253,9 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     lost = [{"kind": "draft", "detail": f"no CapCut project was written: {build} is not on the list of builds known to open one safely"}]
     fades = [r["item"] for r in clips if r["join"] != "cut"]
     if fades:
-        lost.append({"kind": "dissolve", "detail": f"add the dissolves by hand before {', '.join(fades)}; the clips have no spare frames, so CapCut may shorten the cut"})
+        lost.append({"kind": "dissolve", "detail": f"add the transitions by hand before {', '.join(fades)}; the clips have no spare frames, so CapCut may shorten the cut"})
+    if (timeline.get("features") or {}).get("loop"):
+        lost.append({"kind": "loop", "detail": "the last picture turns into the first only in guide.mp4 and the MP4 export"})
     if "music.wav" in beds and sound is not None:
         lost.append({"kind": "ducking", "detail": "the music is at full level; turn it down under speech in CapCut, as guide.mp4 does"})
     if programme_titles(timeline):

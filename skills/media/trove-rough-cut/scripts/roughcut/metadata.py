@@ -15,6 +15,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Optional
 
+from . import descriptions
 from .common import RoughCutError, fraction_from_float, parse_rate, utc_now
 
 VIDEO_EXTENSIONS = {
@@ -547,14 +548,15 @@ def probe_photo(path: Path) -> dict:
             width, height = image.size
             exif = image.getexif()
             icc = image.info.get("icc_profile")
+            tags = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif.items()}
+            exif_ifd = {}
+            try:
+                exif_ifd = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif.get_ifd(0x8769).items()}
+            except Exception:
+                pass
+            description = descriptions.from_photo(image, tags, exif_ifd)
     except Exception as exc:
         raise RoughCutError(f"Pillow could not read the image: {exc}") from exc
-    tags = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif.items()}
-    exif_ifd = {}
-    try:
-        exif_ifd = {ExifTags.TAGS.get(key, str(key)): value for key, value in exif.get_ifd(0x8769).items()}
-    except Exception:
-        pass
     gps_ifd = {}
     try:
         gps_ifd = {ExifTags.GPSTAGS.get(key, str(key)): value for key, value in exif.get_ifd(0x8825).items()}
@@ -587,6 +589,19 @@ def probe_photo(path: Path) -> dict:
                 source = "exif+gps_time"
     captured = interpret_capture(None, filename_datetime(path.name), metadata_local, metadata_offset, source=source)
     gps = gps_from_exif(gps_ifd, exif_ifd, captured)
+    # Apps that strip a photo's own data often write it beside the file or in the caption.
+    beside = descriptions.google_sidecar(path)
+    description = description or beside.get("text") or descriptions.xmp_sidecar(path)
+    if metadata_local is None and beside.get("utc"):
+        captured = interpret_capture(beside["utc"], filename_datetime(path.name), source="google-json")
+    elif captured["source"] == "none" and descriptions.written_time(description):
+        captured = interpret_capture(None, None, descriptions.written_time(description), source="description")
+    if gps is None:
+        for position, origin, trust in ((beside.get("position"), "exif.google-json", "medium"),
+                                        (descriptions.written_position(description), "description", "low")):
+            if position:
+                gps = {"lat": position[0], "lng": position[1], "source": origin, "confidence": trust}
+                break
     void_gps = bool(gps_ifd) and gps is None
     make = str(tags.get("Make") or "").strip("\x00 ")
     model = str(tags.get("Model") or "").strip("\x00 ")
@@ -601,6 +616,7 @@ def probe_photo(path: Path) -> dict:
         "captured": captured,
         "gps": gps,
         "void_gps": void_gps,
+        "description": description,
         "hints": {k: v for k, v in {"Make": make, "Model": model}.items() if v},
         "raw": {
             "exif": _clean_exif(tags),

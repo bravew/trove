@@ -31,8 +31,9 @@ from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
 from .timeline import main_track, visible_tracks
+from .transitions import blend
 
-RENDERER = 2  # raise it when the same input would give a different picture
+RENDERER = 3  # raise it when the same input would give a different picture
 WORKERS = 3
 
 
@@ -46,6 +47,10 @@ class Segment:
     b: Optional[str] = None
     fade_start: int = 0
     fade_frames: int = 0
+    style: Optional[str] = None  # see transitions.py
+    # In a loop, the last shot is seen again at the start and the first at the end.
+    shift_a: int = 0
+    shift_b: int = 0
     texts: tuple[str, ...] = ()
 
     @property
@@ -69,11 +74,47 @@ def _track_spans(track: dict, *, base: bool) -> tuple[list[tuple], list[tuple]]:
             before = length // 2
             last = pictures[-1]
             pictures[-1] = (last[0], start - before, *last[2:])
-            pictures.append((start - before, start - before + length, previous["id"], item["id"], start - before, length))
+            pictures.append((start - before, start - before + length, previous["id"], item["id"], start - before, length,
+                             transition.get("style"), 0, 0))
             start = start - before + length
-        pictures.append((start, end, item["id"], None, 0, 0))
+        pictures.append((start, end, item["id"], None, 0, 0, None, 0, 0))
         previous = item
     return [span for span in pictures if span[1] > span[0]], texts
+
+
+def _closed(pictures: list[tuple], loop: dict) -> list[tuple]:
+    """The spans of a film whose last picture turns into its first, half at each end."""
+    end, length = pictures[-1][1], loop["frames"]
+    before = length // 2
+    after = length - before
+    first, last = pictures[0][2], pictures[-1][2]
+    opened = [(max(after, span[0]), *span[1:]) if span[0] < after else span for span in pictures]
+    opened = [(span[0], min(end - before, span[1]), *span[2:]) if span[1] > end - before else span for span in opened]
+    return [
+        (0, after, last, first, -before, length, loop.get("style"), end, 0),
+        *(span for span in opened if span[1] > span[0]),
+        (end - before, end, last, first, end - before, length, loop.get("style"), 0, -end),
+    ]
+
+
+def reach(timeline: dict) -> dict[str, tuple[int, int]]:
+    """Frames each item is seen before and after its own range, because of a dissolve or the loop."""
+    found: dict[str, list[int]] = {}
+    for track in visible_tracks(timeline, "video"):
+        previous = None
+        for item in track.get("items", []):
+            transition = item.get("transition") or {}
+            length = transition.get("frames", 0) if transition.get("kind") == "dissolve" else 0
+            found[item["id"]] = [0, 0]
+            if length and previous and previous["at"] + previous["frames"] == item["at"]:
+                found[item["id"]][0] = length // 2
+                found[previous["id"]][1] = length - length // 2
+            previous = item
+    loop, main = (timeline.get("features") or {}).get("loop"), main_track(timeline)["items"]
+    if loop and main:
+        found[main[0]["id"]][0] = loop["frames"] // 2
+        found[main[-1]["id"]][1] = loop["frames"] - loop["frames"] // 2
+    return {key: (head, tail) for key, (head, tail) in found.items()}
 
 
 def flatten(timeline: dict, first: int = 0, last: Optional[int] = None) -> list[Segment]:
@@ -87,6 +128,9 @@ def flatten(timeline: dict, first: int = 0, last: Optional[int] = None) -> list[
     text_spans: list[tuple] = []
     for track in visible_tracks(timeline, "video"):
         pictures, texts = _track_spans(track, base=track is base)
+        loop = (timeline.get("features") or {}).get("loop") if track is base else None
+        if loop and pictures:
+            pictures = _closed(pictures, loop)
         layers.append(pictures)
         text_spans += texts
     end = max([span[1] for layer in layers for span in layer] + [span[1] for span in text_spans] + [0])
@@ -99,9 +143,10 @@ def flatten(timeline: dict, first: int = 0, last: Optional[int] = None) -> list[
     for start, stop in zip(ordered, ordered[1:]):
         shown = next((s for layer in reversed(layers) for s in layer if s[0] <= start < s[1]), None)
         texts = tuple(s[2] for s in text_spans if s[0] <= start < s[1])
-        what = (shown[2], shown[3], shown[4], shown[5], texts) if shown else (None, None, 0, 0, texts)
+        what = (*shown[2:], texts) if shown else (None, None, 0, 0, None, 0, 0, texts)
         previous = segments[-1] if segments else None
-        if previous and (previous.a, previous.b, previous.fade_start, previous.fade_frames, previous.texts) == what:
+        if previous and (previous.a, previous.b, previous.fade_start, previous.fade_frames, previous.style,
+                         previous.shift_a, previous.shift_b, previous.texts) == what:
             segments[-1] = Segment(previous.start, previous.frames + stop - start, *what)
         else:
             segments.append(Segment(start, stop - start, *what))
@@ -124,6 +169,14 @@ def rgb_to_yuv(image: Image.Image, space: Space = SDR) -> np.ndarray:
     In an HDR film, white in a photo or a title becomes HDR reference white,
     the level that ordinary subjects have in HDR footage.
     """
+    y, u, v = _to_planes(image, space)
+    steps, kind = frame_values(space)
+    planes = [plane.ravel() for plane in (y, u, v)]
+    return (np.concatenate(planes) * steps).round().clip(0, 256 * steps - 1).astype(kind)
+
+
+def _to_planes(image: Image.Image, space: Space) -> list[np.ndarray]:
+    """Brightness and half-size colour planes as exact numbers on the 8-bit scale."""
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32) / 255
     kr, kb = 0.2126, 0.0722
     if space.hdr:
@@ -138,14 +191,7 @@ def rgb_to_yuv(image: Image.Image, space: Space = SDR) -> np.ndarray:
         return plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))
 
     u, v = half((b - y) / (2 - 2 * kb)), half((r - y) / (2 - 2 * kr))
-    planes = [(16 + 219 * y).ravel(), (128 + 224 * u).ravel(), (128 + 224 * v).ravel()]
-    steps, kind = frame_values(space)
-    return (np.concatenate(planes) * steps).round().clip(0, 256 * steps - 1).astype(kind)
-
-
-def mix(a: np.ndarray, b: np.ndarray, weight: float) -> np.ndarray:
-    share = round(weight * 256)
-    return ((a.astype(np.uint32) * (256 - share) + b.astype(np.uint32) * share + 128) >> 8).astype(a.dtype)
+    return [16 + 219 * y, 128 + 224 * u, 128 + 224 * v]
 
 
 def load_photo(path: Path, rotate: int = 0, *, use_profile: bool = True) -> Image.Image:
@@ -170,7 +216,7 @@ def load_photo(path: Path, rotate: int = 0, *, use_profile: bool = True) -> Imag
     return picture.rotate(-rotate, expand=True) if rotate else picture
 
 
-PHOTO_RENDERER = 3  # like RENDERER, for photos only
+PHOTO_RENDERER = 5  # like RENDERER, for photos only
 # A photo keeps at least this share of itself when it fills the frame.
 FILL_SHARE = 0.72
 MOVE_ZOOM = 1.12
@@ -206,7 +252,7 @@ def photo_board(photo: Image.Image, size: tuple[int, int], margin: float = 1.0, 
     whole photo stays the size of the frame (times ``inset``), so the move
     never cuts its edges off.
     """
-    board_size = round(size[0] * margin), round(size[1] * margin)
+    board_size = tuple(2 * round(side * margin / 2) for side in size)
     if fills_frame(photo.size, size):
         centering = [start / (1 - share) if share < 1 else 0.5 for start, share in _fill_window(photo.size, size, focus)]
         return ImageOps.fit(photo, board_size, Image.Resampling.LANCZOS, centering=tuple(centering))
@@ -228,13 +274,19 @@ def focus_zoom(photo: tuple[int, int], size: tuple[int, int], focus) -> float:
     return min(FOCUS_ZOOM, max(MOVE_ZOOM, needed))
 
 
-def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoom: float = MOVE_ZOOM) -> tuple[float, float, float, float]:
+def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoom: float = MOVE_ZOOM,
+             *, glide: bool = False) -> tuple[float, float, float, float]:
     """The part of the board in view.  ``progress`` runs from 0 to 1 with a soft start and stop.
+
+    With ``glide`` the picture is already moving when a transition brings it in
+    and still moving when the next one takes it away.
 
     With a ``point``, a push-in ends on it, a push-out starts on it and a pan
     stops there.
     """
     eased = progress * progress * (3 - 2 * progress)
+    if glide:
+        eased = 0.7 * progress + 0.3 * eased
     full, x, y = zoom, 0.5, 0.5  # x and y are the middle of the view
     low, high = 0.5 / full, 1 - 0.5 / full
     target = [min(high, max(low, at)) for at in point or (0.5, 0.5)]
@@ -258,7 +310,9 @@ def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoo
     return max(0.0, left), max(0.0, top), min(float(board[0]), left + width), min(float(board[1]), top + height)
 
 
-def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: int, count: int, space: Space = SDR) -> Iterator[np.ndarray]:
+def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: int, count: int, space: Space = SDR,
+                 seen: tuple[int, int] = (0, 0)) -> Iterator[np.ndarray]:
+    """``seen`` is how long a transition shows the photo before and after its own range; the move covers that too."""
     move = item.get("move") or "none"
     focus = item.get("focus")
     if move == "none":
@@ -271,10 +325,17 @@ def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: i
     inset = 2 - zoom if move.startswith("pan") else 1.0
     board = photo_board(photo, size, zoom, focus, inset)
     point = board_point(photo.size, size, focus, zoom, inset) if focus else None
-    last = max(1, item["frames"] - 1)
-    for index in range(first, first + count):
-        box = move_box(move, min(1.0, max(0.0, index / last)), board.size, point, zoom)
-        yield rgb_to_yuv(board.resize(size, Image.Resampling.BICUBIC, box=box), space)
+    head, tail = seen
+    last = max(1, item["frames"] + head + tail - 1)
+    steps, kind = frame_values(space)
+    # The board is converted once and only then moved, in exact numbers.
+    planes = [Image.fromarray(plane * steps) for plane in _to_planes(board, space)]
+    for index in range(first + head, first + head + count):
+        box = move_box(move, min(1.0, max(0.0, index / last)), board.size, point, zoom, glide=bool(head or tail))
+        parts = [np.asarray(plane.resize(size if n == 0 else (size[0] // 2, size[1] // 2), Image.Resampling.BICUBIC,
+                                         box=box if n == 0 else tuple(edge / 2 for edge in box))).ravel()
+                 for n, plane in enumerate(planes)]
+        yield np.concatenate(parts).round().clip(0, 256 * steps - 1).astype(kind)
 
 
 def snapshot_backgrounds(timeline: dict) -> dict[str, tuple[str, int]]:
@@ -366,6 +427,7 @@ class Canvas:
     photo_grade: Optional[object] = None  # (item, entry, path) -> graded picture; set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
     beneath: dict[str, tuple[str, int]] = field(default_factory=dict)  # see snapshot_backgrounds
+    seen: dict[str, tuple[int, int]] = field(default_factory=dict)  # see reach
     space: Space = SDR
     film: bool = False  # a finished film, not a preview: footage keeps its own colours and the finest scaler
     uneven: str = "motion"  # how a clip whose rate does not divide evenly is converted
@@ -566,7 +628,7 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
                 frames.close()
             yield from snapshot_frames(photo, under, canvas.size, item, first, count, canvas.rate, canvas.space)
             return
-        yield from photo_frames(photo, canvas.size, item, first, count, canvas.space)
+        yield from photo_frames(photo, canvas.size, item, first, count, canvas.space, canvas.seen.get(item_id, (0, 0)))
         return
     source = canvas.source(entry)
     options, chain = clip_chain(canvas, item, entry, source, first)
@@ -609,14 +671,15 @@ def _encode(canvas: Canvas, frames: Iterator[np.ndarray], out: Path) -> None:
 
 
 def _composite(canvas: Canvas, segment: Segment) -> Iterator[np.ndarray]:
-    shown = item_frames(canvas, segment.a, segment.start, segment.frames)
+    shown = item_frames(canvas, segment.a, segment.start + segment.shift_a, segment.frames)
     if segment.b is not None:
-        incoming = item_frames(canvas, segment.b, segment.start, segment.frames)
+        incoming = item_frames(canvas, segment.b, segment.start + segment.shift_b, segment.frames)
         offset = segment.start - segment.fade_start
+        white = float(rgb_to_yuv(Image.new("RGB", (2, 2), "white"), canvas.space)[0])
 
         def blended(a_frames, b_frames):
             for index, (a, b) in enumerate(zip(a_frames, b_frames)):
-                yield mix(a, b, (offset + index + 0.5) / segment.fade_frames)
+                yield blend(segment.style, a, b, (offset + index + 0.5) / segment.fade_frames, canvas.size, white)
 
         shown = blended(shown, incoming)
     if not segment.texts:
@@ -641,16 +704,17 @@ def frame_count(path: Path) -> int:
 def _key(canvas: Canvas, segment: Segment) -> str:
     """Everything that decides the picture.  A moved but unchanged shot keeps its key."""
     parts: list = [RENDERER, segment.frames, canvas.size, str(canvas.rate), canvas.encoder, canvas.space.depth, canvas.space.transfer]
-    for item_id in (segment.a, segment.b):
+    for item_id, shift in ((segment.a, segment.shift_a), (segment.b, segment.shift_b)):
         if item_id is None:
             parts.append(None)
             continue
         item = canvas.items[item_id]
         part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
-        part["first"] = segment.start - item["at"]
+        part["first"] = segment.start + shift - item["at"]
         if item["type"] == "photo":
             part["length"] = item["frames"]
             part["photo_renderer"] = PHOTO_RENDERER
+            part["seen"] = canvas.seen.get(item_id, (0, 0))
             if item.get("treatment") == "snapshot" and item_id in canvas.beneath:
                 other, frame = canvas.beneath[item_id]
                 part["beneath"] = _key(canvas, Segment(frame, 1, other))
@@ -665,7 +729,7 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             elif canvas.grade is not None and canvas.photo_grade is not None:
                 part["look"] = canvas.grade.key(item, entry)
         parts.append(part)
-    parts.append([segment.start - segment.fade_start, segment.fade_frames] if segment.b else None)
+    parts.append([segment.start - segment.fade_start, segment.fade_frames, segment.style] if segment.b else None)
     parts.append([canvas.items[i]["text"] for i in segment.texts])
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
@@ -716,12 +780,14 @@ def held_frames(canvas: Canvas, segments: list[Segment]) -> list[str]:
     """Places where a file has too little picture, so a frame stands still."""
     notes = []
     for segment in segments:
-        for item_id in filter(None, (segment.a, segment.b)):
+        for item_id, shift in ((segment.a, segment.shift_a), (segment.b, segment.shift_b)):
+            if item_id is None:
+                continue
             item = canvas.items[item_id]
             if item["type"] not in ("clip", "broll", "map"):
                 continue
             entry = canvas.media[item["media"]]
-            start = parse_fraction(item["in"]) + frames_to_seconds(segment.start - item["at"], canvas.rate)
+            start = parse_fraction(item["in"]) + frames_to_seconds(segment.start + shift - item["at"], canvas.rate)
             end = start + frames_to_seconds(segment.frames, canvas.rate)
             short = max(-start, end - parse_fraction(entry["duration"]))
             if short > Fraction(3, 2) / canvas.rate:

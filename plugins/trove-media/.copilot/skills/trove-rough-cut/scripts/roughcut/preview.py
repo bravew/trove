@@ -17,7 +17,7 @@ import numpy as np
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .formats import Delivery, Space, film_format, rate_report
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all, snapshot_backgrounds
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, snapshot_backgrounds
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
 from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
@@ -164,7 +164,7 @@ def check_joins(canvas: Canvas, video: Path, segments: list[Segment], first: int
         cells(strip, [at - 2, at - 1, at, at + 1], problems[0][0] if problems else None)
         strips.append((at, strip))
     for segment in dissolves:
-        strip = Strip(clock_label(float(frames_to_seconds(segment.start, rate))), f"{segment.a} dissolves to {segment.b}")
+        strip = Strip(clock_label(float(frames_to_seconds(segment.start, rate))), f"{segment.a} to {segment.b}, {segment.style or 'dissolve'}")
         cells(strip, [segment.start - 1, segment.start + segment.frames // 2, segment.end], None)
         strips.append((segment.start, strip))
     for segment in segments[1:-1]:
@@ -199,7 +199,7 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool,
                 space: Space = Space(), film: bool = False) -> Canvas:
     canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
-                    beneath=snapshot_backgrounds(timeline), space=space, film=film,
+                    beneath=snapshot_backgrounds(timeline), seen=reach(timeline), space=space, film=film,
                     uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"))
     from .color import attach_grade
 

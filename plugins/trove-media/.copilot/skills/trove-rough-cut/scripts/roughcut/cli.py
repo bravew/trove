@@ -184,6 +184,12 @@ def cmd_ingest(args: argparse.Namespace) -> dict:
     return ingest_folder(args)
 
 
+def cmd_analyze(args: argparse.Namespace) -> dict:
+    from .analysis import run_analyze
+
+    return run_analyze(args)
+
+
 def cmd_scan(args: argparse.Namespace) -> dict:
     from .scan import run_scan
 
@@ -280,6 +286,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-places", action="store_true", help="skip place naming")
     p.add_argument("--geonames", help="path to a downloaded GeoNames cities file")
 
+    p = add("analyze", cmd_analyze, "review all the footage and record visual observations")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--estimate", action="store_true", help="estimate time and disk space without scanning")
+    mode.add_argument("--notes", metavar="FILE", help="merge visual notes and proposed B-roll into the analysis")
+    p.add_argument("--quick", action="store_true", help="sample video keyframes instead of the full pass")
+    p.add_argument("--lut", help="LUT for viewing log clips on sheets")
+
     p = add("scan", cmd_scan, "keyframe pass, or full pass for chosen files")
     p.add_argument("--full", action="store_true", help="full decode pass on files that may be used")
     p.add_argument("--files", nargs="*", help="media ids for the full pass")
@@ -324,6 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefer", choices=["length", "out"], help="which one wins when Length and Out disagree")
     p.add_argument("--uneven-rates", choices=["motion", "nearest"], dest="uneven_rates",
                    help="how clips whose frame rate does not divide evenly are converted (default motion)")
+    p.add_argument("--loop", metavar="TRANSITION", help="turn the last picture into the first, such as 'dissolve 0.8', or 'off' (build)")
     p.add_argument("--keep", choices=["storyboard", "timeline"], help="settle a conflict; the other side is backed up")
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 
@@ -395,7 +409,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
-    p.add_argument("action", choices=["plan", "bake", "bursts", "set"], default="plan", nargs="?")
+    p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film"], default="plan", nargs="?")
+    p.add_argument("--best-of-burst", action="store_true", help="keep only the sharpest of near-identical burst photos (film)")
+    p.add_argument("--look", choices=["calm", "cinematic", "display"], default="cinematic", help="which transitions a photo film uses; display suits a shop screen (film)")
+    p.add_argument("--pace", choices=["calm", "normal", "quick"], default="normal", help="how long photos stay (film)")
+    p.add_argument("--length", type=float, metavar="SECONDS", help="wanted length of the whole film (film)")
+    p.add_argument("--shape", choices=["landscape", "portrait", "square"], help="shape of the screen; the default follows the photos (film)")
+    p.add_argument("--loop", action="store_true", help="the last picture turns into the first (film)")
+    p.add_argument("--captions", action="store_true", help="show the photos' own descriptions (film)")
+    p.add_argument("--replace", action="store_true", help="write a new film draft over the old one (film)")
     p.add_argument("--item", help="item id")
     p.add_argument("--treatment", help="slideshow, snapshot or full-screen (set)")
     p.add_argument("--move", help="none, push-in, push-out, pan-left, pan-right, pan-up or pan-down (set)")

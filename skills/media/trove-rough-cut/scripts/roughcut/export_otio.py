@@ -416,6 +416,11 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
                             "detail": "OTIO keeps the photo and its exact length; the move is metadata, not a rendered effect",
                         }
                     )
+    styled = [f"{item['id']} ({item['transition']['style']})" for item in items if _transition_frames(item) and item["transition"].get("style")]
+    if styled:
+        lost.append({"kind": "transition_style", "detail": "these transitions are plain dissolves of the same length in the editor: " + ", ".join(styled)})
+    if (timeline.get("features") or {}).get("loop"):
+        lost.append({"kind": "loop", "detail": "the last picture turns into the first only in the preview and the MP4; an editor project ends with a cut"})
     if any(_transition_frames(item) for item in items if item.get("type") == "clip"):
         lost.append(
             {

@@ -405,7 +405,8 @@ def run_scan(args) -> dict:
         strip = _photo_strip(job, job_doc, photos, unreadable)
         if strip:
             strips.append(strip)
-    where = write_sheets(strips, job.sheets_dir, "full" if args.full else "part" if args.files else "scan")
+    prefix = getattr(args, "sheet_prefix", None) or ("full" if args.full else "part" if args.files else "scan")
+    where = write_sheets(strips, job.sheets_dir, prefix)
     pages = sorted({name for places in where.values() for name, _, _ in places})
     summary = []
     for media_id, report in reports.items():

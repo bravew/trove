@@ -11,7 +11,7 @@ import pytest
 from PIL import Image
 
 from roughcut import color_math as cm
-from roughcut import decode, formats, picture, preview, storyboard
+from roughcut import decode, formats, picture, preview, storyboard, transitions
 from roughcut.common import Job, write_json
 from roughcut.formats import Space, conversion
 from roughcut.timeline import validate_media, validate_timeline
@@ -259,7 +259,7 @@ def test_sdr_goes_into_hdr_and_back(transfer):
 
 def test_deep_frames_mix_without_running_over():
     a, b = np.full(6, 1023, np.uint16), np.full(6, 940, np.uint16)
-    assert picture.mix(a, b, 0).tolist() == [1023] * 6 and picture.mix(a, b, 1).tolist() == [940] * 6
+    assert transitions.mix(a, b, 0).tolist() == [1023] * 6 and transitions.mix(a, b, 1).tolist() == [940] * 6
     white = picture.rgb_to_yuv(Image.new("RGB", (4, 2), "white"), Space(10))
     assert white.dtype == np.uint16 and white.tolist() == [940] * 8 + [512] * 4
 

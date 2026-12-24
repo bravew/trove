@@ -412,6 +412,8 @@ def ingest_folder(args) -> dict:
             entry["rotation"] = info["rotation"]
             entry["gps"] = info["gps"]
             entry["captured"] = info["captured"]
+            if info.get("description"):
+                entry["description"] = info["description"]
             entry["color"] = {
                 "profile": "normal",
                 "tag": None,

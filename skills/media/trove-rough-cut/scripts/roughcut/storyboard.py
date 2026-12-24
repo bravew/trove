@@ -17,6 +17,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Optional
 
+from . import analysis, captures
 from .common import (
     NTSC_RATES,
     Job,
@@ -32,6 +33,7 @@ from .common import (
     snap_to_frame,
     write_json,
 )
+from .photofilm import film_size
 from .formats import clip_rate, common_rate, rate_line, rate_report
 from .layout import (
     find_media,
@@ -44,6 +46,7 @@ from .layout import (
     parse_transition,
     relay,
     source_rate,
+    transition_text,
     typed_seconds,
 )
 from .timeline import (
@@ -183,7 +186,7 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
         "Source": names.get(item.get("media"), "Title" if item["type"] == "title" else item.get("media", "")),
         "In": "",
         "Out": "",
-        "Transition": "cut",
+        "Transition": "",
         "Beat": (
             f"{'bar' if beat.get('bar') else 'beat'} {beat['bar'] if beat.get('bar') else beat['n']}"
             f", {beat.get('error_frames', 0):+d} f"
@@ -193,8 +196,7 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
     if item["type"] not in ("photo", "title"):
         start = parse_fraction(item["in"])
         cells["In"], cells["Out"] = f"{float(start):.2f}", f"{float(start + length):.2f}"
-    if transition and transition.get("kind") == "dissolve":
-        cells["Transition"] = f"dissolve {float(transition['frames'] / rate):.1f}"
+    cells["Transition"] = transition_text(transition, rate)
     return {key: _cell(value) for key, value in cells.items()}
 
 
@@ -235,6 +237,8 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
     rates = rate_line(rate_report(timeline, media_doc))
     if rates:
         lines += [rates, ""]
+    if features.get("loop"):
+        lines += [f"The film loops: its last picture turns into the first ({transition_text({'kind': 'dissolve', **features['loop']}, rate)}).", ""]
     if timeline.get("assumptions"):
         lines += ["Assumed, because nobody was asked: " + "; ".join(_cell(a) for a in timeline["assumptions"]) + ".", ""]
     lines += [HELP, ""]
@@ -244,12 +248,28 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
     scenes = list(timeline.get("scenes", []))
     if any(scene is None for scene, _, _ in rows):
         scenes.append({"id": None, "title": "Not in a scene"})
+    entries = media_index(media_doc)
     for number, scene in enumerate(scenes, 1):
-        lines += [f"## Scene {number}. {_cell(scene['title'])}", place_line(scene, places), "", header, rule]
+        lines += [f"## Scene {number}. {_cell(scene['title'])}", place_line(scene, places), ""]
+        shots = [item for owner, item, _ in rows if owner == scene['id']]
+        try:
+            strips = captures.scene_strips(job, number, shots, entries)
+        except (RoughCutError, OSError, ValueError):
+            strips = []
+        for path in strips:
+            lines += [f"![Scene {number}]({path})", ""]
+        lines += [header, rule]
         for owner, item, host in rows:
             if owner == scene["id"]:
                 cells = item_cells(item, timeline, names, host)
                 lines.append("| " + " | ".join(cells[c] for c in COLUMNS) + " |")
+        lines.append("")
+    if timeline.get("broll_ideas"):
+        lines += ["## B-roll ideas", "", "Suggestions only. No search or download has been approved.", "",
+                  "| ID | Scene | Missing shot | Why | Search words | Where | Get it? |", "|---|---|---|---|---|---|---|"]
+        for index, idea in enumerate(timeline["broll_ideas"], 1):
+            fields = [_cell(idea[k]) for k in ("scene", "what", "why", "search", "where")]
+            lines.append(f"| idea{index:02d} | " + " | ".join(fields) + " | Ask |")
         lines.append("")
     lines += stops_table(places)
     lines += ["## Requests", *(f"- {r}" for r in timeline.get("requests", [])), f"- {EXAMPLE}", ""]
@@ -321,7 +341,7 @@ def parse(text: str) -> Board:
                 section = "scene"
                 if not scene.title:
                     board.problems.append(f"the heading {heading!r} needs a title")
-            elif heading.lower() in ("requests", "history", "left out", "stops"):
+            elif heading.lower() in ("requests", "history", "left out", "stops", "b-roll ideas"):
                 section = heading.lower()
             else:
                 section = "top"
@@ -963,7 +983,25 @@ def _default_format(shots: list[tuple[dict, dict]]) -> tuple[str, list[int]]:
             width, height = height, width
         if width and height and not width % 2 and not height % 2:
             sizes[(width, height)] += seconds
-    return frac_str(common_rate(rates)), list(sizes.most_common(1)[0][0]) if sizes else [1920, 1080]
+    photos = []
+    if not sizes:
+        for spec, entry in shots:
+            if entry["kind"] == "photo" and not spec.get("over") and all(entry.get("size") or [0]):
+                w, h = entry["size"]
+                turn = int(entry.get("rotation") or 0) + int(entry.get("rotate_fix") or 0)
+                photos.append((h, w) if turn % 180 else (w, h))
+    return frac_str(common_rate(rates)), list(sizes.most_common(1)[0][0]) if sizes else film_size(photos)[0]
+
+
+def set_loop(timeline: dict, wanted: Any) -> None:
+    """``True``, ``off`` or a transition such as ``zoom 0.8`` between the last and the first picture."""
+    if wanted in (None, False, "off", "no", ""):
+        timeline["features"].pop("loop", None)
+        return
+    found = parse_transition("dissolve 0.8" if wanted is True or wanted == "on" else wanted, parse_rate(timeline["rate"]))
+    if found is None:
+        raise ValueError("a loop needs a transition, such as 'dissolve 0.8'; write 'off' to end with a cut")
+    timeline["features"]["loop"] = {key: found[key] for key in ("frames", "style") if key in found}
 
 
 def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: Optional[dict]) -> dict:
@@ -983,9 +1021,16 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
     timeline = empty_timeline(draft.get("rate", rate), draft.get("size", size), title=draft.get("title"))
     if previous:
         timeline["revision"] = previous["revision"]
-        timeline["features"] = previous.get("features", timeline["features"])
+        timeline["features"] = dict(previous.get("features", timeline["features"]))
         for key in ("requests", "history"):
             timeline[key] = previous.get(key, [])
+    if "broll_ideas" in draft:
+        timeline["broll_ideas"] = analysis.ideas(draft["broll_ideas"])
+    if "loop" in draft:
+        try:
+            set_loop(timeline, draft["loop"])
+        except ValueError as exc:
+            problems.append(f"loop: {exc}")
     if draft.get("uneven_rates"):
         timeline["features"]["uneven_rates"] = draft["uneven_rates"]
     timeline["assumptions"] = list(draft.get("assumptions", []))
@@ -1080,16 +1125,28 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
     previous = None
     if job.timeline_file.is_file():
         previous = load_timeline(job.timeline_file, media=media_doc, places=places)
+    review_path = job.directory / "analysis.json"
+    review = read_json(review_path) if review_path.is_file() else {}
+    pending = analysis.unreviewed(job, media_doc, review)
     if args.draft:
-        timeline = from_draft(read_json(args.draft), media_doc, places, previous)
+        draft = read_json(args.draft)
+        timeline = from_draft(draft, media_doc, places, previous)
         if not timeline.get("title"):
             timeline["title"] = job.load().get("title") or "Rough cut"
     elif previous is None:
         raise RoughCutError("there is no timeline yet; write a draft and run 'storyboard build --from draft.json'")
     else:
         timeline = previous
+    if review.get("missing") and not pending:
+        timeline.setdefault("broll_ideas", review["missing"])
     if args.uneven_rates:
         timeline.setdefault("features", {})["uneven_rates"] = args.uneven_rates
+    if args.loop is not None:
+        try:
+            set_loop(timeline, args.loop)
+        except ValueError as exc:
+            raise RoughCutError(f"--loop: {exc}") from exc
+        relay(timeline, copy.deepcopy(timeline), media_doc)
     if waiting is not None:
         timeline["requests"] = waiting.requests
     snapshot = _revision_file(job, timeline["revision"], "timeline.json")
@@ -1100,7 +1157,9 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
         "command": "storyboard", "action": "build", "ok": True, "revision": timeline["revision"],
         "storyboard": "storyboard.md", "scenes": len(timeline["scenes"]), "shots": len(main_track(timeline)["items"]),
         "length": _clock(frames_to_seconds(timeline_length_frames(timeline), rate)),
-        "notes": footage_notes(timeline, media_doc), "rates": rate_report(timeline, media_doc),
+        "unreviewed": pending, "broll_ideas": len(timeline.get("broll_ideas", [])),
+        "notes": footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else []),
+        "rates": rate_report(timeline, media_doc),
     }
 
 

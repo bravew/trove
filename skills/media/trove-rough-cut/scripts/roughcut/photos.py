@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from . import decode
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, write_json
 from .metadata import _register_heif
-from .picture import SDR, Segment, layer_over, mix, move_box, render_segment, rgb_to_yuv
+from .picture import SDR, Segment, layer_over, move_box, render_segment, rgb_to_yuv
 from .formats import Space
 from .preview import film_canvas, output_size
 from .sheets import Strip, to_image, write_sheets
@@ -34,6 +34,7 @@ from .timeline import (
     main_track,
     media_index,
 )
+from .transitions import mix, zoomed
 
 BAKED_DIR = "baked"
 MOMENT_GAP_S = 600  # photos further apart than this are separate moments
@@ -72,31 +73,12 @@ def _print_layer(card: Image.Image, border: int, size: tuple[int, int], scale: f
     return layer
 
 
-def _planes(frame: np.ndarray, size: tuple[int, int]) -> list[np.ndarray]:
-    width, height = size
-    luma, chroma = width * height, width * height // 4
-    return [frame[:luma].reshape(height, width),
-            frame[luma:luma + chroma].reshape(height // 2, width // 2),
-            frame[luma + chroma:].reshape(height // 2, width // 2)]
-
-
 def _dim(frame: np.ndarray, size: tuple[int, int], keep: float) -> np.ndarray:
     middle = np.full(frame.shape, 128, dtype=np.float32)
     middle[: size[0] * size[1]] = 16
     if frame.dtype == np.uint16:
         middle *= 4
     return (middle + (frame - middle) * keep).round().astype(frame.dtype)
-
-
-def _zoomed(frame: np.ndarray, size: tuple[int, int], box: tuple[float, float, float, float]) -> np.ndarray:
-    planes = []
-    for index, plane in enumerate(_planes(frame, size)):
-        part = box if index == 0 else tuple(edge / 2 for edge in box)
-        deep = plane.dtype == np.uint16
-        picture = Image.fromarray(plane.astype(np.float32) if deep else plane)
-        resized = np.asarray(picture.resize((plane.shape[1], plane.shape[0]), Image.Resampling.BICUBIC, box=part))
-        planes.append((resized.round().clip(0, 1023).astype(np.uint16) if deep else resized).ravel())
-    return np.concatenate(planes)
 
 
 def snapshot_frames(
@@ -132,7 +114,7 @@ def snapshot_frames(
             if index < flash:
                 frame = mix(frame, white, 0.95 * (1 - index / flash))
         if move != "none":
-            frame = _zoomed(frame, size, move_box(move, min(1.0, index / last), size))
+            frame = zoomed(frame, size, move_box(move, min(1.0, index / last), size))
         yield frame
 
 
@@ -441,11 +423,11 @@ def _sheet(job: Job, entries: list[dict], measured: dict[str, dict], groups: lis
     return sorted({name for places in where.values() for name, _, _ in places})
 
 
-def _look(job: Job, media: dict) -> tuple[list[dict], dict[str, dict], list[dict]]:
+def _look(job: Job, media: dict, *, include_tiles: bool = False) -> tuple[list[dict], dict[str, dict], list[dict]]:
     job_doc = job.load()
     entries, measured, unreadable = [], {}, []
     for entry in media["files"]:
-        if entry["kind"] != "photo" or entry.get("panorama_tile"):
+        if entry["kind"] != "photo" or (entry.get("panorama_tile") and not include_tiles):
             continue
         try:
             measured[entry["id"]] = measure(job, job_doc, entry)
@@ -562,6 +544,11 @@ def run_photos_command(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
     if args.action in ("plan", "bursts"):
         return _plan(job, args.action)
+    if args.action == "film":
+        from .photofilm import plan
+
+        return plan(job, look=args.look, pace=args.pace, length=args.length, loop=args.loop, captions=args.captions,
+                    shape=args.shape, replace=args.replace, best_of_burst=args.best_of_burst)
     if args.action == "bake":
         return _bake(job, args.item)
     return _set(job, args)

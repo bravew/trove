@@ -23,6 +23,7 @@ from .common import (
     snap_to_frame,
 )
 from .timeline import PHOTO_MOVES, PHOTO_TREATMENTS, all_ids, main_track, media_index, new_id
+from .transitions import STYLES
 
 PREFIX = {"clip": "s", "photo": "p", "broll": "b", "map": "x", "title": "t"}
 DEFAULT_DISSOLVE_S = Fraction(1, 2)
@@ -38,16 +39,23 @@ def typed_seconds(text: Any, rate: Fraction) -> Fraction:
 
 
 def parse_transition(text: Any, rate: Fraction) -> Optional[dict]:
-    """``cut`` or ``dissolve 0.4``.  A cut is stored as no transition."""
+    """``cut``, ``dissolve 0.4`` or a style such as ``zoom 0.8``.  A cut is stored as no transition."""
     raw = " ".join(str(text or "cut").lower().split())
     if raw in ("cut", "", "none"):
         return None
-    match = re.fullmatch(r"(?:dissolve|crossfade)(?: (.+))?", raw)
-    if not match:
-        raise ValueError(f"{text!r} is not a transition; write 'cut' or 'dissolve 0.4'")
-    seconds = typed_seconds(match.group(1), rate) if match.group(1) else DEFAULT_DISSOLVE_S
-    frames = round_frames(seconds, rate)
-    return {"kind": "dissolve", "frames": frames} if frames > 0 else None
+    name, _, length = raw.partition(" ")
+    if name not in ("dissolve", "crossfade", *STYLES):
+        raise ValueError(f"{text!r} is not a transition; write 'cut', 'dissolve 0.4' or one of {', '.join(STYLES)} with its seconds")
+    frames = round_frames(typed_seconds(length, rate) if length else DEFAULT_DISSOLVE_S, rate)
+    if frames <= 0:
+        return None
+    return {"kind": "dissolve", "frames": frames, **({"style": name} if name in STYLES else {})}
+
+
+def transition_text(transition: Optional[dict], rate: Fraction) -> str:
+    if not transition or transition.get("kind") != "dissolve":
+        return "cut"
+    return f"{transition.get('style') or 'dissolve'} {float(transition['frames'] / rate):.1f}"
 
 
 def find_media(media_doc: dict, name: str) -> dict:
@@ -238,6 +246,17 @@ def relay(
                 transition["frames"] = limit
                 notes.append(f"{item['id']}: the dissolve was shortened to fit the shorter shot")
         previous = item
+    loop = (timeline.get("features") or {}).get("loop")
+    if loop and main:
+        # The first and last shots also carry their own transitions.
+        room = min(end["frames"] - (((other or {}).get("transition") or {}).get("frames", 0) + 1) // 2
+                   for end, other in ((main[0], main[1] if len(main) > 1 else None), (main[-1], main[-1])))
+        if room < 2:
+            timeline["features"].pop("loop")
+            notes.append("the first or last shot is too short for the loop, so the film ends with a cut")
+        elif loop["frames"] > room:
+            loop["frames"] = room
+            notes.append("the loop's transition was shortened to fit the first and last shots")
     if lost_beats:
         notes.append(f"{lost_beats} cut(s) moved off their beat; run 'music --apply' again")
 

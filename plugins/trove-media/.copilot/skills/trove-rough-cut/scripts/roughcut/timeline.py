@@ -20,6 +20,7 @@ from .common import (
     read_json,
     write_json,
 )
+from .transitions import STYLES
 
 SCHEMA_VERSION = 1
 ITEM_TYPES = ("clip", "photo", "broll", "map", "title")
@@ -239,6 +240,10 @@ def validate_timeline_doc(
             errors.append("timeline.json.features.map_pins: must be true or false")
         if "beat_match" in features and features["beat_match"] not in BEAT_MODES:
             errors.append(f"timeline.json.features.beat_match: must be one of {', '.join(BEAT_MODES)}")
+        loop = features.get("loop")
+        if loop is not None and not (isinstance(loop, dict) and _is_int(loop.get("frames")) and loop["frames"] > 0
+                                     and loop.get("style") in (None, *STYLES)):
+            errors.append("timeline.json.features.loop: must hold a positive whole 'frames' and, if any, a known 'style'")
         if features.get("uneven_rates", "motion") not in UNEVEN_MODES:
             errors.append(f"timeline.json.features.uneven_rates: must be one of {', '.join(UNEVEN_MODES)}")
 
@@ -406,6 +411,8 @@ def validate_timeline_doc(
                     errors.append(f"{iwhere}.transition: must be an object")
                 else:
                     tkind = transition.get("kind")
+                    if transition.get("style") is not None and (tkind != "dissolve" or transition["style"] not in STYLES):
+                        errors.append(f"{iwhere}.transition.style: a dissolve can have one of {', '.join(STYLES)}")
                     if tkind not in TRANSITION_KINDS:
                         errors.append(f"{iwhere}.transition.kind: must be 'cut' or 'dissolve'")
                     tframes = transition.get("frames", 0)
@@ -737,13 +744,9 @@ def main_track(timeline: dict) -> dict:
 
 
 def timeline_length_frames(timeline: dict) -> int:
-    length = 0
-    for track in timeline.get("tracks", []):
-        if not track.get("enabled", True):
-            continue
-        for item in track.get("items", []):
-            length = max(length, item["at"] + item["frames"])
-    return length
+    """The last visible frame sets the cut length, not unused music beyond it."""
+    return max((item["at"] + item["frames"] for track in visible_tracks(timeline, "video")
+                for item in track.get("items", [])), default=0)
 
 
 def programme_ranges(timeline: dict) -> dict[str, tuple[int, int]]:
