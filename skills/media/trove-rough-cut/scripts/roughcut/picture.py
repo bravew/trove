@@ -171,8 +171,9 @@ def move_box(move: str, progress: float, board: tuple[int, int]) -> tuple[float,
     return left, top, left + width, top + height
 
 
-def photo_frames(path: Path, size: tuple[int, int], item: dict, first: int, count: int, rotate: int = 0) -> Iterator[np.ndarray]:
-    photo = load_photo(path, rotate)
+def photo_frames(path: Path, size: tuple[int, int], item: dict, first: int, count: int, rotate: int = 0,
+                 picture: Optional[Image.Image] = None) -> Iterator[np.ndarray]:
+    photo = picture if picture is not None else load_photo(path, rotate)
     move = item.get("move") or "none"
     if move == "none":
         still = rgb_to_yuv(photo_board(photo, size))
@@ -243,6 +244,7 @@ class Canvas:
     encoder: tuple[str, ...]
     originals: bool = False
     grade: Optional[object] = None  # (item, entry, source) -> (filters, note); set by the colour step
+    photo_grade: Optional[object] = None  # (item, entry, path) -> graded picture; set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
 
     @property
@@ -252,7 +254,8 @@ class Canvas:
 
     def source(self, entry: dict) -> Path:
         original = self.job.media_path(entry["path"], self.job_doc)
-        path = original if self.originals else picture_source(self.job, entry, self.job_doc)
+        graded = self.grade is not None and getattr(self.grade, "needs_original", None) is not None and self.grade.needs_original(entry)
+        path = original if self.originals or graded else picture_source(self.job, entry, self.job_doc)
         if not path.is_file():
             raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
         return path
@@ -357,7 +360,8 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     entry = canvas.media[item["media"]]
     if item["type"] == "photo":
         path = canvas.job.media_path(entry["path"], canvas.job_doc)
-        yield from photo_frames(path, canvas.size, item, first, count, int(entry.get("rotate_fix") or 0))
+        graded = canvas.photo_grade(item, entry, path) if canvas.photo_grade is not None else None
+        yield from photo_frames(path, canvas.size, item, first, count, int(entry.get("rotate_fix") or 0), graded)
         return
     source = canvas.source(entry)
     options, chain = clip_chain(canvas, item, entry, source, first)
@@ -454,6 +458,8 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             part["source"] = [str(source), stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix")]
             if entry["kind"] == "video":
                 part["look"] = list(canvas.look(item, entry, source))
+            elif canvas.grade is not None and canvas.photo_grade is not None:
+                part["look"] = canvas.grade.key(item, entry)
         parts.append(part)
     parts.append([segment.start - segment.fade_start, segment.fade_frames] if segment.b else None)
     parts.append([canvas.items[i]["text"] for i in segment.texts])

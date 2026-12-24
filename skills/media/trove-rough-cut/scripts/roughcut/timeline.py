@@ -207,6 +207,8 @@ def validate_timeline_doc(
         return errors
     if not _is_int(doc.get("revision")) or doc.get("revision", -1) < 0:
         errors.append("timeline.json: revision must be a non-negative integer")
+    if "color_hash" in doc and (not isinstance(doc["color_hash"], str) or not doc["color_hash"]):
+        errors.append("timeline.json: color_hash must be a non-empty string when present")
     rate = _check_rate_field(doc.get("rate"), "timeline.json.rate", errors)
     size = doc.get("size")
     if (not isinstance(size, list) or len(size) != 2 or not all(_is_int(v) and v > 0 for v in size)):

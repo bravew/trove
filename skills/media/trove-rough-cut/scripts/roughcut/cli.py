@@ -51,10 +51,12 @@ def cmd_export(args: argparse.Namespace) -> dict:
     job_doc = job.load()
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
     if target in ("otio", "resolve", "premiere", "xml"):
+        from .color import export_grade
         from .export_otio import export_file
 
-        result = export_file(timeline, media, job.media_root(job_doc), out_dir, target)
-        return {
+        export_media, grade = export_grade(job, timeline, media, out_dir, target)
+        result = export_file(timeline, export_media, job.media_root(job_doc), out_dir, target)
+        report = {
             "command": "export",
             "target": target,
             "revision": timeline.get("revision", 0),
@@ -62,6 +64,10 @@ def cmd_export(args: argparse.Namespace) -> dict:
             "loss_report": display_path(result["loss_report"], job.directory),
             "lost": len(result["report"]["lost"]),
         }
+        if grade is not None:
+            report["grade"] = display_path(out_dir / "grade.md", job.directory)
+            report["luts"] = len(grade["media_pool"]) + len(grade["clip_luts"]) + len(grade["photos"])
+        return report
     if target == "mp4":
         from .preview import export_mp4
 
@@ -290,14 +296,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to-place", help="ending place id")
     p.add_argument("--mode", choices=["car", "train", "plane"], default="car")
 
-    p = add("color", cmd_color, "colour plan, before/after sheet and settings")
+    p = add("color", cmd_color, "colour plan, approval sheet, settings and film look")
     p.add_argument("action", choices=["plan", "sheet", "set", "off", "on", "look"])
-    p.add_argument("--lut", help="LUT file for a log group or a look")
-    p.add_argument("--group", help="group id")
-    p.add_argument("--item", help="item id")
-    p.add_argument("--strength", type=float)
-    p.add_argument("--exposure", type=float)
-    p.add_argument("--temperature", type=float)
+    p.add_argument("--lut", help="camera maker's LUT for a log group, or a .cube for the look")
+    p.add_argument("--group", help="group id (one camera and mode)")
+    p.add_argument("--item", help="item id (one shot for --exposure and friends)")
+    p.add_argument("--samples", nargs="*", help="item ids to show in look samples")
+    p.add_argument("--pick", help="look to apply: soft-film, warm-print, faded-cool, a .cube path, or none")
+    p.add_argument("--strength", type=float, help="look strength 0..1")
+    p.add_argument("--exposure", type=float, help="exposure change in stops (small, bounded)")
+    p.add_argument("--temperature", type=float, help="warm (+) or cool (-) shift (small, bounded)")
+    p.add_argument("--tint", type=float, help="green (+) or magenta (-) shift (small, bounded)")
+    p.add_argument("--saturation", type=float, help="saturation multiplier, 0.85..1.15 (group balance)")
+    p.add_argument("--contrast", type=float, help="contrast multiplier, 0.90..1.10 (group balance)")
+    p.add_argument("--look-strength", type=float, help="how much look this group takes, 0..1")
+    p.add_argument("--profile", choices=["log", "normal"], help="override the detected colour profile")
+    p.add_argument("--reason", help="what a shot is matched to (required for shot changes)")
+    p.add_argument("--reset", action="store_true", help="clear the group's balance or the shot's match")
+    p.add_argument("--maps", dest="maps", action="store_true", default=None, help="grade map clips in this group too")
+    p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
     p.add_argument("action", choices=["plan", "bake", "bursts"], default="plan", nargs="?")

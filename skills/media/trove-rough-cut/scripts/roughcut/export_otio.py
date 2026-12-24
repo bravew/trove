@@ -390,7 +390,7 @@ def loss_report(timeline: dict, target: str) -> dict:
         lost.append(
             {
                 "kind": "colour",
-                "detail": "OTIO and Premiere XML have no LUT field; use the original clips with the .cube files in color/",
+                "detail": "OTIO and Premiere XML have no LUT field; the clips are originals and the cubes are in luts/, with grade.md listing which goes where (photos are graded copies)",
             }
         )
     return {

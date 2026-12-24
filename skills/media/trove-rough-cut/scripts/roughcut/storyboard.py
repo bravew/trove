@@ -449,6 +449,9 @@ def commit(job: Job, timeline: dict, media_doc: dict, places: Optional[dict], *,
     """Validate, save and render a timeline as the new current revision."""
     if bump:
         timeline["revision"] = timeline.get("revision", 0) + 1
+    from .color import record_colour
+
+    record_colour(job, timeline)
     validate_timeline(timeline, media=media_doc, places=places)
     text = render(job, timeline, media_doc, places)
     if places is not None:
