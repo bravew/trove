@@ -248,9 +248,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--utc-offset", help="the time zone the device was set to, e.g. +08:00, when its files do not say")
     p.add_argument("--from-media", help="use the capture time of this media as the truth")
 
-    add("sync", cmd_sync, "align overlapping recordings").add_argument(
-        "--anchor", action="append", default=[], help="anchor such as A=12:03.4,B=14:10.9"
-    )
+    p = add("sync", cmd_sync, "align overlapping recordings")
+    p.add_argument("--anchor", action="append", default=[], help="anchor such as A=12:03.4,B=14:10.9")
+    p.add_argument("--clear-anchors", action="store_true", help="forget earlier anchors")
+    p.add_argument("--camera", action="append", default=[], metavar="NAME=IDS", help="say which files one camera shot")
 
     p = add("music", cmd_music, "build music.json from a soundtrack")
     p.add_argument("track", nargs="?", help="soundtrack file")
