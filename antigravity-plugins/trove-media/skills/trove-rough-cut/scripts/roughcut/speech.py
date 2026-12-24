@@ -25,6 +25,9 @@ JOIN_GAP_S = 0.30
 MIN_SPEECH_S = 0.20
 EDGE_S = 0.06
 VOICE_ON, VOICE_OFF = 0.5, 0.35
+# Long noise makes the detector deaf to a voice, so it starts afresh about every
+# 10 s, after listening to the 2 s before.  The grid counts from the first sample.
+BLOCK_CHUNKS, WARM_CHUNKS = 320, 64
 
 _CUE_RE = re.compile(
     r"(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})"
@@ -68,8 +71,16 @@ def detected_ranges(samples: np.ndarray) -> Optional[Ranges]:
     pcm = (padded.clip(-1, 1) * 32767).astype(np.int16)
     runs: list[list[int]] = []
     speaking = False
+
+    def listen(index: int) -> float:
+        return detector.process_chunk(pcm[index * chunk:(index + 1) * chunk].tobytes())
+
     for index in range(len(pcm) // chunk):
-        chance = detector.process_chunk(pcm[index * chunk:(index + 1) * chunk].tobytes())
+        if index and index % BLOCK_CHUNKS == 0:
+            detector.reset()
+            for earlier in range(index - WARM_CHUNKS, index):
+                listen(earlier)
+        chance = listen(index)
         speaking = chance >= (VOICE_OFF if speaking else VOICE_ON)
         if not speaking:
             continue
@@ -148,9 +159,8 @@ def ranges_near(job: Job, entry: dict, source: Path, start: float, end: float) -
     start = max(0.0, start)
     wav = job.audio_dir / f"{entry['id']}.wav"
     samples, rate = decode.read_wav(wav) if wav.is_file() else (None, 0)
-    # The detector's state carries over from chunk to chunk, and a scan that starts mid-file
-    # reports speech in noise that a scan from the start does not.  Always start at the start
-    # and keep the ranges that reach the window, so the same file gives the same answers.
+    # The detector's answers depend on what it heard before.  Always start at the start and
+    # keep the ranges that reach the window, so the same file gives the same answers.
     if rate == RATE:
         samples = samples[:int(end * rate)]
     else:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import wave
 from fractions import Fraction
 from pathlib import Path
@@ -293,6 +294,50 @@ def test_the_voice_detector_hears_a_voice_and_not_music(tmp_path):
     ranges, method = speech.find_speech(np.concatenate([np.zeros(32000, np.float32), voice[:32000], np.zeros(32000, np.float32)]))
     assert method == "voice detector"
     assert ranges[0][0] == pytest.approx(2, abs=0.4) and ranges[-1][1] == pytest.approx(4, abs=0.4)
+
+
+def test_a_voice_late_in_a_noisy_recording_is_still_heard(tmp_path):
+    """Minutes of noise make the detector's memory deaf to a quiet voice, so it starts afresh now and then."""
+    pytest.importorskip("pysilero_vad")
+    if not shutil.which("say"):
+        pytest.skip("needs a voice to listen to")
+    subprocess.run(["say", "-o", str(tmp_path / "v.aiff"), "Come here and take a picture with me before the train leaves"], check=True)
+    voice = decode.read_sound(tmp_path / "v.aiff", 0, 3, speech.RATE, 1)[:, 0]
+    spectrum = np.fft.rfft(np.random.default_rng(3).standard_normal(150 * speech.RATE))
+    noise = np.fft.irfft(spectrum / np.sqrt(np.arange(len(spectrum)) + 50)).astype(np.float32)
+    noise *= 0.03 / noise.std()
+    assert speech.detected_ranges(noise) == []
+    at = 130 * speech.RATE
+    noise[at:at + len(voice)] += voice * (0.03 / voice.std())  # as loud as the noise
+    found = speech.detected_ranges(noise)
+    heard = sum(min(b, 133) - max(a, 130) for a, b in found if b > 130 and a < 133)
+    assert heard > 1.5 and all(a > 129 and b < 134 for a, b in found)
+
+
+def test_the_detector_forgets_old_noise_on_a_fixed_grid(monkeypatch):
+    import types
+
+    class Tires:
+        """Hears a loud chunk only in its first 15 seconds of listening."""
+
+        heard = 0
+
+        def chunk_samples(self):
+            return 512
+
+        def reset(self):
+            self.heard = 0
+
+        def process_chunk(self, data):
+            self.heard += 1
+            return float(self.heard * 512 < 15 * speech.RATE and np.abs(np.frombuffer(data, np.int16)).max() > 9000)
+
+    monkeypatch.setitem(sys.modules, "pysilero_vad", types.SimpleNamespace(SileroVoiceActivityDetector=Tires))
+    sound = np.zeros(60 * speech.RATE, np.float32)
+    sound[39 * speech.RATE:43 * speech.RATE] = 0.5  # crosses a grid line
+    found = speech.detected_ranges(sound)
+    assert len(found) == 1 and found[0] == (pytest.approx(39, abs=0.05), pytest.approx(43, abs=0.05))
+    assert speech.detected_ranges(sound[:50 * speech.RATE]) == found
 
 
 def test_the_voice_scan_starts_at_the_start_of_the_file_and_keeps_what_reaches_the_window(tmp_path, monkeypatch):
