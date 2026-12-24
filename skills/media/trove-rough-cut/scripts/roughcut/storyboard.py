@@ -141,7 +141,10 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
         "In": "",
         "Out": "",
         "Transition": "cut",
-        "Beat": f"bar {beat['bar']}" if beat.get("bar") else f"beat {beat['n']}" if beat else "",
+        "Beat": (
+            f"{'bar' if beat.get('bar') else 'beat'} {beat['bar'] if beat.get('bar') else beat['n']}"
+            f", {beat.get('error_frames', 0):+d} f"
+        ) if beat else "",
         "Notes": item.get("notes") or "",
     }
     if item["type"] not in ("photo", "title"):

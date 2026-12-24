@@ -252,12 +252,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--anchor", action="append", default=[], help="anchor such as A=12:03.4,B=14:10.9"
     )
 
-    p = add("music", cmd_music, "build music.json from a soundtrack")
+    p = add("music", cmd_music, "build music.json from a soundtrack, and match cuts to its beat")
     p.add_argument("track", nargs="?", help="soundtrack file")
     p.add_argument("--mode", choices=["key-moments", "full-rhythm", "background"], default=None)
-    p.add_argument("--apply", action="store_true", help="move cuts to the rhythm within the small window")
+    p.add_argument("--apply", action="store_true", help="place the soundtrack and move cuts to the rhythm")
     p.add_argument("--scenes", nargs="*", help="limit beat matching to these scene ids")
-    p.add_argument("--speech", nargs="*", default=[], help="protected speech windows, as item=start-end seconds")
+    p.add_argument("--protect", "--speech", dest="protect", nargs="*", default=None, metavar="ITEM[=START-END]",
+                   help="cuts that stay, or ranges of a shot in source seconds that no cut may enter")
+    p.add_argument("--points", nargs="*", default=None, metavar="SECONDS", help="hand-picked beat times in the song")
+    p.add_argument("--beat-one", type=float, default=None, metavar="SECONDS", help="the first beat of a bar, confirmed by ear")
+    p.add_argument("--window", type=int, default=None, help=f"how many frames a cut may move (default {6})")
 
     p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md")
     p.add_argument("action", choices=["build", "apply", "check", "restore"])

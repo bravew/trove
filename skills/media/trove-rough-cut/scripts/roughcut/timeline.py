@@ -73,11 +73,16 @@ def _check_rate_field(value: Any, where: str, errors: list[str]) -> Optional[Fra
         return None
 
 
-def _check_rel_path(value: Any, where: str, errors: list[str]) -> None:
+def _check_rel_path(value: Any, where: str, errors: list[str], *, external: bool = False) -> None:
     if not isinstance(value, str) or not value.strip():
         errors.append(f"{where}: path must be a non-empty string")
         return
     parts = Path(value).parts
+    if external:
+        # A soundtrack can live anywhere; its own full path is how it is found.
+        if not Path(value).is_absolute() or ".." in parts:
+            errors.append(f"{where}: an external file needs its full path ({value!r})")
+        return
     if Path(value).is_absolute() or ".." in parts:
         errors.append(f"{where}: path must be relative to the media root and may not contain '..' ({value!r})")
 
@@ -114,7 +119,10 @@ def validate_media_doc(doc: Any) -> list[str]:
             if entry_id in seen:
                 errors.append(f"{where}: duplicate id {entry_id!r}")
             seen.add(entry_id)
-        _check_rel_path(entry.get("path"), f"{where}.path", errors)
+        external = entry.get("external") is True
+        if "external" in entry and not isinstance(entry["external"], bool):
+            errors.append(f"{where}.external: must be true or false")
+        _check_rel_path(entry.get("path"), f"{where}.path", errors, external=external)
         kind = entry.get("kind")
         if kind not in MEDIA_KINDS:
             errors.append(f"{where}.kind: must be one of {', '.join(MEDIA_KINDS)}, got {kind!r}")

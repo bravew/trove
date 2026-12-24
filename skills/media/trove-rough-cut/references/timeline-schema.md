@@ -63,6 +63,8 @@ One entry per file. Every claim carries its origin and confidence.
 ```
 
 - `path` and `proxy` are relative to the media root and may not contain `..`.
+  An audio entry with `"external": true` instead holds the full path of a
+  soundtrack from outside the folder; `ingest` keeps it and its id.
 - `kind` is `video`, `photo` or `audio`.
 - `duration` and `rate` are required for video; `duration` for audio.
 - `color.profile` is `normal`, `log`, `hdr` or `unknown`.
@@ -232,7 +234,14 @@ cut to. A restarted camera has one offset per recording.
 ```
 
 `mode` is `off`, `key-moments` or `full-rhythm`. Beat times are exact source
-seconds in the soundtrack.
+seconds in the soundtrack. Each beat may carry `strength`, `bar`, `beat` and
+`picked`; each section `bpm`, `support` and `regularity`. `matched` lists each
+moved cut with its `item`, `beat` (index into `beats`), `error_frames`,
+`moved` and `error_ms`; `moves` keeps what the last run changed so a later run
+can put it back. `points` are offered where no beat was accepted, and
+`picked`, `beat_one`, `scenes`, `protect`, `window` and `mode_chosen` hold the
+answers. An item's `beat` names the beat index `n`, the `error_frames` and,
+on a bar line, the `bar`.
 
 ## `color.json`
 
