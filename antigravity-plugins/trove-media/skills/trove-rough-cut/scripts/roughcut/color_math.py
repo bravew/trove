@@ -223,6 +223,35 @@ def pq_to_rec709(rgb: np.ndarray) -> np.ndarray:
     return _sdr_from_nits(np.minimum(nits, HDR_PEAK_NITS))
 
 
+def rec709_to_nits(rgb: np.ndarray) -> np.ndarray:
+    """Display light of an SDR picture whose white is HDR reference white, in BT.2020 primaries."""
+    return HDR_WHITE_NITS * np.maximum((np.clip(rgb, 0, 1) ** 2.4) @ np.linalg.inv(BT2020_TO_709).T, 0)
+
+
+def rec709_to_hlg(rgb: np.ndarray) -> np.ndarray:
+    a = 0.17883277
+    b, c = 1 - 4 * a, 0.5 - a * np.log(4 * a)
+    light = rec709_to_nits(rgb) / HDR_PEAK_NITS
+    luma = np.maximum(light @ np.array([0.2627, 0.6780, 0.0593]), 1e-9)
+    scene = light * (luma ** (1 / 1.2 - 1))[:, None]
+    return np.clip(np.where(scene <= 1 / 12, np.sqrt(3 * scene), a * np.log(np.maximum(12 * scene - b, 1e-9)) + c), 0, 1)
+
+
+def rec709_to_pq(rgb: np.ndarray) -> np.ndarray:
+    m1, m2 = 2610 / 16384, 2523 / 4096 * 128
+    c1, c2, c3 = 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
+    power = (rec709_to_nits(rgb) / 10_000) ** m1
+    return ((c1 + c2 * power) / (1 + c3 * power)) ** m2
+
+
+def to_rec709(transfer: str) -> Step:
+    return hlg_to_rec709 if transfer == "arib-std-b67" else pq_to_rec709
+
+
+def from_rec709(transfer: str) -> Step:
+    return rec709_to_hlg if transfer == "arib-std-b67" else rec709_to_pq
+
+
 def bt2020_to_rec709(rgb: np.ndarray) -> np.ndarray:
     """SDR with BT.2020 primaries: the gamut only, white stays white."""
     linear = _to_gamut((np.clip(rgb, 0, 1) ** 2.4) @ BT2020_TO_709.T)

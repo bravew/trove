@@ -16,6 +16,7 @@ import numpy as np
 
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
+from .formats import Delivery, Space, film_format, rate_report
 from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all, snapshot_backgrounds
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
@@ -46,15 +47,6 @@ def output_size(timeline: dict, long_side: Optional[int]) -> tuple[int, int]:
     if long_side is None:
         return width // 2 * 2, height // 2 * 2
     return decode.fit((width, height), long_side)
-
-
-def export_encoder(size: tuple[int, int], rate: Fraction) -> tuple[str, ...]:
-    """The preview's encoder at a bitrate meant for keeping."""
-    encoder = decode.proxy_encoder()
-    if "libx264" in encoder:
-        return ("-c:v", "libx264", "-preset", "medium", "-crf", "17")
-    megabits = max(8, round(size[0] * size[1] * float(rate) * 0.2 / 1e6))
-    return (*encoder[:2], "-b:v", f"{megabits}M")
 
 
 def scene_range(timeline: dict, scene_id: str) -> tuple[int, int]:
@@ -204,13 +196,21 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 
 # ── rendering ────────────────────────────────────────────────────────────────
 
-def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool) -> Canvas:
+def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool,
+                space: Space = Space(), film: bool = False) -> Canvas:
     canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
-                    beneath=snapshot_backgrounds(timeline))
+                    beneath=snapshot_backgrounds(timeline), space=space, film=film,
+                    uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"))
     from .color import attach_grade
 
     attach_grade(canvas, timeline)
     return canvas
+
+
+def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]) -> tuple[Canvas, Delivery]:
+    """A canvas that keeps the codec, bit depth and HDR of the footage."""
+    film = film_format(job, job.load(), timeline, media_doc, size)
+    return make_canvas(job, timeline, media_doc, size, film.encoder, originals=True, space=film.space, film=True), film
 
 
 def _progress(done: int, total: int) -> None:
@@ -321,22 +321,23 @@ def run_preview_command(args) -> dict:
         "frames": result["frames"], "seconds": round(float(frames_to_seconds(last - first, rate)), 3), "size": list(size),
         "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
         "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
+        "rates": rate_report(timeline, media),
     }
     write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
     return report
 
 
 def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
-    """Full size from the original files, with the loudness set for the web."""
-    rate = parse_rate(timeline["rate"])
+    """Full size from the original files in their own format, with the loudness set for the web."""
     size = output_size(timeline, None)
-    canvas = make_canvas(job, timeline, media, size, export_encoder(size, rate), originals=True)
+    canvas, film = film_canvas(job, timeline, media, size)
     last = timeline_length_frames(timeline)
     cache = job.directory / "cache" / "export"
     out = out_dir / "roughcut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
-    lost = [{"kind": "note", "detail": note} for note in canvas.notes + held_frames(canvas, result["segments"])]
-    report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "notes": [f"loudness set to {LOUDNESS_LUFS} LUFS"]}
+    lost = [{"kind": "note", "detail": note} for note in [*film.notes, *canvas.notes] + held_frames(canvas, result["segments"])]
+    report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
+              "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s", f"loudness set to {LOUDNESS_LUFS} LUFS"]}
     write_json(out_dir / "loss-report.json", report)
     write_json(out_dir / "export.json", {"target": "mp4", "format": "mp4", "revision": report["revision"],
                                          "files": [out.name, "loss-report.json"], "loss_report": report, "generated": utc_now()})
@@ -345,6 +346,6 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         path.unlink(missing_ok=True)
     return {
         "command": "export", "target": "mp4", "revision": report["revision"], "frames": result["frames"], "size": list(size),
-        "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
+        "format": film.summary(), "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
         "lost": len(lost), "notes": [entry["detail"] for entry in lost],
     }

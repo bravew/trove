@@ -648,7 +648,7 @@ class Grader:
         matrix = cm.matrix_name((info.get("hdr") or {}).get("space"), int(info["size"][1]))
         path = color_probe.filter_value(str(cube_path))
         chain = (f"scale=in_color_matrix={matrix}:flags=bicubic,format=rgb48le,"
-                 f"lut3d=file={path}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")
+                 f"lut3d=file={path}:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p10le")
         return (chain,), spec.note
 
     def needs_original(self, entry: dict) -> bool:

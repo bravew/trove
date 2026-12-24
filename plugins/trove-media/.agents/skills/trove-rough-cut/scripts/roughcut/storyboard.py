@@ -32,6 +32,7 @@ from .common import (
     snap_to_frame,
     write_json,
 )
+from .formats import clip_rate, common_rate, rate_line, rate_report
 from .layout import (
     find_media,
     fit_source,
@@ -231,6 +232,9 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         ]),
         "",
     ]
+    rates = rate_line(rate_report(timeline, media_doc))
+    if rates:
+        lines += [rates, ""]
     if timeline.get("assumptions"):
         lines += ["Assumed, because nobody was asked: " + "; ".join(_cell(a) for a in timeline["assumptions"]) + ".", ""]
     lines += [HELP, ""]
@@ -932,20 +936,34 @@ def _apply(job: Job, args: argparse.Namespace, write: bool) -> dict:
 
 # ── building ─────────────────────────────────────────────────────────────────
 
-def _default_format(media_doc: dict, used: list[str]) -> tuple[str, list[int]]:
-    """The rate and size that most of the chosen footage already has."""
+def _seconds_used(spec: dict, entry: dict) -> float:
+    """How long a drafted shot stays on screen; the whole file when the draft does not say yet."""
+    rate = clip_rate(entry)
+    try:
+        if spec.get("length") not in (None, ""):
+            return float(typed_seconds(spec["length"], rate))
+        if spec.get("out") not in (None, ""):
+            return max(0.0, float(typed_seconds(spec["out"], rate) - typed_seconds(spec.get("in") or "0", rate)))
+    except (ValueError, TypeError):
+        pass  # make_item reports it
+    return float(parse_fraction(entry["duration"]))
+
+
+def _default_format(shots: list[tuple[dict, dict]]) -> tuple[str, list[int]]:
+    """The rate and size that most of the cut already has, by time on screen."""
     rates: Counter = Counter()
     sizes: Counter = Counter()
-    for entry in media_doc["files"]:
-        if entry["kind"] != "video" or (used and entry["id"] not in used):
+    for spec, entry in shots:
+        if entry["kind"] != "video" or spec.get("over"):
             continue
-        seconds = float(parse_fraction(entry["duration"]))
-        rates[entry["rate"]] += seconds
+        seconds = _seconds_used(spec, entry)
+        rates[clip_rate(entry)] += seconds
         width, height = entry.get("size") or (0, 0)
-        if width > height and abs(width / height - 16 / 9) < 0.02 and not width % 2 and not height % 2:
+        if abs(int(entry.get("rotation") or 0) + int(entry.get("rotate_fix") or 0)) % 180 == 90:
+            width, height = height, width
+        if width and height and not width % 2 and not height % 2:
             sizes[(width, height)] += seconds
-    rate = rates.most_common(1)[0][0] if rates else "30000/1001"
-    return rate, list(sizes.most_common(1)[0][0]) if sizes else [1920, 1080]
+    return frac_str(common_rate(rates)), list(sizes.most_common(1)[0][0]) if sizes else [1920, 1080]
 
 
 def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: Optional[dict]) -> dict:
@@ -958,16 +976,18 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
         for spec in scene.get("items", []):
             try:
                 if spec.get("media"):
-                    chosen.append(find_media(media_doc, spec["media"])["id"])
+                    chosen.append((spec, find_media(media_doc, spec["media"])))
             except ValueError as exc:
                 problems.append(str(exc))
-    rate, size = _default_format(media_doc, chosen)
+    rate, size = _default_format(chosen)
     timeline = empty_timeline(draft.get("rate", rate), draft.get("size", size), title=draft.get("title"))
     if previous:
         timeline["revision"] = previous["revision"]
         timeline["features"] = previous.get("features", timeline["features"])
         for key in ("requests", "history"):
             timeline[key] = previous.get(key, [])
+    if draft.get("uneven_rates"):
+        timeline["features"]["uneven_rates"] = draft["uneven_rates"]
     timeline["assumptions"] = list(draft.get("assumptions", []))
     used: set[str] = set()
     wanted = {str(spec["id"]) for scene in draft["scenes"] for spec in scene.get("items", []) if spec.get("id")}
@@ -1068,6 +1088,8 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
         raise RoughCutError("there is no timeline yet; write a draft and run 'storyboard build --from draft.json'")
     else:
         timeline = previous
+    if args.uneven_rates:
+        timeline.setdefault("features", {})["uneven_rates"] = args.uneven_rates
     if waiting is not None:
         timeline["requests"] = waiting.requests
     snapshot = _revision_file(job, timeline["revision"], "timeline.json")
@@ -1078,7 +1100,7 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
         "command": "storyboard", "action": "build", "ok": True, "revision": timeline["revision"],
         "storyboard": "storyboard.md", "scenes": len(timeline["scenes"]), "shots": len(main_track(timeline)["items"]),
         "length": _clock(frames_to_seconds(timeline_length_frames(timeline), rate)),
-        "notes": footage_notes(timeline, media_doc),
+        "notes": footage_notes(timeline, media_doc), "rates": rate_report(timeline, media_doc),
     }
 
 

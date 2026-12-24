@@ -340,6 +340,13 @@ def _rotation(stream: dict) -> int:
     return 0
 
 
+def _average_rate(stream: dict) -> Optional[Fraction]:
+    try:
+        return parse_rate(stream.get("avg_frame_rate"), "average rate")
+    except ValueError:
+        return None
+
+
 def _is_variable_rate(stream: dict) -> bool:
     def rate_of(key: str) -> Optional[Fraction]:
         raw = stream.get(key)
@@ -458,6 +465,8 @@ def probe_video(path: Path) -> dict:
         "duration": duration,
         "rate": rate,
         "variable_rate": _is_variable_rate(video),
+        "average_rate": _average_rate(video) or rate,
+        "bit_rate": int(video["bit_rate"]) if str(video.get("bit_rate") or "").isdigit() else None,
         "size": [int(video.get("width") or 0), int(video.get("height") or 0)],
         "rotation": _rotation(video),
         "codec": video.get("codec_name"),

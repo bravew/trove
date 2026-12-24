@@ -19,8 +19,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from . import decode
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, write_json
 from .metadata import _register_heif
-from .picture import Segment, layer_over, mix, move_box, render_segment, rgb_to_yuv
-from .preview import export_encoder, make_canvas, output_size
+from .picture import SDR, Segment, layer_over, mix, move_box, render_segment, rgb_to_yuv
+from .formats import Space
+from .preview import film_canvas, output_size
 from .sheets import Strip, to_image, write_sheets
 from .timeline import (
     PHOTO_MOVES,
@@ -82,20 +83,25 @@ def _planes(frame: np.ndarray, size: tuple[int, int]) -> list[np.ndarray]:
 def _dim(frame: np.ndarray, size: tuple[int, int], keep: float) -> np.ndarray:
     middle = np.full(frame.shape, 128, dtype=np.float32)
     middle[: size[0] * size[1]] = 16
-    return (middle + (frame - middle) * keep).round().astype(np.uint8)
+    if frame.dtype == np.uint16:
+        middle *= 4
+    return (middle + (frame - middle) * keep).round().astype(frame.dtype)
 
 
 def _zoomed(frame: np.ndarray, size: tuple[int, int], box: tuple[float, float, float, float]) -> np.ndarray:
     planes = []
     for index, plane in enumerate(_planes(frame, size)):
         part = box if index == 0 else tuple(edge / 2 for edge in box)
-        resized = Image.fromarray(plane).resize((plane.shape[1], plane.shape[0]), Image.Resampling.BICUBIC, box=part)
-        planes.append(np.asarray(resized).ravel())
+        deep = plane.dtype == np.uint16
+        picture = Image.fromarray(plane.astype(np.float32) if deep else plane)
+        resized = np.asarray(picture.resize((plane.shape[1], plane.shape[0]), Image.Resampling.BICUBIC, box=part))
+        planes.append((resized.round().clip(0, 1023).astype(np.uint16) if deep else resized).ravel())
     return np.concatenate(planes)
 
 
 def snapshot_frames(
     photo: Image.Image, under: Optional[np.ndarray], size: tuple[int, int], item: dict, first: int, count: int, rate: Fraction,
+    space: Space = SDR,
 ) -> Iterator[np.ndarray]:
     """A flash, then the photo lands as a print on the held picture of the clip.
 
@@ -104,11 +110,10 @@ def snapshot_frames(
     """
     if under is None:
         small = photo.resize((max(2, size[0] // 8), max(2, size[1] // 8)), Image.Resampling.BILINEAR)
-        under = rgb_to_yuv(small.filter(ImageFilter.GaussianBlur(max(2, size[1] // 200))).resize(size, Image.Resampling.BICUBIC))
+        under = rgb_to_yuv(small.filter(ImageFilter.GaussianBlur(max(2, size[1] // 200))).resize(size, Image.Resampling.BICUBIC), space)
     flash = max(2, round(rate / 5))
     land = max(flash, round(rate * 2 / 5))
-    white = np.full(under.shape, 128, dtype=np.uint8)
-    white[: size[0] * size[1]] = 235
+    white = rgb_to_yuv(Image.new("RGB", size, "white"), space)
     card, border = _print_card(photo, size)
     move = item.get("move") or "none"
     last = max(1, item["frames"] - 1)
@@ -121,7 +126,7 @@ def snapshot_frames(
             frame = settled
         else:
             eased = 1 - (1 - min(1.0, index / land)) ** 3
-            frame = layer_over(_print_layer(card, border, size, 1 + 0.15 * (1 - eased)))(_dim(under, size, 1 - 0.5 * eased))
+            frame = layer_over(_print_layer(card, border, size, 1 + 0.15 * (1 - eased)), space)(_dim(under, size, 1 - 0.5 * eased))
             if index >= land:
                 settled = frame
             if index < flash:
@@ -137,7 +142,7 @@ def bake_photo(
     job: Job, timeline: dict, item: dict | str, media: dict, out_dir: Path,
     *, head: int = 0, tail: int = 0, size: Optional[tuple[int, int]] = None,
 ) -> Path:
-    """Render one photo item as a silent H.264 clip and return its path.
+    """Render one photo item as a silent clip in the film's format and return its path.
 
     ``item`` is the timeline item or its id and ``media`` the media.json
     document.  The clip has exactly ``head + item["frames"] + tail`` frames at
@@ -149,9 +154,8 @@ def bake_photo(
     item = items_by_id(timeline)[item] if isinstance(item, str) else item
     if item.get("type") != "photo":
         raise RoughCutError(f"{item.get('id')} is not a photo")
-    rate = parse_rate(timeline["rate"])
     size = size or output_size(timeline, None)
-    canvas = make_canvas(job, timeline, media, size, export_encoder(size, rate), originals=True)
+    canvas, _ = film_canvas(job, timeline, media, size)
     canvas.items[item["id"]] = item
     entry = canvas.media[item["media"]]
     if not job.media_path(entry["path"], canvas.job_doc).is_file():

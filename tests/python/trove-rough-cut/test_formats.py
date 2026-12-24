@@ -1,0 +1,285 @@
+"""One frame rate for the cut, and a finished film in the footage's own format."""
+from __future__ import annotations
+
+import json
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from roughcut import color_math as cm
+from roughcut import decode, formats, picture, preview, storyboard
+from roughcut.common import Job, write_json
+from roughcut.formats import Space, conversion
+from roughcut.timeline import validate_media, validate_timeline
+
+NTSC30 = Fraction(30000, 1001)
+NTSC60 = Fraction(60000, 1001)
+SIZE = (320, 180)
+HLG = "arib-std-b67"
+TEN_BIT = "yuv420p" + "10le"
+
+
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-nostdin", *args], check=True)
+
+
+def ball(path: Path, rate: str, seconds: float) -> None:
+    """A bright bar over a patterned floor that moves 96 pixels a second to the right."""
+    _ffmpeg("-f", "lavfi", "-i", f"color=black:size={SIZE[0]}x{SIZE[1]}:rate={rate}:duration={seconds}",
+            "-vf", "geq=lum='60+30*mod(floor((X-96*T)/12)+floor(Y/12),2)+110*between(X,20+96*T,60+96*T)*between(Y,60,120)':cb=128:cr=128",
+            "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", str(path))
+
+
+def bar_positions(path: Path) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"],
+                         capture_output=True, check=True).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, SIZE[1], SIZE[0])
+    columns = (frames[:, 70:110] > 140).mean(axis=1)
+    return np.array([(np.arange(SIZE[0]) * (c > 0.5)).sum() / max(1, (c > 0.5).sum()) for c in columns])
+
+
+def deep(path: Path, codec: str = "libx265", *, transfer: str = "bt709", seconds: float = 2) -> None:
+    space, primaries = ("bt2020nc", "bt2020") if transfer != "bt709" else ("bt709", "bt709")
+    _ffmpeg("-f", "lavfi", "-i", f"gradients=size={SIZE[0]}x{SIZE[1]}:rate=30000/1001:duration={seconds}:speed=0.01:c0=0x202020:c1=0xb0b0b0:nb_colors=2",
+            "-vf", f"scale=out_color_matrix={'bt2020' if transfer != 'bt709' else 'bt709'}:out_range=tv,format={TEN_BIT},"
+                   f"setparams=range=tv:color_primaries={primaries}:color_trc={transfer}:colorspace={space}",
+            "-c:v", codec, "-preset", "ultrafast", "-crf", "8", "-tag:v", "hvc1", "-x265-params", "log-level=error",
+            "-colorspace", space, "-color_primaries", primaries, "-color_trc", transfer, "-color_range", "tv", str(path))
+
+
+def project(root: Path, files: list[dict], items: list[dict], rate: str = "30000/1001", overlays=()) -> tuple[Job, dict, dict]:
+    job = Job(root / "job")
+    for folder in (job.directory, job.sheets_dir, job.signals_dir, job.proxies_dir):
+        folder.mkdir(parents=True, exist_ok=True)
+    media = validate_media({"schema": 1, "files": files})
+    timeline = {
+        "schema": 1, "revision": 1, "rate": rate, "size": list(SIZE), "features": {}, "scenes": [],
+        "tracks": [{"id": "V1", "kind": "video", "role": "main", "items": items},
+                   {"id": "V2", "kind": "video", "role": "overlay", "items": list(overlays)}],
+        "rejected": [], "markers": [],
+    }
+    validate_timeline(timeline, media=media)
+    write_json(job.job_file, {"schema": 1, "media_root": str(root)})
+    write_json(job.media_file, media)
+    write_json(job.timeline_file, timeline)
+    return job, timeline, media
+
+
+def video(media_id: str, path: str, rate: str = "30000/1001", seconds: str = "2/1", **extra) -> dict:
+    return {"id": media_id, "path": path, "kind": "video", "duration": seconds, "rate": rate, "size": list(SIZE), "has_audio": False, **extra}
+
+
+def clip(item_id: str, media: str, at: int, frames: int, start: str = "0/1", **extra) -> dict:
+    return {"id": item_id, "type": "clip", "media": media, "in": start, "at": at, "frames": frames, **extra}
+
+
+def stream(path: Path) -> dict:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)],
+                         capture_output=True, check=True, text=True).stdout
+    return json.loads(out)["streams"][0]
+
+
+# ── frame rates ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("source, target, how", [
+    (NTSC30, NTSC30, "same"),
+    (NTSC60, NTSC30, "every"),
+    (Fraction(50), Fraction(25), "every"),
+    (Fraction(120), Fraction(24), "every"),
+    (Fraction(60), NTSC30, "every"),
+    (Fraction(30), NTSC30, "nearest"),
+    (Fraction(24), Fraction(24000, 1001), "nearest"),
+    (Fraction(25), Fraction(50), "repeat"),
+    (Fraction(60), Fraction(25), "nearest"),
+    (Fraction(25), NTSC30, "motion"),
+    (Fraction(24000, 1001), NTSC30, "motion"),
+    (NTSC30, Fraction(25), "motion"),
+])
+def test_how_each_pair_of_rates_is_converted(source, target, how):
+    assert conversion(source, target) == how
+    assert conversion(source, target, "nearest") == ("nearest" if how == "motion" else how)
+
+
+def test_a_variable_clip_counts_as_the_standard_rate_nearest_its_average():
+    entry = {"rate": "120/1", "variable_rate": True, "average_rate": "2987/100"}
+    assert formats.clip_rate(entry) == NTSC30
+
+
+def test_the_cut_takes_the_rate_and_size_with_most_time_on_screen():
+    long_file = {"id": "a", "kind": "video", "rate": "25/1", "duration": "600/1", "size": [1920, 1080]}
+    short_file = {"id": "b", "kind": "video", "rate": "60000/1001", "duration": "9/1", "size": [3840, 2160]}
+    shots = [({"in": "0", "out": "2"}, long_file), ({"in": "0", "length": "8"}, short_file)]
+    assert storyboard._default_format(shots) == ("60000/1001", [3840, 2160])
+    upright = {"id": "c", "kind": "video", "rate": "30/1", "duration": "9/1", "size": [3840, 2160], "rotation": -90}
+    assert storyboard._default_format([({"in": "0", "out": "3"}, upright)]) == ("30/1", [2160, 3840])
+
+
+def test_the_chosen_rate_leaves_the_least_uneven_footage():
+    pal = Fraction(25)
+    assert formats.common_rate({NTSC30: 4.8, NTSC60: 5.0, pal: 5.0}) == NTSC30  # 60 divides into 30; no clear majority
+    assert formats.common_rate({NTSC30: 2.0, NTSC60: 9.0}) == NTSC60
+    assert formats.common_rate({pal: 6.0, NTSC30: 4.0, NTSC60: 4.0}) == NTSC30
+    assert formats.common_rate({}) == NTSC30
+
+
+def test_uneven_rates_move_evenly_and_start_on_the_in_point(tmp_path):
+    ball(tmp_path / "a.mp4", "25", 3)
+    start = Fraction(1, 5)
+    results = {}
+    for mode in ("motion", "nearest"):
+        (tmp_path / mode).mkdir()
+        job, timeline, media = project(tmp_path, [video("a", "a.mp4", "25/1", "3/1")], [clip("s1", "a", 0, 50, "1/5")])
+        timeline["features"]["uneven_rates"] = mode
+        canvas = preview.make_canvas(job, timeline, media, SIZE, ("-c:v", "libx264", "-qp", "4"), originals=True)
+        path, _ = picture.render_segment(canvas, picture.flatten(timeline)[0], tmp_path / mode)
+        found = bar_positions(path)
+        assert len(found) == 50
+        true = 40 + 96 * (float(start) + np.arange(50) * float(1 / NTSC30))
+        results[mode] = np.abs(found - true)
+    # 96 pixels a second is 3.2 a frame, so a repeated frame is that far off.
+    assert np.percentile(results["motion"], 90) < 1.2
+    assert results["nearest"].max() > 1.8
+    assert results["motion"].mean() < results["nearest"].mean() / 2
+
+
+def test_motion_at_the_very_start_and_end_of_a_file_keeps_the_count(tmp_path):
+    ball(tmp_path / "a.mp4", "25", 2)
+    job, timeline, media = project(tmp_path, [video("a", "a.mp4", "25/1", "2/1")], [clip("s1", "a", 0, 59)])
+    canvas = preview.make_canvas(job, timeline, media, SIZE, ("-c:v", "libx264", "-qp", "4"), originals=True)
+    path, _ = picture.render_segment(canvas, picture.flatten(timeline)[0], tmp_path)
+    found = bar_positions(path)
+    assert len(found) == 59 and found[0] == pytest.approx(40, abs=1.5)
+
+
+def test_the_storyboard_says_how_mixed_rates_are_brought_together(tmp_path):
+    files = [video("a", "a.mp4"), video("b", "b.mp4", "60000/1001"), video("c", "c.mp4", "25/1")]
+    job, timeline, media = project(tmp_path, files, [clip("s1", "a", 0, 40), clip("s2", "b", 40, 30), clip("s3", "c", 70, 20)])
+    report = formats.rate_report(timeline, media)
+    assert report["mixed"] and {c["items"][0]: c["how"] for c in report["clips"]} == {"s1": "same", "s2": "every", "s3": "motion"}
+    text = storyboard.render(job, timeline, media, None)
+    assert "Every clip runs at 29.97 fps before dissolves" in text and "every 2nd frame" in text
+    timeline["tracks"][0]["items"] = timeline["tracks"][0]["items"][:1]
+    assert "Every clip runs at" not in storyboard.render(job, timeline, media, None)
+
+
+# ── the finished film ────────────────────────────────────────────────────────
+
+def info(codec="hevc", depth=10, transfer="bt709", megabits=80, size=(3840, 2160), rate=NTSC30, pix="yuv420p") -> dict:
+    return {"codec": codec, "size": list(size), "rate": rate, "bit_rate": megabits * 1_000_000,
+            "hdr": {"bit_depth": depth, "transfer": transfer, "pix_fmt": pix}}
+
+
+@pytest.fixture
+def any_encoder(monkeypatch):
+    monkeypatch.setattr(decode, "film_encoder", lambda codec, depth: (("-c:v", codec), depth))
+
+
+def test_the_film_keeps_codec_depth_hdr_and_more_than_the_bitrate(any_encoder):
+    size = (3840, 2160)
+    made = formats.delivery([(10, info())], size, NTSC30, graded=False)
+    assert (made.codec, made.space, made.megabits) == ("hevc", Space(10, "bt709"), 120)
+    made = formats.delivery([(10, info("h264", 8, megabits=50))], size, NTSC30, graded=False)
+    assert (made.codec, made.space.depth, made.megabits) == ("h264", 8, 75)
+    made = formats.delivery([(10, info(transfer=HLG)), (4, info())], size, NTSC30, graded=False)
+    assert made.space == Space(10, HLG) and made.summary() == "HEVC, 10-bit, HLG"
+    assert formats.delivery([(10, info(transfer=HLG))], size, NTSC30, graded=True).space == Space(10, "bt709")
+    half = formats.delivery([(10, info())], (1920, 1080), NTSC30, graded=False)
+    assert half.megabits == 30
+
+
+def test_what_the_film_cannot_keep_is_said(any_encoder):
+    size = (3840, 2160)
+    made = formats.delivery([(5, info("prores", 10, pix="yuv422p" + "10le"))], size, NTSC30, graded=False)
+    assert made.codec == "hevc" and any("prores" in n for n in made.notes) and any("4:2:2" in n for n in made.notes)
+    assert formats.delivery([], size, NTSC30, graded=False).space == Space(8, "bt709")
+
+
+@pytest.mark.parametrize("software", [False, True])
+def test_a_10_bit_hevc_cut_comes_out_as_10_bit_hevc(tmp_path, monkeypatch, software):
+    if software:
+        monkeypatch.setenv("TROVE_ROUGHCUT_SOFTWARE", "1")
+    decode.film_encoder.cache_clear()
+    deep(tmp_path / "a.mp4")
+    Image.linear_gradient("L").resize((640, 360)).convert("RGB").save(tmp_path / "p.jpg")
+    files = [video("a", "a.mp4"), {"id": "ph", "path": "p.jpg", "kind": "photo", "size": [640, 360]}]
+    items = [clip("s1", "a", 0, 20), {"id": "p1", "type": "photo", "media": "ph", "at": 20, "frames": 20, "move": "push-in",
+                                      "transition": {"kind": "dissolve", "frames": 8}},
+             {"id": "t1", "type": "title", "text": "The end", "at": 40, "frames": 10}]
+    over = [{"id": "t2", "type": "title", "text": "Over", "at": 2, "frames": 6}]
+    job, timeline, media = project(tmp_path, files, items, overlays=over)
+    result = preview.export_mp4(job, timeline, media, job.revision_dir(1, "mp4"))
+    decode.film_encoder.cache_clear()
+    found = stream(job.directory / result["output"])
+    assert result["frames"] == 50
+    assert (found["codec_name"], found["codec_tag_string"], found["profile"]) == ("hevc", "hvc1", "Main 10")
+    assert found["color_transfer"] == "bt709" and found["r_frame_rate"] == "30000/1001"
+    _ffmpeg("-xerror", "-i", str(job.directory / result["output"]), "-f", "null", "-")
+
+
+def test_an_hlg_cut_stays_hlg_and_a_preview_of_it_is_rec709(tmp_path):
+    deep(tmp_path / "h.mp4", transfer=HLG)
+    Image.new("RGB", (640, 360), "white").save(tmp_path / "w.png")
+    files = [video("h", "h.mp4", color={"profile": "hdr"}), {"id": "ph", "path": "w.png", "kind": "photo", "size": [640, 360]}]
+    items = [clip("s1", "h", 0, 20), {"id": "p1", "type": "photo", "media": "ph", "at": 20, "frames": 10}]
+    job, timeline, media = project(tmp_path, files, items)
+    result = preview.export_mp4(job, timeline, media, job.revision_dir(1, "mp4"))
+    out = job.directory / result["output"]
+    found = stream(out)
+    assert (found["color_transfer"], found["color_primaries"], found["color_space"]) == (HLG, "bt2020", "bt2020nc")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf", "select=eq(n\\,25)", "-frames:v", "1", "-f", "rawvideo",
+                          "-pix_fmt", TEN_BIT, "pipe:1"], capture_output=True, check=True).stdout
+    luma = np.frombuffer(raw, "<u2")[: SIZE[0] * SIZE[1]]
+    assert (np.median(luma) / 4 - 16) / 219 == pytest.approx(0.75, abs=0.01)  # HDR reference white
+    canvas = preview.make_canvas(job, timeline, media, SIZE, decode.proxy_encoder(), originals=False)
+    filters = canvas.look(items[0], canvas.media["h"], tmp_path / "h.mp4")
+    assert "space-hlg.cube" in filters[0] and "HLG brought to Rec.709" in canvas.notes[0]
+
+
+def test_log_footage_is_not_changed_by_a_viewing_lut_in_the_film(tmp_path):
+    deep(tmp_path / "a.mp4")
+    job, timeline, media = project(tmp_path, [video("a", "a.mp4", color={"profile": "log"})], [clip("s1", "a", 0, 20)])
+    canvas, _ = preview.film_canvas(job, timeline, media, SIZE)
+    assert canvas.look(timeline["tracks"][0]["items"][0], canvas.media["a"], tmp_path / "a.mp4") == ()
+    assert "as recorded" in canvas.notes[0]
+    shown = preview.make_canvas(job, timeline, media, SIZE, decode.proxy_encoder(), originals=False)
+    assert shown.look(timeline["tracks"][0]["items"][0], shown.media["a"], tmp_path / "a.mp4") != ()
+
+
+@pytest.mark.parametrize("transfer", [HLG, "smpte2084"])
+def test_sdr_goes_into_hdr_and_back(transfer):
+    grey = np.repeat(np.linspace(0, 0.7, 15)[:, None], 3, axis=1)
+    there = cm.from_rec709(transfer)(grey)
+    assert np.abs(cm.to_rec709(transfer)(there) - grey).max() < 0.004
+
+
+def test_deep_frames_mix_without_running_over():
+    a, b = np.full(6, 1023, np.uint16), np.full(6, 940, np.uint16)
+    assert picture.mix(a, b, 0).tolist() == [1023] * 6 and picture.mix(a, b, 1).tolist() == [940] * 6
+    white = picture.rgb_to_yuv(Image.new("RGB", (4, 2), "white"), Space(10))
+    assert white.dtype == np.uint16 and white.tolist() == [940] * 8 + [512] * 4
+
+
+# ── shrinking on the graphics chip ───────────────────────────────────────────
+
+def test_large_footage_is_shrunk_before_the_viewing_lut(tmp_path, monkeypatch):
+    source = tmp_path / "big.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=30:duration=0.5", "-c:v", "libx264", "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p", str(source))
+    entry = video("a", "big.mp4", "30/1", "1/2", color={"profile": "log"})
+    entry["size"] = [3840, 2160]
+    job, timeline, media = project(tmp_path, [entry], [clip("s1", "a", 0, 10)], rate="30/1")
+    canvas = preview.make_canvas(job, timeline, media, SIZE, decode.proxy_encoder(), originals=False)
+    for software in (False, True):
+        if software:
+            monkeypatch.setenv("TROVE_ROUGHCUT_SOFTWARE", "1")
+        options, chain = picture.clip_chain(canvas, timeline["tracks"][0]["items"][0], canvas.media["a"], source, 0)
+        assert chain.index("320") < chain.index("eq=contrast")
+        folder = tmp_path / f"out{software}"
+        folder.mkdir()
+        path, _ = picture.render_segment(canvas, picture.flatten(timeline)[0], folder)
+        assert picture.frame_count(path) == 10

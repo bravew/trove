@@ -33,6 +33,7 @@ CONFIDENCES = ("low", "medium", "high")
 VISIBILITY = ("exact", "area", "hidden")
 SYNC_STATUS = ("verified", "user-set", "unsynced")
 BEAT_MODES = ("off", "key-moments", "full-rhythm")
+UNEVEN_MODES = ("motion", "nearest")  # clips whose rate does not divide evenly
 PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen")
 PHOTO_MOVES = ("none", "push-in", "push-out", "pan-left", "pan-right", "pan-up", "pan-down")
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -149,6 +150,8 @@ def validate_media_doc(doc: Any) -> list[str]:
                 errors.append(f"{where}.size: must be [width, height] of positive integers")
         if "variable_rate" in entry and not isinstance(entry["variable_rate"], bool):
             errors.append(f"{where}.variable_rate: must be true or false")
+        if entry.get("average_rate") is not None:
+            _check_rate_field(entry["average_rate"], f"{where}.average_rate", errors)
         if "proxy" in entry and entry["proxy"] is not None:
             _check_rel_path(entry["proxy"], f"{where}.proxy", errors)
         if "device" in entry and entry["device"] is not None and not isinstance(entry["device"], str):
@@ -236,6 +239,8 @@ def validate_timeline_doc(
             errors.append("timeline.json.features.map_pins: must be true or false")
         if "beat_match" in features and features["beat_match"] not in BEAT_MODES:
             errors.append(f"timeline.json.features.beat_match: must be one of {', '.join(BEAT_MODES)}")
+        if features.get("uneven_rates", "motion") not in UNEVEN_MODES:
+            errors.append(f"timeline.json.features.uneven_rates: must be one of {', '.join(UNEVEN_MODES)}")
 
     media_by_id = media_index(media) if media is not None else None
     place_ids = None

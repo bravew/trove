@@ -12,6 +12,7 @@ import io
 import json
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -21,14 +22,17 @@ from typing import Iterator, Optional
 import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
+from . import color_math as cm
 from . import decode
+from .color_probe import filter_value
 from .common import Job, RoughCutError, frames_to_seconds, parse_fraction
 from .fonts import font_for
+from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
 from .timeline import main_track, visible_tracks
 
-RENDERER = 1  # raise it when the same input would give a different picture
+RENDERER = 2  # raise it when the same input would give a different picture
 WORKERS = 3
 
 
@@ -106,24 +110,42 @@ def flatten(timeline: dict, first: int = 0, last: Optional[int] = None) -> list[
 
 # ── pictures in planar 4:2:0 ─────────────────────────────────────────────────
 
-def rgb_to_yuv(image: Image.Image) -> np.ndarray:
-    """BT.709 limited range, planar 4:2:0, in the layout ffmpeg calls yuv420p."""
+SDR = Space()
+
+
+def frame_values(space: Space) -> tuple[int, type]:
+    """``(steps per 8-bit step, array type)`` of planar frames."""
+    return (1, np.uint8) if space.depth == 8 else (4, np.uint16)
+
+
+def rgb_to_yuv(image: Image.Image, space: Space = SDR) -> np.ndarray:
+    """Limited range, planar 4:2:0, in the layout of ``space.planar``.
+
+    In an HDR film, white in a photo or a title becomes HDR reference white,
+    the level that ordinary subjects have in HDR footage.
+    """
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32) / 255
+    kr, kb = 0.2126, 0.0722
+    if space.hdr:
+        shape = rgb.shape
+        rgb = cm.from_rec709(space.transfer)(rgb.reshape(-1, 3)).astype(np.float32).reshape(shape)
+        kr, kb = 0.2627, 0.0593
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    y = kr * r + (1 - kr - kb) * g + kb * b
     height, width = y.shape
 
     def half(plane: np.ndarray) -> np.ndarray:
         return plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))
 
-    u, v = half((b - y) / 1.8556), half((r - y) / 1.5748)
+    u, v = half((b - y) / (2 - 2 * kb)), half((r - y) / (2 - 2 * kr))
     planes = [(16 + 219 * y).ravel(), (128 + 224 * u).ravel(), (128 + 224 * v).ravel()]
-    return np.concatenate(planes).round().clip(0, 255).astype(np.uint8)
+    steps, kind = frame_values(space)
+    return (np.concatenate(planes) * steps).round().clip(0, 256 * steps - 1).astype(kind)
 
 
 def mix(a: np.ndarray, b: np.ndarray, weight: float) -> np.ndarray:
     share = round(weight * 256)
-    return ((a.astype(np.uint16) * (256 - share) + b.astype(np.uint16) * share + 128) >> 8).astype(np.uint8)
+    return ((a.astype(np.uint32) * (256 - share) + b.astype(np.uint32) * share + 128) >> 8).astype(a.dtype)
 
 
 def load_photo(path: Path, rotate: int = 0, *, use_profile: bool = True) -> Image.Image:
@@ -236,11 +258,11 @@ def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoo
     return max(0.0, left), max(0.0, top), min(float(board[0]), left + width), min(float(board[1]), top + height)
 
 
-def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: int, count: int) -> Iterator[np.ndarray]:
+def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: int, count: int, space: Space = SDR) -> Iterator[np.ndarray]:
     move = item.get("move") or "none"
     focus = item.get("focus")
     if move == "none":
-        still = rgb_to_yuv(photo_board(photo, size, focus=focus))
+        still = rgb_to_yuv(photo_board(photo, size, focus=focus), space)
         for _ in range(count):
             yield still
         return
@@ -252,7 +274,7 @@ def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: i
     last = max(1, item["frames"] - 1)
     for index in range(first, first + count):
         box = move_box(move, min(1.0, max(0.0, index / last)), board.size, point, zoom)
-        yield rgb_to_yuv(board.resize(size, Image.Resampling.BICUBIC, box=box))
+        yield rgb_to_yuv(board.resize(size, Image.Resampling.BICUBIC, box=box), space)
 
 
 def snapshot_backgrounds(timeline: dict) -> dict[str, tuple[str, int]]:
@@ -272,15 +294,16 @@ def snapshot_backgrounds(timeline: dict) -> dict[str, tuple[str, int]]:
     return found
 
 
-def layer_over(layer: Image.Image):
+def layer_over(layer: Image.Image, space: Space = SDR):
     """A function that lays an RGBA picture over a planar frame."""
     alpha = np.asarray(layer.getchannel("A"), dtype=np.float32) / 255
     height, width = alpha.shape
     small = alpha.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3)).ravel()
     weight = np.concatenate([alpha.ravel(), small, small])
-    colour = rgb_to_yuv(layer.convert("RGB")).astype(np.float32) * weight
+    colour = rgb_to_yuv(layer.convert("RGB"), space).astype(np.float32) * weight
+    kind = frame_values(space)[1]
     keep = 1 - weight
-    return lambda frame: (frame * keep + colour).round().astype(np.uint8)
+    return lambda frame: (frame * keep + colour).round().astype(kind)
 
 
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
@@ -343,6 +366,9 @@ class Canvas:
     photo_grade: Optional[object] = None  # (item, entry, path) -> graded picture; set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
     beneath: dict[str, tuple[str, int]] = field(default_factory=dict)  # see snapshot_backgrounds
+    space: Space = SDR
+    film: bool = False  # a finished film, not a preview: footage keeps its own colours and the finest scaler
+    uneven: str = "motion"  # how a clip whose rate does not divide evenly is converted
 
     @property
     def notes(self) -> list[str]:
@@ -361,7 +387,13 @@ class Canvas:
         if self.grade is not None:
             filters, note = self.grade(item, entry, source)
         else:
-            filters, note = _viewing(self.job, self.job_doc, entry, source)
+            if self.film and (entry.get("color") or {}).get("profile") == "log":
+                filters, note = (), "log footage as recorded, so it looks flat; turn the colour step on to convert it"
+            else:
+                filters, note = _viewing(self.job, self.job_doc, entry, source)
+            transfer = (decode.probe(source).get("hdr") or {}).get("transfer")
+            if transfer in HDR_TRANSFERS or self.space.hdr:
+                filters, note = _between(self.job, filters, note, transfer, self.space, source)
         if note:
             ids = self.looks.setdefault(note, [])
             if entry["id"] not in ids:
@@ -381,10 +413,59 @@ def _viewing_cached(color: str, source: str, original: str, lut: Optional[str]):
     return viewing_filters({"color": json.loads(color)}, Path(source), Path(original), lut)
 
 
-# Every segment must carry the same tags, or the engine refuses to join them.
-_TAGS = "setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+_CUBES = threading.Lock()
+
+
+def _between(job: Job, filters: tuple[str, ...], note: Optional[str], transfer: Optional[str], space: Space, source: Path):
+    """Bring HDR and SDR video into the film's own space."""
+    if transfer == space.transfer:
+        return (), None
+    steps, name = [], []
+    if transfer in HDR_TRANSFERS:
+        filters = ()
+        steps.append(cm.to_rec709(transfer))
+        name.append(TRANSFER_NAMES[transfer].lower())
+        note = f"{TRANSFER_NAMES[transfer]} brought to {'the HDR of this film' if space.hdr else 'Rec.709'}"
+    if space.hdr:
+        steps.append(cm.from_rec709(space.transfer))
+        name += ["rec709", TRANSFER_NAMES[space.transfer].lower()]
+        note = note or "Rec.709 placed in the HDR film at normal brightness"
+    path = job.color_dir / "cubes" / f"space-{'-'.join(name)}.cube"
+    with _CUBES:
+        if not path.is_file():
+            cm.write_cube(path, cm.build_cube(cm.chain(steps))[0], f"trove-rough-cut {path.stem}")
+    info = decode.probe(source)
+    matrix = cm.matrix_name((info.get("hdr") or {}).get("space"), int(info["size"][1]))
+    return (*filters, f"scale=in_color_matrix={matrix}:flags=bicubic,format=rgb48le,"
+            f"lut3d=file={filter_value(str(path))}:interp=tetrahedral,scale=out_color_matrix={space.matrix}:out_range=tv,"
+            "format=yuv420p10le"), note
+
 
 _TURNS = {90: ("transpose=1",), 180: ("hflip", "vflip"), 270: ("transpose=2",)}
+
+
+def _inside(picture: tuple[int, int], frame: tuple[int, int]) -> tuple[int, int]:
+    """The even size of a whole picture inside the frame."""
+    scale = min(frame[0] / picture[0], frame[1] / picture[1])
+    return tuple(max(2, min(side, round(own * scale / 2) * 2)) for own, side in zip(picture, frame))
+
+
+def _new_frames(start: Fraction, source_frame: Fraction, rate: Fraction, small: list[str], space: Space) -> tuple[Fraction, list[str]]:
+    """Seek time and filters that make in-between frames from the motion.
+
+    The filter needs a few recorded frames on both sides of a new one, so
+    reading starts early.  Its output grid begins at time 0; the In point is
+    put on that grid, and what comes before it is cut off.
+    """
+    seek = max(Fraction(0), start - source_frame * 7 / 2)
+    ahead = -(-(start - seek) * rate // 1)  # whole programme frames before the In point
+    fps = f"{rate.numerator}/{rate.denominator}"
+    return seek, [
+        *small, "settb=1/240000", f"setpts=PTS+{float(ahead / rate - (start - seek)):.9f}/TB",
+        # The filter works on 8-bit frames only.
+        "format=yuv420p", f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+        f"fps={fps}:start_time={float(ahead / rate):.9f}:round=near", f"setpts=PTS-{float(ahead / rate):.9f}/TB",
+    ]
 
 
 def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int) -> tuple[list[str], str]:
@@ -407,22 +488,37 @@ def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int
     source_frame = 1 / Fraction(info["rate"])
     seek = max(Fraction(0), start - source_frame / 2)
     width, height = canvas.size
+    turned = int(entry.get("rotate_fix") or 0) % 180 == 90
+    shown = _inside(decode.display_size(info), (height, width) if turned else (width, height))
+    # A preview shrinks the frames before anything else touches them.  A film
+    # keeps the finer scaler, and most of its clips need no scaling at all.
+    shrink = None if canvas.film else decode.gpu_scale(source, shown)
+    how = conversion(clip_rate(entry), rate, canvas.uneven)
+    small = [shrink[1]] if shrink else []
+    if not shrink and shown[0] < decode.display_size(info)[0]:
+        small = [f"scale={shown[0]}:{shown[1]}:flags=bicubic"]
+    if how == "motion":
+        seek, timing = _new_frames(start, source_frame, rate, small, canvas.space)
+    else:
+        early = source_frame / 2 if how == "nearest" and clip_rate(entry) >= 2 * rate else source_frame / 4
+        timing = [f"setpts=PTS-{float(start - seek + early):.9f}/TB",
+                  f"fps={rate.numerator}/{rate.denominator}:start_time=0:round=up", *small]
     chain = [
-        f"setpts=PTS-{float(start - seek + source_frame / 4):.9f}/TB",
-        f"fps={rate.numerator}/{rate.denominator}:start_time=0:round=up",
+        *timing,
         *_TURNS.get(int(entry.get("rotate_fix") or 0) % 360, ()),
         *canvas.look(item, entry, source),
         f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic"
-        ":out_color_matrix=bt709:out_range=tv",
+        f":out_color_matrix={canvas.space.matrix}:out_range=tv",
+        f"format={canvas.space.planar}",
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",
-        "format=yuv420p",
         f"tpad=start={lead}:start_mode=clone:stop=-1:stop_mode=clone",
-        _TAGS,
+        canvas.space.tags,
     ]
-    return [*decode.hwaccel_args(), "-ss", f"{float(seek):.6f}", "-i", str(source)], ",".join(chain)
+    return [*(shrink[0] if shrink else decode.hwaccel_args()), "-ss", f"{float(seek):.6f}", "-i", str(source)], ",".join(chain)
 
 
-def _raw_frames(command: list[str], frame_bytes: int, count: int, name: str) -> Iterator[np.ndarray]:
+def _raw_frames(command: list[str], samples: int, count: int, name: str, kind: type = np.uint8) -> Iterator[np.ndarray]:
+    frame_bytes = samples * np.dtype(kind).itemsize
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log)
         try:
@@ -433,7 +529,7 @@ def _raw_frames(command: list[str], frame_bytes: int, count: int, name: str) -> 
                     log.seek(0)
                     tail = log.read().decode("utf-8", "replace").strip().splitlines()[-3:]
                     raise RoughCutError(f"could not read {name}: {' | '.join(tail) or 'it ended early'}")
-                yield np.frombuffer(data, dtype=np.uint8)
+                yield np.frombuffer(data, dtype=kind)
         finally:
             process.kill()
             process.wait()
@@ -443,14 +539,14 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     """Frames of one item for a programme range that may reach past its edges."""
     width, height = canvas.size
     if item_id is None:
-        black = rgb_to_yuv(Image.new("RGB", canvas.size))
+        black = rgb_to_yuv(Image.new("RGB", canvas.size), canvas.space)
         for _ in range(count):
             yield black
         return
     item = canvas.items[item_id]
     first = start - item["at"]
     if item["type"] == "title":
-        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False))
+        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False), canvas.space)
         for _ in range(count):
             yield card
         return
@@ -468,32 +564,31 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
                 frames = item_frames(canvas, *canvas.beneath[item_id], 1)
                 under = next(frames)
                 frames.close()
-            yield from snapshot_frames(photo, under, canvas.size, item, first, count, canvas.rate)
+            yield from snapshot_frames(photo, under, canvas.size, item, first, count, canvas.rate, canvas.space)
             return
-        yield from photo_frames(photo, canvas.size, item, first, count)
+        yield from photo_frames(photo, canvas.size, item, first, count, canvas.space)
         return
     source = canvas.source(entry)
     options, chain = clip_chain(canvas, item, entry, source, first)
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *options, "-map", "0:v:0", "-vf", chain,
                "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
-    yield from _raw_frames(command, width * height * 3 // 2, count, entry["path"])
+    yield from _raw_frames(command, width * height * 3 // 2, count, entry["path"], frame_values(canvas.space)[1])
 
 
 def _output_args(canvas: Canvas, out: Path) -> list[str]:
     rate = canvas.rate
     scale = rate.numerator if rate.numerator >= 10000 else rate.numerator * 1000
-    return [*canvas.encoder, "-bf", "0", "-g", str(max(1, round(rate) * 2)), "-pix_fmt", "yuv420p",
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+    pixels = [] if "-pix_fmt" in canvas.encoder else ["-pix_fmt", canvas.space.planar]
+    return [*canvas.encoder, "-bf", "0", "-g", str(max(1, round(rate) * 2)), *pixels, *canvas.space.options,
             "-video_track_timescale", str(scale), "-an", "-map_metadata", "-1", "-f", "mp4", str(out)]
 
 
 def _encode(canvas: Canvas, frames: Iterator[np.ndarray], out: Path) -> None:
     width, height = canvas.size
     rate = canvas.rate
-    command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+    command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", canvas.space.planar,
                "-s", f"{width}x{height}", "-r", f"{rate.numerator}/{rate.denominator}",
-               "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-               "-i", "pipe:0", "-vf", _TAGS, *_output_args(canvas, out)]
+               *canvas.space.options, "-i", "pipe:0", "-vf", canvas.space.tags, *_output_args(canvas, out)]
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=log)
         try:
@@ -530,7 +625,7 @@ def _composite(canvas: Canvas, segment: Segment) -> Iterator[np.ndarray]:
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     for text_id in segment.texts:
         layer = Image.alpha_composite(layer, draw_title(canvas.items[text_id]["text"], canvas.size, over=True))
-    over = layer_over(layer)
+    over = layer_over(layer, canvas.space)
     for frame in shown:
         yield over(frame)
 
@@ -545,7 +640,7 @@ def frame_count(path: Path) -> int:
 
 def _key(canvas: Canvas, segment: Segment) -> str:
     """Everything that decides the picture.  A moved but unchanged shot keeps its key."""
-    parts: list = [RENDERER, segment.frames, canvas.size, str(canvas.rate), canvas.encoder]
+    parts: list = [RENDERER, segment.frames, canvas.size, str(canvas.rate), canvas.encoder, canvas.space.depth, canvas.space.transfer]
     for item_id in (segment.a, segment.b):
         if item_id is None:
             parts.append(None)
@@ -566,6 +661,7 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             part["source"] = [str(source), stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix")]
             if entry["kind"] == "video":
                 part["look"] = list(canvas.look(item, entry, source))
+                part["rate"] = conversion(clip_rate(entry), canvas.rate, canvas.uneven)
             elif canvas.grade is not None and canvas.photo_grade is not None:
                 part["look"] = canvas.grade.key(item, entry)
         parts.append(part)

@@ -21,9 +21,7 @@ from . import metadata
 from .common import RoughCutError
 
 _PTS_RE = re.compile(r"pts_time:\s*(-?[\d.]+)")
-_ENCODERS = (
-    ("h264_videotoolbox",) if sys.platform == "darwin" else ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf")
-)
+_VENDORS = ("videotoolbox",) if sys.platform == "darwin" else ("nvenc", "qsv", "amf", "mf")
 
 
 def run_ffmpeg(args: list[str], what: str) -> None:
@@ -35,24 +33,94 @@ def run_ffmpeg(args: list[str], what: str) -> None:
         raise RoughCutError(f"{what} failed: {' | '.join(tail) or 'ffmpeg gave no reason'}")
 
 
+def _encodes(args: tuple[str, ...]) -> bool:
+    """A short test encode.  ffmpeg lists encoders for hardware that is not there."""
+    test = subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=0.2", *args,
+         "-f", "null", "-"], capture_output=True)
+    return test.returncode == 0
+
+
+@functools.lru_cache(maxsize=1)
+def names_chroma_place() -> bool:
+    """Can this ffmpeg write where the colour samples sit?  Files that differ in it cannot be joined."""
+    shown = subprocess.run(["ffmpeg", "-hide_banner", "-h", "filter=setparams"], capture_output=True, text=True)
+    return "chroma_location" in shown.stdout
+
+
+def software_only() -> bool:
+    return bool(os.environ.get("TROVE_ROUGHCUT_SOFTWARE"))
+
+
 @functools.lru_cache(maxsize=1)
 def proxy_encoder() -> tuple[str, ...]:
     """Hardware H.264 when a short test encode works, otherwise libx264."""
-    if not os.environ.get("TROVE_ROUGHCUT_SOFTWARE"):
-        for name in _ENCODERS:
-            test = subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=0.2",
-                 "-pix_fmt", "yuv420p", "-c:v", name, "-b:v", "4M", "-f", "null", "-"],
-                capture_output=True,
-            )
-            if test.returncode == 0:
-                return ("-c:v", name, "-b:v", "4M")
+    if not software_only():
+        for vendor in _VENDORS:
+            encoder = ("-c:v", f"h264_{vendor}", "-b:v", "4M")
+            if _encodes((*encoder, "-pix_fmt", "yuv420p")):
+                return encoder
     return ("-c:v", "libx264", "-preset", "veryfast", "-crf", "24")
+
+
+@functools.lru_cache(maxsize=8)
+def film_encoder(codec: str, depth: int) -> tuple[tuple[str, ...], int]:
+    """``(encoder options, bit depth)`` for a finished film: hardware first, then software.
+
+    Hardware options come without a bitrate; the caller adds it.
+    """
+    tag = ("-tag:v", "hvc1") if codec == "hevc" else ()
+    profile = ("-profile:v", "main10") if codec == "hevc" and depth == 10 else ()
+    hardware = "p010le" if depth == 10 else "yuv420p"
+    if not software_only():
+        for vendor in _VENDORS:
+            encoder = ("-c:v", f"{codec}_{vendor}", *profile, "-pix_fmt", hardware, *tag)
+            if _encodes((*encoder, "-b:v", "20M")):
+                return encoder, depth
+    planar = "yuv420p10le" if depth == 10 else "yuv420p"
+    if codec == "hevc":
+        encoder = ("-c:v", "libx265", "-preset", "medium", "-crf", "14", *profile, "-x265-params", "log-level=error", "-pix_fmt", planar, *tag)
+        if _encodes(encoder):
+            return encoder, depth
+    if depth == 10:
+        return film_encoder(codec, 8)
+    return ("-c:v", "libx264", "-preset", "medium", "-crf", "14", "-pix_fmt", "yuv420p"), 8
 
 
 def hwaccel_args() -> list[str]:
     """Hardware decode by default; ffmpeg falls back to software by itself."""
-    return [] if os.environ.get("TROVE_ROUGHCUT_SOFTWARE") else ["-hwaccel", "auto"]
+    return [] if software_only() else ["-hwaccel", "auto"]
+
+
+# Frames stay on the graphics chip until they are small.  Copying 4K frames to
+# memory and scaling or colouring them there keeps several cores busy.
+_GPU_SCALERS = (("videotoolbox", "videotoolbox_vld", "scale_vt"),) if sys.platform == "darwin" else (("cuda", "cuda", "scale_cuda"),)
+
+
+@functools.lru_cache(maxsize=4096)
+def _gpu_scaling(path: str, mtime_ns: int, width: int, height: int) -> Optional[tuple[tuple[str, ...], str]]:
+    info = _probe(path, mtime_ns)
+    deep = ((info.get("hdr") or {}).get("bit_depth") or 8) > 8
+    for accel, surface, scaler in _GPU_SCALERS:
+        options = ("-hwaccel", accel, "-hwaccel_output_format", surface)
+        chain = f"{scaler}=w={width}:h={height},hwdownload,format={'p010le' if deep else 'nv12'}"
+        # Turned files, odd chroma and unsupported codecs fail here, and then use the ordinary way.
+        test = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *options, "-i", path, "-map", "0:v:0", "-vf", chain,
+                               "-frames:v", "1", "-f", "null", "-"], capture_output=True)
+        if test.returncode == 0 and not test.stderr.strip():
+            return options, chain
+    return None
+
+
+def gpu_scale(path: Path, size: tuple[int, int]) -> Optional[tuple[tuple[str, ...], str]]:
+    """``(input options, filter)`` that decode and shrink on the graphics chip, or None."""
+    info = probe(path)
+    pixels = info["size"][0] * info["size"][1]
+    if pixels < 1920 * 1080 or pixels < 2 * size[0] * size[1]:
+        return None
+    if software_only() or display_size(info) != tuple(info["size"]):
+        return None
+    return _gpu_scaling(str(path), Path(path).stat().st_mtime_ns, *size)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -77,6 +145,11 @@ def fit(size: tuple[int, int], width: int) -> tuple[int, int]:
     return max(2, round(size[0] * scale / 2) * 2), max(2, round(size[1] * scale / 2) * 2)
 
 
+def _twice(size: tuple[int, int], source) -> tuple[int, int]:
+    """Twice the wanted size, so the last step down is still a clean average."""
+    return min(size[0] * 2, source[0]) // 2 * 2, min(size[1] * 2, source[1]) // 2 * 2
+
+
 def read_frames(
     path: Path,
     size: tuple[int, int],
@@ -97,8 +170,10 @@ def read_frames(
     """
     width, height = size
     channels = 1 if pix_fmt == "gray" else 3
-    chain = ",".join([*filters, f"scale={width}:{height}:flags=area", f"format={pix_fmt}", "showinfo=checksum=0"])
-    command = ["ffmpeg", "-y", "-hide_banner", "-nostats", "-loglevel", "info", "-nostdin", *hwaccel_args()]
+    # A second branch or other outputs need the full frames, so only a plain read shrinks on the GPU.
+    shrink = gpu_scale(path, _twice(size, probe(path)["size"])) if not (side_filter or outputs) else None
+    chain = ",".join([*([shrink[1]] if shrink else []), *filters, f"scale={width}:{height}:flags=area", f"format={pix_fmt}", "showinfo=checksum=0"])
+    command = ["ffmpeg", "-y", "-hide_banner", "-nostats", "-loglevel", "info", "-nostdin", *(shrink[0] if shrink else hwaccel_args())]
     if keyframes:
         command += ["-skip_frame", "nokey"]
     if start is not None:

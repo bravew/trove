@@ -322,6 +322,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--id", dest="item_id", help="left-out id to restore (restore)")
     p.add_argument("--from", dest="draft", metavar="FILE", help="draft JSON for the first cut (build)")
     p.add_argument("--prefer", choices=["length", "out"], help="which one wins when Length and Out disagree")
+    p.add_argument("--uneven-rates", choices=["motion", "nearest"], dest="uneven_rates",
+                   help="how clips whose frame rate does not divide evenly are converted (default motion)")
     p.add_argument("--keep", choices=["storyboard", "timeline"], help="settle a conflict; the other side is backed up")
     p.add_argument("--done", action="append", default=[], metavar="N=ANSWER", help="move request N to the history (apply)")
 

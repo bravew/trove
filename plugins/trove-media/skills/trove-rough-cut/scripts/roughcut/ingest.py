@@ -398,6 +398,8 @@ def ingest_folder(args) -> dict:
             entry["duration"] = frac_str(info["duration"])
             entry["rate"] = frac_str(info["rate"])
             entry["variable_rate"] = bool(info["variable_rate"])
+            if entry["variable_rate"]:
+                entry["average_rate"] = frac_str(info["average_rate"])
             entry["size"] = info["size"]
             entry["rotation"] = info["rotation"]
             entry["has_audio"] = info["has_audio"]
