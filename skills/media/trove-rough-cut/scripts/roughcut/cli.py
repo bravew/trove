@@ -84,7 +84,7 @@ def cmd_export(args: argparse.Namespace) -> dict:
     if target == "capcut":
         from .export_capcut import export_capcut
 
-        return export_capcut(job, timeline, media, out_dir)
+        return _with_credits(job, timeline, out_dir, export_capcut(job, timeline, media, out_dir))
     if target == "remotion":
         from .export_remotion import export_remotion
 
