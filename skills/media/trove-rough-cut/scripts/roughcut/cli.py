@@ -56,18 +56,18 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
         baked = bake_for_export(job, timeline, media)
         result = export_file(timeline, media, job.media_root(job_doc), out_dir, target, baked=baked)
-        return {
+        return _with_credits(job, timeline, out_dir, {
             "command": "export",
             "target": target,
             "revision": timeline.get("revision", 0),
             "output": display_path(result["output"], job.directory),
             "loss_report": display_path(result["loss_report"], job.directory),
             "lost": len(result["report"]["lost"]),
-        }
+        })
     if target == "mp4":
         from .preview import export_mp4
 
-        return export_mp4(job, timeline, media, out_dir)
+        return _with_credits(job, timeline, out_dir, export_mp4(job, timeline, media, out_dir))
     if target == "capcut":
         from .export_capcut import export_capcut
 
@@ -77,6 +77,18 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
         return export_remotion(job, timeline, media, out_dir)
     raise RoughCutError(f"unknown export target {target!r}")
+
+
+def _with_credits(job: Job, timeline: dict, out_dir: Path, result: dict) -> dict:
+    """Add credits.md beside the export and name any b-roll whose rights are open."""
+    from .ledger import write_export_credits
+
+    warnings = write_export_credits(job, timeline, out_dir)
+    if (out_dir / "credits.md").is_file():
+        result["credits"] = display_path(out_dir / "credits.md", job.directory)
+    if warnings:
+        result["rights_warnings"] = warnings
+    return result
 
 
 def cmd_check(args: argparse.Namespace) -> dict:
@@ -119,6 +131,9 @@ def cmd_check(args: argparse.Namespace) -> dict:
             problems.extend(exc.errors)
     else:
         problems.append("timeline.json is missing; run storyboard build")
+    from .ledger import verify_files
+
+    problems.extend(verify_files(job))
     return {
         "command": "check",
         "ok": not problems,
@@ -283,12 +298,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lng", type=float)
 
     p = add("broll", cmd_broll, "source b-roll with clear rights")
-    p.add_argument("action", choices=["search", "fetch", "add", "list"])
-    p.add_argument("query", nargs="*", help="search words or a pasted link")
-    p.add_argument("--source", choices=["folder", "pexels", "pixabay", "youtube"], default=None)
-    p.add_argument("--approve", help="approval reference for a download")
+    p.add_argument("action", choices=["search", "fetch", "add", "score", "list"])
+    p.add_argument("query", nargs="*", help="subject words, a pasted link, a result id or a file")
+    p.add_argument("--source", choices=["folder", "unused", "pexels", "pixabay", "youtube"], default=None)
+    p.add_argument("--folder", help="the user's b-roll folder or trove-broll-ingest library")
+    p.add_argument("--scene", help="take place, season and time of day from this scene")
+    p.add_argument("--place", help="take them from this place id")
+    p.add_argument("--place-name", help="place name to search for")
+    p.add_argument("--season", choices=["winter", "spring", "summer", "autumn"])
+    p.add_argument("--time", choices=["night", "sunrise", "morning", "midday", "afternoon", "sunset", "evening"])
+    p.add_argument("--cc-only", action="store_true", help="YouTube's Creative Commons filter (not tried live)")
+    p.add_argument("--dry-run", action="store_true", help="show the search words and send nothing")
+    p.add_argument("--section", help="part of a YouTube clip, e.g. 1:10-1:25")
+    p.add_argument("--approve", help="the approval code shown for one clip")
+    p.add_argument("--out", help="folder for downloaded b-roll (default: JOB/broll)")
+    p.add_argument("--own", action="store_true", help="the user's own footage, with confirmed rights")
+    p.add_argument("--licence", help="the licence the user stated for a local file")
+    p.add_argument("--creator", help="who made a local file")
+    p.add_argument("--link", help="where a local file came from")
+    p.add_argument("--seen", help="what in the frames shows the score")
+    p.add_argument("--place-match", choices=["contradicted", "possible", "supported", "unknown"])
+    p.add_argument("--season-match", choices=["contradicted", "possible", "supported", "unknown"])
+    p.add_argument("--time-match", choices=["contradicted", "possible", "supported", "unknown"])
     p.add_argument("--limit", type=int, default=6)
-    p.add_argument("--url", help="pasted link or approved result url")
+    p.add_argument("--url", help="pasted YouTube link")
 
     p = add("map", cmd_map, "map pins and map transition clips")
     p.add_argument("action", choices=["plan", "place"])
@@ -348,6 +381,10 @@ def _print_human(result: dict) -> None:
     if command == "export":
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")
+        for warning in result.get("rights_warnings", []):
+            print(f"rights: {warning}")
+        if result.get("credits"):
+            print(f"credits: {result['credits']}")
         return
     if command == "check":
         if result["ok"]:

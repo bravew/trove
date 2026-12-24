@@ -119,9 +119,10 @@ def validate_media_doc(doc: Any) -> list[str]:
             if entry_id in seen:
                 errors.append(f"{where}: duplicate id {entry_id!r}")
             seen.add(entry_id)
-        external = entry.get("external") is True
         if "external" in entry and not isinstance(entry["external"], bool):
             errors.append(f"{where}.external: must be true or false")
+        # A soundtrack or b-roll clip can live outside the footage folder.
+        external = entry.get("external") is True or entry.get("broll") is not None
         _check_rel_path(entry.get("path"), f"{where}.path", errors, external=external)
         kind = entry.get("kind")
         if kind not in MEDIA_KINDS:

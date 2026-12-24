@@ -465,6 +465,10 @@ def ingest_folder(args) -> dict:
     panoramas = _detect_panoramas(entries, folder)
     recordings = _detect_split_recordings(entries)
 
+    # B-roll added by 'roughcut broll' lives outside the folder; it stays in media.json.
+    kept_broll = [e for e in existing_media.values() if isinstance(e, dict) and e.get("broll")]
+    entries += kept_broll
+
     media_doc: dict[str, Any] = {
         "schema": 1,
         "generated_at": utc_now(),
