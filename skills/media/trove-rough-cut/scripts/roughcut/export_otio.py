@@ -84,7 +84,7 @@ def _transition_frames(item: dict) -> int:
 def _item_metadata(item: dict) -> dict:
     keys = (
         "id", "type", "scene", "place", "why", "notes", "status", "locked",
-        "beat", "transition", "treatment", "move", "layout", "text", "style",
+        "beat", "transition", "treatment", "move", "focus", "layout", "text", "style",
         "title", "camera",
     )
     payload = {key: item[key] for key in keys if key in item and item[key] is not None}
@@ -133,8 +133,13 @@ def build_otio(
     *,
     include_disabled: bool = True,
     for_xml: bool = False,
+    baked: Optional[dict] = None,
 ):
-    """Build an OTIO Timeline from a validated ``timeline.json``."""
+    """Build an OTIO Timeline from a validated ``timeline.json``.
+
+    ``baked`` maps a photo item id to ``{"path", "head", "frames"}``: a video
+    clip that stands in for the still, with ``head`` spare frames before it.
+    """
     otio, ot = _otio()
     timeline_rate = parse_rate(timeline["rate"])
     media_by_id = media_index(media_doc)
@@ -248,18 +253,29 @@ def build_otio(
                     _add_rt(ot, tc_offset + source_in, xml_rate),
                     _add_rt(ot, source_duration, xml_rate),
                 )
+                reference_meta = {
+                    "media": media_id,
+                    "path": entry["path"],
+                    "timecode_offset_s": frac_str(tc_offset),
+                }
+                clip_file = (baked or {}).get(item["id"])
+                if clip_file:
+                    target_url = str(Path(clip_file["path"]).resolve())
+                    available_range = ot.TimeRange(
+                        _add_rt(ot, Fraction(0), timeline_rate),
+                        _add_rt(ot, Fraction(clip_file["frames"]) / timeline_rate, timeline_rate),
+                    )
+                    source_range = ot.TimeRange(
+                        _add_rt(ot, Fraction(clip_file["head"]) / timeline_rate, timeline_rate),
+                        _add_rt(ot, source_duration, timeline_rate),
+                    )
+                    reference_meta["baked"] = True
                 media_reference = otio.schema.ExternalReference(
                     target_url=target_url,
                     available_range=available_range,
-                    metadata={
-                        "roughcut": {
-                            "media": media_id,
-                            "path": entry["path"],
-                            "timecode_offset_s": frac_str(tc_offset),
-                        }
-                    },
+                    metadata={"roughcut": reference_meta},
                 )
-                media_reference.name = Path(entry["path"]).name
+                media_reference.name = Path(clip_file["path"] if clip_file else entry["path"]).name
             clip = otio.schema.Clip(
                 name=item["id"],
                 media_reference=media_reference,
@@ -285,12 +301,26 @@ def build_otio(
     return result
 
 
-def loss_report(timeline: dict, target: str) -> dict:
+def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> dict:
     """Everything the target format cannot carry, stated explicitly."""
     normalized = normalize_target(target)
     lost: list[dict] = []
     notes: list[str] = []
+    baked = baked or {}
     items = [item for track in timeline.get("tracks", []) for item in track.get("items", [])]
+    for track in timeline.get("tracks", []):
+        if normalized == "xml" and not track.get("enabled", True):
+            continue
+        for item in track.get("items", []):
+            if item.get("id") in baked:
+                lost.append(
+                    {
+                        "kind": "photo_baked",
+                        "item": item["id"],
+                        "detail": "the photo is a video clip made to look like the preview, so its move and layout "
+                        f"cannot be changed in the editor; the original is {baked[item['id']]['source']}",
+                    }
+                )
     if normalized == "xml":
         for track in timeline.get("tracks", []):
             if not track.get("enabled", True):
@@ -315,7 +345,7 @@ def loss_report(timeline: dict, target: str) -> dict:
             {
                 field
                 for item in items
-                for field in ("scene", "place", "why", "notes", "status", "locked", "beat", "treatment", "move", "layout", "style")
+                for field in ("scene", "place", "why", "notes", "status", "locked", "beat", "treatment", "move", "focus", "layout", "style")
                 if item.get(field) not in (None, False)
             }
         )
@@ -337,7 +367,7 @@ def loss_report(timeline: dict, target: str) -> dict:
         for track in timeline.get("tracks", []):
             track_items = sorted(track.get("items", []), key=lambda entry: entry["at"])
             for index, item in enumerate(track_items):
-                if item.get("type") != "photo":
+                if item.get("type") != "photo" or item["id"] in baked:
                     continue
                 if item.get("move") not in (None, "none"):
                     lost.append(
@@ -376,7 +406,7 @@ def loss_report(timeline: dict, target: str) -> dict:
         for track in timeline.get("tracks", []):
             track_items = sorted(track.get("items", []), key=lambda entry: entry["at"])
             for item in track_items:
-                if item.get("type") == "photo" and item.get("move") not in (None, "none"):
+                if item.get("type") == "photo" and item["id"] not in baked and item.get("move") not in (None, "none"):
                     lost.append(
                         {
                             "kind": "photo_move",
@@ -491,7 +521,7 @@ def _xml_rate(rate_e: ElementTree.Element) -> Fraction:
     return Fraction(base * 1000, 1001) if ntsc else Fraction(base)
 
 
-def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path) -> None:
+def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path, baked: Optional[dict] = None) -> None:
     """Correct what the adapter gets wrong in Premiere XML.
 
     It writes plain paths where the format wants a URL, says every file has
@@ -503,6 +533,9 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path) -
     tree = ElementTree.parse(path)
     root = tree.getroot()
     by_path = {_media_abs_path(entry, media_root): entry for entry in media_doc["files"]}
+    # A baked photo is a silent clip at the rate and size of the sequence.
+    clip = {"kind": "video", "rate": timeline["rate"], "size": timeline["size"], "has_audio": False}
+    by_path.update({str(Path(b["path"]).resolve()): clip for b in (baked or {}).values()})
 
     def size_into(parent: ElementTree.Element, size: Any) -> None:
         for tag, value in zip(("width", "height"), size):
@@ -581,6 +614,7 @@ def export_file(
     media_root: Path,
     out_dir: Path,
     target: str,
+    baked: Optional[dict] = None,
 ) -> dict:
     """Write the export file, its loss report and an export manifest."""
     otio, _ = _otio()
@@ -591,14 +625,14 @@ def export_file(
     timeline_for_report["_media_index"] = media_index(media_doc)
     if normalized == "otio":
         output = out_dir / "roughcut.otio"
-        document = build_otio(timeline, media_doc, media_root, include_disabled=True, for_xml=False)
+        document = build_otio(timeline, media_doc, media_root, include_disabled=True, for_xml=False, baked=baked)
         otio.adapters.write_to_file(document, str(output), adapter_name="otio_json")
     else:
         output = out_dir / "roughcut.xml"
-        document = build_otio(timeline, media_doc, media_root, include_disabled=False, for_xml=True)
+        document = build_otio(timeline, media_doc, media_root, include_disabled=False, for_xml=True, baked=baked)
         otio.adapters.write_to_file(document, str(output), adapter_name="fcp_xml")
-        _polish_xml(output, timeline, media_doc, Path(media_root))
-    report = loss_report(timeline_for_report, normalized)
+        _polish_xml(output, timeline, media_doc, Path(media_root), baked)
+    report = loss_report(timeline_for_report, normalized, baked)
     report_path = out_dir / "loss-report.json"
     write_json(report_path, report)
     manifest = {
