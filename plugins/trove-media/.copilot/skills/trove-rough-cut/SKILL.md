@@ -259,7 +259,7 @@ flat. Explain Remotion's licence before offering that export. See
 ... export --to premiere --job JOB    # XML for older versions
 ... export --to capcut --job JOB      # numbered clips and an edit list
 ... export --to remotion --job JOB    # a project to render or extend
-... export --to mp4 --job JOB         # full size from the originals, -14 LUFS
+... export --to mp4 --job JOB         # full size from the originals, -14 LUFS target
 ... check --job JOB
 ```
 

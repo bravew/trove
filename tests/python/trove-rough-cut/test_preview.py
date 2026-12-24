@@ -315,6 +315,13 @@ def test_the_voice_scan_starts_at_the_start_of_the_file_and_keeps_what_reaches_t
     assert ranges == [(4.0, 6.0), (8.0, 9.0)]
 
 
+def test_the_loudness_note_says_what_the_file_measures():
+    assert preview.loudness_note({"input_i": "-14.0"}) == "loudness measured at -14.0 LUFS (target -14 LUFS)"
+    missed = preview.loudness_note({"input_i": "-15.26", "note": "the peak ceiling held the gain back"})
+    assert missed == "loudness measured at -15.3 LUFS, -14 LUFS asked: the peak ceiling held the gain back"
+    assert preview.loudness_note(None) == "the sound is too quiet to normalise; loudness was left as recorded"
+
+
 def test_the_simple_method_takes_over_without_the_package(monkeypatch):
     monkeypatch.setattr(speech, "detected_ranges", lambda samples: None)
     assert speech.find_speech(syllables(2))[1] == "simple method"

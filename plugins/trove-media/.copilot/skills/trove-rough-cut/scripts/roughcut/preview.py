@@ -260,11 +260,11 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
             engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
         main, music = soundtrack.build(canvas, timeline, first, last)
         mixed, peak = mix_sound(picture, main, music, work, made)
-        finished = mixed
+        finished, loud = mixed, None
         if loudness and (peak > 0.003 or music is not None):
             finished = work / "loud.mp4"
             made.append(finished)
-            engine("loudness.py", [str(mixed), "-I", str(LOUDNESS_LUFS), "-o", str(finished)], "setting the loudness")
+            loud = engine("loudness.py", [str(mixed), "-I", str(LOUDNESS_LUFS), "-o", str(finished)], "setting the loudness")
         count = frame_count(finished)
         if count != last - first:
             raise RoughCutError(f"the render has {count} frames and the timeline has {last - first}; nothing was replaced")
@@ -274,7 +274,19 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
             path.unlink(missing_ok=True)
         if not any(work.iterdir()):
             work.rmdir()
-    return {"segments": segments, "files": files, "reused": reused, "sound": main, "frames": count}
+    return {"segments": segments, "files": files, "reused": reused, "sound": main, "frames": count,
+            "loudness": (loud or {}).get("result")}
+
+
+def loudness_note(heard: Optional[dict]) -> str:
+    """What the MP4's sound measures, and why when it missed the target."""
+    if not heard or heard.get("input_i") is None:
+        return "the sound is too quiet to normalise; loudness was left as recorded"
+    measured = float(heard["input_i"])
+    if abs(measured - LOUDNESS_LUFS) <= 0.5:
+        return f"loudness measured at {measured:.1f} LUFS (target {LOUDNESS_LUFS} LUFS)"
+    reason = f": {heard['note']}" if heard.get("note") else ""
+    return f"loudness measured at {measured:.1f} LUFS, {LOUDNESS_LUFS} LUFS asked{reason}"
 
 
 def _load(job: Job) -> tuple[dict, dict]:
@@ -347,7 +359,8 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
     lost = [{"kind": "note", "detail": note} for note in [*film.notes, *canvas.notes] + held_frames(canvas, result["segments"])]
     report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
-              "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s", f"loudness set to {LOUDNESS_LUFS} LUFS"]}
+              "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s",
+                        loudness_note(result.get("loudness"))]}
     write_json(out_dir / "loss-report.json", report)
     write_json(out_dir / "export.json", {"target": "mp4", "format": "mp4", "revision": report["revision"],
                                          "files": [out.name, "loss-report.json"], "loss_report": report, "generated": utc_now()})
