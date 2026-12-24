@@ -332,3 +332,19 @@ def test_the_makers_own_mode_field_decides_even_when_the_picture_is_flat(mode, p
     result = color_probe.detect_profile(info, stats=flat)
     assert result["profile"] == profile
     assert ("question" in result) == (profile == "unknown")
+
+
+def test_sheet_titles_draw_chinese_file_names():
+    from PIL import Image
+
+    from roughcut import fonts, sheets
+
+    if not fonts.can_draw("成都火锅"):
+        pytest.skip("no Chinese font on this system")
+
+    def page(title):
+        strip = sheets.Strip("m001", title, [("0:00:01.00", Image.new("RGB", (32, 18)), None)])
+        return sheets.draw_page([(strip, 0, 1, False)]).tobytes()
+
+    # A face without these characters draws the same box for each of them.
+    assert page("成都") != page("火锅")

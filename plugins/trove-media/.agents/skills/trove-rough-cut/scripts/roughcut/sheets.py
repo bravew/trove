@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from . import color_probe, decode
 from .common import Job, RoughCutError, job_from_args
+from .fonts import font_for
 from .metadata import PROXY_EXTENSIONS
 from .timeline import load_media, media_index
 
@@ -39,10 +40,6 @@ def clock_label(seconds: float) -> str:
     minutes, rest = divmod(whole, 60)
     hours, minutes = divmod(int(minutes), 60)
     return f"{hours}:{minutes:02d}:{rest:05.2f}"
-
-
-def _font(size: int):
-    return ImageFont.load_default(size=size)
 
 
 def _clip_text(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> str:
@@ -88,11 +85,11 @@ def draw_page(page: list[tuple[Strip, int, int, bool]], columns: int = COLUMNS) 
     height = sum(HEADER_H + (CELL[1] + LABEL_H) * max(1, -(-(end - start) // columns)) for _, start, end, _ in page)
     canvas = Image.new("RGB", (CELL[0] * columns, height), (18, 18, 20))
     draw = ImageDraw.Draw(canvas)
-    small, large = _font(13), _font(15)
     y = 0
     for strip, start, end, continued in page:
         draw.rectangle([0, y, canvas.width, y + HEADER_H - 1], fill=(44, 46, 54))
         title = f"{strip.media_id}  {strip.title}" + ("  (continued)" if continued else "")
+        large = font_for(title + "…", 15)
         draw.text((8, y + 4), _clip_text(draw, title, large, canvas.width - 16), font=large, fill=(240, 240, 240))
         y += HEADER_H
         for index, (label, picture, flag) in enumerate(strip.cells[start:end]):
@@ -105,6 +102,7 @@ def draw_page(page: list[tuple[Strip, int, int, bool]], columns: int = COLUMNS) 
             if flag:
                 draw.rectangle([x0 + 1, y0 + 1, x0 + CELL[0] - 2, y0 + CELL[1] - 2], outline=FLAG_COLOUR, width=3)
             text = f"{label}  {flag}" if flag else label
+            small = font_for(text + "…", 13)
             draw.text((x0 + 6, y0 + CELL[1] + 2), _clip_text(draw, text, small, CELL[0] - 12), font=small, fill=colour)
         y += (CELL[1] + LABEL_H) * max(1, -(-(end - start) // columns))
     return canvas
