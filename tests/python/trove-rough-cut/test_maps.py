@@ -4,14 +4,13 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from roughcut import decode, ingest, maps, places, preview, storyboard, soundtrack
+from roughcut import decode, ingest, maps, places
 from roughcut.cli import build_parser
 from roughcut.common import Job, RoughCutError, read_json, write_json
 from roughcut.timeline import empty_timeline, validate_media_doc, validate_timeline
@@ -427,7 +426,7 @@ def test_map_clip_becomes_a_normal_item_once_per_break(tmp_path):
     assert item["in"] == "0/1" and item["why"] == "Map: North Quay to Old Market"
     media = read_json(job.media_file)
     entry = next(e for e in media["files"] if e["id"] == placed["media"])
-    assert entry["path"] == f"@job/maps/p001-p002-car/map.mp4" and entry["origin"] == "map"
+    assert entry["path"] == "@job/maps/p001-p002-car/map.mp4" and entry["origin"] == "map"
     assert entry["map"]["positions"] == {"p001": [PHOTO_LAT, PHOTO_LNG], "p002": [MARKET_LAT, MARKET_LNG]}
     text = job.storyboard_file.read_text(encoding="utf-8")
     assert "| x001 | proposed | 00:00:03:00 | 0.5 s | Map: North Quay to Old Market | map.mp4 | 0.00 | 0.50 | cut |" in text

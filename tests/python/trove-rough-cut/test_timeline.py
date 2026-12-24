@@ -6,7 +6,7 @@ from fractions import Fraction
 
 import pytest
 
-from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
+from fixture_builder import LENGTH_FRAMES, build_fixture
 from roughcut.common import (
     SchemaError,
     format_timecode,

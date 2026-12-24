@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
-import shutil
 import subprocess
 import threading
 import time
@@ -12,7 +10,7 @@ import warnings
 from pathlib import Path
 
 import pytest
-from PIL import Image, ExifTags
+from PIL import Image
 from PIL.TiffImagePlugin import IFDRational as R
 
 from roughcut import color_probe, ingest, metadata, places

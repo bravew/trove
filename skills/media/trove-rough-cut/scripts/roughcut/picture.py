@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import json
 import subprocess
 import tempfile
@@ -18,10 +19,10 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
 
 from . import decode
-from .common import Job, RoughCutError, frames_to_seconds, parse_fraction, parse_rate
+from .common import Job, RoughCutError, frames_to_seconds, parse_fraction
 from .fonts import font_for
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
@@ -125,17 +126,29 @@ def mix(a: np.ndarray, b: np.ndarray, weight: float) -> np.ndarray:
     return ((a.astype(np.uint16) * (256 - share) + b.astype(np.uint16) * share + 128) >> 8).astype(np.uint8)
 
 
-def load_photo(path: Path, rotate: int = 0) -> Image.Image:
+def load_photo(path: Path, rotate: int = 0, *, use_profile: bool = True) -> Image.Image:
+    """The photo upright and in sRGB, converted from its own embedded colour profile."""
     _register_heif()
     try:
         with Image.open(path) as image:
-            picture = ImageOps.exif_transpose(image).convert("RGB")
+            picture = ImageOps.exif_transpose(image)
+            picture.load()
     except (OSError, ValueError) as exc:
         raise RoughCutError(f"could not read the photo {Path(path).name}: {exc}") from exc
+    profile = picture.info.get("icc_profile") if use_profile else None
+    if profile:
+        if picture.mode not in ("RGB", "L", "CMYK"):
+            picture = picture.convert("RGB")
+        try:
+            picture = ImageCms.profileToProfile(
+                picture, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            pass  # a broken or mismatched profile: show the pixels as they are
+    picture = picture.convert("RGB")
     return picture.rotate(-rotate, expand=True) if rotate else picture
 
 
-PHOTO_RENDERER = 2  # like RENDERER, for photos only
+PHOTO_RENDERER = 3  # like RENDERER, for photos only
 # A photo keeps at least this share of itself when it fills the frame.
 FILL_SHARE = 0.72
 MOVE_ZOOM = 1.12
@@ -223,8 +236,7 @@ def move_box(move: str, progress: float, board: tuple[int, int], point=None, zoo
     return max(0.0, left), max(0.0, top), min(float(board[0]), left + width), min(float(board[1]), top + height)
 
 
-def photo_frames(path: Path, size: tuple[int, int], item: dict, first: int, count: int, rotate: int = 0) -> Iterator[np.ndarray]:
-    photo = load_photo(path, rotate)
+def photo_frames(photo: Image.Image, size: tuple[int, int], item: dict, first: int, count: int) -> Iterator[np.ndarray]:
     move = item.get("move") or "none"
     focus = item.get("focus")
     if move == "none":
@@ -328,6 +340,7 @@ class Canvas:
     encoder: tuple[str, ...]
     originals: bool = False
     grade: Optional[object] = None  # (item, entry, source) -> (filters, note); set by the colour step
+    photo_grade: Optional[object] = None  # (item, entry, path) -> graded picture; set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
     beneath: dict[str, tuple[str, int]] = field(default_factory=dict)  # see snapshot_backgrounds
 
@@ -338,7 +351,8 @@ class Canvas:
 
     def source(self, entry: dict) -> Path:
         original = self.job.media_path(entry["path"], self.job_doc)
-        path = original if self.originals else picture_source(self.job, entry, self.job_doc)
+        graded = self.grade is not None and getattr(self.grade, "needs_original", None) is not None and self.grade.needs_original(entry)
+        path = original if self.originals or graded else picture_source(self.job, entry, self.job_doc)
         if not path.is_file():
             raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
         return path
@@ -444,6 +458,8 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     if item["type"] == "photo":
         path = canvas.job.media_path(entry["path"], canvas.job_doc)
         rotate = int(entry.get("rotate_fix") or 0)
+        photo = canvas.photo_grade(item, entry, path) if canvas.photo_grade is not None else None
+        photo = photo if photo is not None else load_photo(path, rotate)
         if item.get("treatment") == "snapshot":
             from .photos import snapshot_frames
 
@@ -452,9 +468,9 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
                 frames = item_frames(canvas, *canvas.beneath[item_id], 1)
                 under = next(frames)
                 frames.close()
-            yield from snapshot_frames(load_photo(path, rotate), under, canvas.size, item, first, count, canvas.rate)
+            yield from snapshot_frames(photo, under, canvas.size, item, first, count, canvas.rate)
             return
-        yield from photo_frames(path, canvas.size, item, first, count, rotate)
+        yield from photo_frames(photo, canvas.size, item, first, count)
         return
     source = canvas.source(entry)
     options, chain = clip_chain(canvas, item, entry, source, first)
@@ -550,6 +566,8 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             part["source"] = [str(source), stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix")]
             if entry["kind"] == "video":
                 part["look"] = list(canvas.look(item, entry, source))
+            elif canvas.grade is not None and canvas.photo_grade is not None:
+                part["look"] = canvas.grade.key(item, entry)
         parts.append(part)
     parts.append([segment.start - segment.fade_start, segment.fade_frames] if segment.b else None)
     parts.append([canvas.items[i]["text"] for i in segment.texts])

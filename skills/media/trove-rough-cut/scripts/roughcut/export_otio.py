@@ -137,8 +137,9 @@ def build_otio(
 ):
     """Build an OTIO Timeline from a validated ``timeline.json``.
 
-    ``baked`` maps a photo item id to ``{"path", "head", "frames"}``: a video
-    clip that stands in for the still, with ``head`` spare frames before it.
+    ``baked`` maps a photo item id to ``{"path", "source"}``, a graded still to
+    use in place of the photo, or with ``head`` and ``frames`` as well: a video
+    clip that stands in for it, with ``head`` spare frames before it.
     """
     otio, ot = _otio()
     timeline_rate = parse_rate(timeline["rate"])
@@ -261,6 +262,7 @@ def build_otio(
                 clip_file = (baked or {}).get(item["id"])
                 if clip_file:
                     target_url = str(Path(clip_file["path"]).resolve())
+                if clip_file and "frames" in clip_file:
                     available_range = ot.TimeRange(
                         _add_rt(ot, Fraction(0), timeline_rate),
                         _add_rt(ot, Fraction(clip_file["frames"]) / timeline_rate, timeline_rate),
@@ -306,7 +308,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
     normalized = normalize_target(target)
     lost: list[dict] = []
     notes: list[str] = []
-    baked = baked or {}
+    baked = {name: swap for name, swap in (baked or {}).items() if "frames" in swap}  # a graded still loses nothing
     items = [item for track in timeline.get("tracks", []) for item in track.get("items", [])]
     for track in timeline.get("tracks", []):
         if normalized == "xml" and not track.get("enabled", True):
@@ -428,7 +430,7 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None) -> di
         lost.append(
             {
                 "kind": "colour",
-                "detail": "OTIO and Premiere XML have no LUT field; use the original clips with the .cube files in color/",
+                "detail": "OTIO and Premiere XML have no LUT field; the clips are originals and the cubes are in luts/, with grade.md listing which goes where (photos are graded copies)",
             }
         )
     return {
@@ -535,7 +537,9 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path, b
     by_path = {_media_abs_path(entry, media_root): entry for entry in media_doc["files"]}
     # A baked photo is a silent clip at the rate and size of the sequence.
     clip = {"kind": "video", "rate": timeline["rate"], "size": timeline["size"], "has_audio": False}
-    by_path.update({str(Path(b["path"]).resolve()): clip for b in (baked or {}).values()})
+    for swap in (baked or {}).values():
+        original = by_path.get(_media_abs_path({"path": swap["source"]}, media_root), {"kind": "photo"})
+        by_path[str(Path(swap["path"]).resolve())] = clip if "frames" in swap else original
 
     def size_into(parent: ElementTree.Element, size: Any) -> None:
         for tag, value in zip(("width", "height"), size):

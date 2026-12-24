@@ -1,10 +1,8 @@
 """B-roll sourcing and the rights ledger, entirely offline."""
 from __future__ import annotations
 
-import io
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 

@@ -91,7 +91,7 @@ def pixels_like(frame: np.ndarray, colour: tuple) -> np.ndarray:
 def test_a_move_never_cuts_the_edges_off_a_portrait_photo(tmp_path, move):
     path = tmp_path / "tall.png"
     banded_portrait().save(path)
-    frames = list(picture.photo_frames(path, SIZE, {"move": move, "frames": 30}, 0, 30))
+    frames = list(picture.photo_frames(picture.load_photo(path), SIZE, {"move": move, "frames": 30}, 0, 30))
     for frame in (frames[0], frames[15], frames[29]):
         assert len(pixels_like(frame, GREEN)) > 100 and len(pixels_like(frame, BLUE)) > 100
     # It is a move, not a still.
@@ -120,7 +120,7 @@ def test_a_focus_point_is_where_the_move_ends(tmp_path):
 
     def ends(move, focus):
         item = {"move": move, "frames": 20, **({"focus": focus} if focus else {})}
-        frames = list(picture.photo_frames(path, SIZE, item, 0, 20))
+        frames = list(picture.photo_frames(picture.load_photo(path), SIZE, item, 0, 20))
         return centre_of_subject(frames[0]), centre_of_subject(frames[-1])
 
     def off(point):
@@ -141,9 +141,9 @@ def test_a_focus_point_is_where_the_move_ends(tmp_path):
 def test_the_fill_crop_keeps_the_subject(tmp_path):
     path = tmp_path / "squarish.png"
     subject((400, 300), (0.5, 0.05)).save(path)  # a 16:9 crop from the middle would lose the top
-    without = next(picture.photo_frames(path, SIZE, {"frames": 1}, 0, 1))
+    without = next(picture.photo_frames(picture.load_photo(path), SIZE, {"frames": 1}, 0, 1))
     assert len(pixels_like(without, RED)) == 0
-    kept = next(picture.photo_frames(path, SIZE, {"frames": 1, "focus": [0.5, 0.05]}, 0, 1))
+    kept = next(picture.photo_frames(picture.load_photo(path), SIZE, {"frames": 1, "focus": [0.5, 0.05]}, 0, 1))
     assert centre_of_subject(kept)[1] < 0.3
 
 

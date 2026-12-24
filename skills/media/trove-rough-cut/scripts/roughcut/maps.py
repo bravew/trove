@@ -30,8 +30,6 @@ from .common import (
 )
 from .layout import leave_out, relay
 from .places import (
-    AREA_DECIMALS,
-    NEARBY_KM,
     build_places,
     effective_visibility,
     haversine_km,

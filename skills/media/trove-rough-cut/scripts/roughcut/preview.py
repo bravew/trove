@@ -205,8 +205,12 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 # ── rendering ────────────────────────────────────────────────────────────────
 
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool) -> Canvas:
-    return Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
-                  beneath=snapshot_backgrounds(timeline))
+    canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
+                    beneath=snapshot_backgrounds(timeline))
+    from .color import attach_grade
+
+    attach_grade(canvas, timeline)
+    return canvas
 
 
 def _progress(done: int, total: int) -> None:

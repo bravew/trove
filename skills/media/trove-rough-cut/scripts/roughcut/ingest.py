@@ -17,7 +17,6 @@ from .common import (
     job_from_args,
     RoughCutError,
     SchemaError,
-    display_path,
     frac_str,
     fraction_from_float,
     parse_fraction,
@@ -25,7 +24,7 @@ from .common import (
     write_json,
 )
 from .places import build_places, ensure_gazetteer
-from .timeline import load_media, validate_media_doc, validate_places_doc
+from .timeline import load_media, validate_media_doc
 
 PANORAMA_TILE_RE = re.compile(r"^PANO_\d+\.(?:jpe?g|dng|tiff?|png)$", re.IGNORECASE)
 GOPRO_SPLIT_RE = re.compile(r"^(G[XH])(\d{2})(\d{4})\.(?:mp4|360)$", re.IGNORECASE)
