@@ -55,3 +55,13 @@ App version, edition (free or Studio, App Store or download), system version, th
 | --- | --- |
 | DaVinci Resolve 21 | Not run yet |
 | Adobe Premiere 26 or later | Not run yet |
+
+## Automated coverage
+
+The rough-cut tests build synthetic clips and photos and check the exports without an editor:
+
+- The OTIO, FCPXML and CapCut files carry the expected cuts, tracks, markers and losses.
+- The MP4 review copy and master run to completion and match the timeline length.
+- The Remotion project type-checks and renders in the test that has its node modules installed.
+
+These checks prove the files are well formed. Only a person opening them in Resolve or Premiere can fill in the table above.
