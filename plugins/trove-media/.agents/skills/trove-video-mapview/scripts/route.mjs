@@ -21,11 +21,13 @@ import { getHudStrings, normalizeLocale, resolveUnits } from './lib/i18n.mjs';
 import {
   DEFAULT_GLOBE_THRESHOLD_KM,
   VALID_MODES,
+  isLocalOnlyStyle,
+  resolveCartoon,
   resolveLegView,
   resolveMapStyle,
 } from './lib/view-selector.mjs';
 
-const VALID_HUD_THEMES = new Set(['cinematic-dark', 'editorial-light', 'minimal-pill']);
+const VALID_HUD_THEMES = new Set(['cinematic-dark', 'editorial-light', 'minimal-pill', 'cartoon']);
 
 const MODE_COLORS = {
   car: '#F59E0B',
@@ -378,7 +380,7 @@ function defaultLegDurationSec(distanceKm, mode) {
 export async function buildRoute({
   tripPath,
   outDir,
-  offline = false,
+  offline: offlineRequested = false,
   cliView,
   cliStyle,
   cliTheme,
@@ -392,13 +394,16 @@ export async function buildRoute({
   scaffoldHtml = true,
   quiet = false,
 }) {
+  const trip = JSON.parse(fs.readFileSync(path.resolve(tripPath), 'utf8'));
+  const mapStyle = resolveMapStyle({ tripStyle: trip.mapStyle, cliStyle });
+  const cartoon = isLocalOnlyStyle(mapStyle);
+  const offline = cartoon || Boolean(offlineRequested);
   loadEnv(path.dirname(path.resolve(tripPath)));
   // Geocoding and Routes run from Node, so they prefer the server key; the browser key
   // can then carry a website restriction that a server request could not satisfy.
   const apiKey = offline
     ? ''
     : process.env.GOOGLE_MAPS_SERVER_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-  const trip = JSON.parse(fs.readFileSync(path.resolve(tripPath), 'utf8'));
 
   const locale = normalizeLocale(
     cliLang || trip.language || 'en',
@@ -410,10 +415,10 @@ export async function buildRoute({
     cliBilingual !== undefined && cliBilingual !== null
       ? Boolean(cliBilingual)
       : Boolean(trip.bilingual);
-  const hudTheme = String(cliTheme || trip.hudTheme || 'cinematic-dark').trim().toLowerCase();
+  const hudTheme = String(cliTheme || trip.hudTheme || (cartoon ? 'cartoon' : 'cinematic-dark')).trim().toLowerCase();
   if (!VALID_HUD_THEMES.has(hudTheme)) {
     throw new Error(
-      `Unsupported hudTheme "${hudTheme}". Expected "cinematic-dark", "editorial-light", or "minimal-pill".`
+      `Unsupported hudTheme "${hudTheme}". Expected "cinematic-dark", "editorial-light", "minimal-pill", or "cartoon".`
     );
   }
   const hudEnabled = cliHud !== undefined && cliHud !== null ? Boolean(cliHud) : trip.hud !== false;
@@ -421,10 +426,6 @@ export async function buildRoute({
     aspectOverride || trip.aspect || '16:9',
     resolutionOverride || trip.resolution || '4k'
   );
-  const mapStyle = resolveMapStyle({
-    tripStyle: trip.mapStyle,
-    cliStyle,
-  });
   const globeThresholdKm = Number.isFinite(Number(trip.globeThresholdKm))
     ? Number(trip.globeThresholdKm)
     : DEFAULT_GLOBE_THRESHOLD_KM;
@@ -628,6 +629,7 @@ export async function buildRoute({
     hudTheme,
     hud: hudEnabled,
     mapStyle,
+    ...(cartoon ? { cartoon: resolveCartoon(trip, resolvedStops) } : {}),
     mapId: trip.mapId || '',
     referenceCities: Array.isArray(trip.referenceCities) ? trip.referenceCities : [],
     viewPreference: cliView || trip.view || 'auto',
@@ -677,7 +679,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.trip) {
     console.error(
-      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite|dark] [--lang <code>] [--region <code>]'
+      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--lang <code>] [--region <code>]'
     );
     process.exit(1);
   }

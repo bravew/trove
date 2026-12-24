@@ -1905,6 +1905,16 @@
     return { init, renderFrame };
   }
 
+  function loadLocalScript(src) {
+    return new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = src;
+      tag.onload = () => resolve();
+      tag.onerror = () => reject(new Error(`Could not load ${src}`));
+      document.head.appendChild(tag);
+    });
+  }
+
   window.TravelMapEngine = {
     async create(stageEl, route, overrides = {}) {
       let config = {
@@ -1936,6 +1946,20 @@
 
       const globeLayer = stageEl.querySelector('.map-layer-globe');
       const terrainLayer = stageEl.querySelector('.map-layer-terrain');
+
+      // The cartoon map is a style of its own and never contacts a map service.
+      if (String(config.mapStyle).toLowerCase() === 'cartoon') {
+        if (requestedEngine === 'google' || requestedEngine === 'maplibre') {
+          throw new Error(`Map style "cartoon" is drawn on this computer and cannot use engine "${requestedEngine}".`);
+        }
+        config.offline = true;
+        await loadLocalScript('/_travelmap/cartoon.js');
+        const cartoon = window.TravelMapCartoon.create(globeLayer, route, { landmasses: LANDMASSES });
+        await cartoon.init();
+        terrainLayer.style.opacity = '0';
+        globeLayer.style.opacity = '1';
+        return { engineName: 'offline-cartoon', config, renderFrame: (state) => cartoon.renderFrame(state) };
+      }
 
       // Tier 1: Google Maps (Map3DElement + optional Classic 2D Terrain)
       if (requestedEngine !== 'maplibre' && !config.offline && config.hasApiKey && config.apiKey) {

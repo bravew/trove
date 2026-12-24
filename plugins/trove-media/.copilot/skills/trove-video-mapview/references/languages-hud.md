@@ -11,6 +11,7 @@
 - **`cinematic-dark` *(default)*:** Deep glassmorphic slate cards (`rgba(9,15,29,0.78)`), cyan/rose progress gradient.
 - **`editorial-light`:** Crisp light frosted cards (`rgba(248,250,252,0.90)`) with dark slate typography.
 - **`minimal-pill`:** Compact rounded title and progress pills with subtitle hidden.
+- **`cartoon`:** Cream title card with a thick brown border. The default with `--style cartoon`; the mode pill and progress card are hidden.
 - **`--no-hud` (`hud: false`):** Hides `.hud-overlay` completely for clean map-only 4K editor plates.
 
 ## 4. Outro Summary & Airport FIDS Split-Flap Dashboard (`outroSummary`)

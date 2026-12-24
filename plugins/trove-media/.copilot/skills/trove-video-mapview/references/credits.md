@@ -10,6 +10,7 @@ MapLibre and offline renders carry no on-screen attribution, and the default sou
 | `--engine maplibre`, any style | `Map data © OpenStreetMap contributors (openstreetmap.org/copyright). Map tiles: OpenFreeMap © OpenMapTiles.` | ODbL 1.0 |
 | `--engine maplibre` (3D elevation and relief) | `Terrain: Terrain Tiles by Mapzen on AWS Open Data; sources: github.com/tilezen/joerd/blob/master/docs/attribution.md` | Per-source, attribution required |
 | `--style satellite` | `EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)` | CC BY-NC-SA 4.0 |
+| `--style cartoon` | None needed. Say "Map is an illustration, not to scale" where distances matter. | Drawn by this skill (MIT) |
 | Routes from OSRM, BRouter, or Nominatim | `Routing and geocoding data © OpenStreetMap contributors` | ODbL 1.0 |
 
 **Satellite is non-commercial.** EOX licenses Sentinel-2 cloudless under CC BY-NC-SA 4.0; commercial use needs an EOX commercial license (checked 2026-12-01 at cloudless.eox.at/documentation/license). Before using `--style satellite`, ask whether the video is commercial (sponsored, monetized, or for a business). If it is, use `--style 3d-terrain`, `--style dark`, or Google instead.

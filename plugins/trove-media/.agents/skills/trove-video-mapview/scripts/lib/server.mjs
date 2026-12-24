@@ -90,7 +90,9 @@ export function startProjectServer(
         }
       }
       const requestedEngine = String(engineOverride || routeMeta.engine || 'auto').toLowerCase();
-      const effectiveOffline = Boolean(offline) || requestedEngine === 'offline';
+      const mapStyle = String(styleOverride || routeMeta.mapStyle || '3d-terrain').toLowerCase();
+      const effectiveOffline =
+        Boolean(offline) || requestedEngine === 'offline' || mapStyle === 'cartoon';
       const suppressGoogle = effectiveOffline || requestedEngine === 'maplibre';
       const apiKey = suppressGoogle ? '' : process.env.GOOGLE_MAPS_API_KEY || '';
       const mapId = suppressGoogle ? '' : process.env.GOOGLE_MAPS_MAP_ID || routeMeta.mapId || '';
@@ -105,8 +107,8 @@ export function startProjectServer(
         offline: effectiveOffline,
         engine: requestedEngine,
         apiVersion: 'beta',
-        mapStyle: styleOverride || routeMeta.mapStyle || '3d-terrain',
-        hudTheme: themeOverride || routeMeta.hudTheme || 'cinematic-dark',
+        mapStyle,
+        hudTheme: themeOverride || routeMeta.hudTheme || (mapStyle === 'cartoon' ? 'cartoon' : 'cinematic-dark'),
         hud: hudEnabled,
         language: routeMeta.language || 'en',
         region: routeMeta.region || '',

@@ -56,6 +56,37 @@ body {
   --hud-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
 }
 
+.stage[data-theme='cartoon'] {
+  --hud-bg: #fff8e7;
+  --hud-border: #5b4636;
+  --hud-text: #5b4636;
+  --hud-muted: #a9653f;
+  --hud-accent: #f2664b;
+  --hud-tag-bg: #f7dda0;
+  --hud-tag-text: #5b4636;
+  --hud-track-bg: #f3e3bd;
+  --hud-shadow: 0 8px 0 rgba(91, 70, 54, 0.2);
+  font-family: 'Arial Rounded MT Bold', 'Chalkboard SE', 'Comic Sans MS', 'Nunito', 'PingFang SC', 'Hiragino Maru Gothic ProN', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+}
+
+.stage[data-theme='cartoon'] .hud-card {
+  border-width: 5px;
+  border-radius: 28px;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* The picture already shows the vehicle, the route and the stops. */
+.stage[data-theme='cartoon'] .mode-pill,
+.stage[data-theme='cartoon'] .progress-card {
+  display: none;
+}
+
+.stage[data-theme='cartoon'] .trip-title {
+  font-size: 44px;
+  letter-spacing: 0;
+}
+
 .stage[data-aspect='9:16'] {
   width: 1080px;
   height: 1920px;
@@ -291,6 +322,10 @@ body {
   font-size: 17px;
   font-weight: 500;
   color: var(--hud-muted);
+}
+
+.stage[data-theme='cartoon'] .trip-subtitle {
+  font-size: 27px;
 }
 
 .mode-pill {
