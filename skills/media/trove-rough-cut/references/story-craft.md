@@ -82,6 +82,8 @@ missed train and the rain jokes" is an option. "Cinematic" is not.
 - List private or unkind moments you found, such as somebody asleep, a child, a
   stranger's face or a joke at someone's expense, and ask which to leave out.
 - Offer openings taken from real moments, and say what each would show.
+- For a trip with several places, ask whether a map should show the way, and in
+  which look. See `references/map-pins.md`.
 - Two rounds of up to four questions are usually enough. Ask again later when
   something new is uncertain.
 

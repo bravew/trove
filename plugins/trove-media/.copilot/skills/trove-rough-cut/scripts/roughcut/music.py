@@ -63,6 +63,7 @@ WINDOW_FRAMES = 6
 SHORTEST_SHOT_S = Fraction(1, 2)
 FLASH_FRAMES = 6  # the preview reports anything shorter
 POINTS, POINT_GAP_S = 6, 3.0
+CUE_FADE_S = Fraction(1)  # one song turns into the next over this long
 STILLS = ("photo", "title")
 
 MODES = {"key-moments": "key-moments", "full-rhythm": "full-rhythm", "background": "off", "off": "off"}
@@ -641,6 +642,76 @@ def place(timeline: dict, entry: dict) -> list[str]:
     return []
 
 
+def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]:
+    """One music item for each cue, from its scene to the next cue or the end of the song.
+
+    ``cues`` hold a media ``entry``, a ``scene`` id and ``skip`` seconds into the song.
+    Returns the items in cue order and what the user should know.
+    """
+    rate = parse_rate(timeline["rate"])
+    length = max((i["at"] + i["frames"] for t in visible_tracks(timeline, "video") for i in t["items"]), default=0)
+    if not length:
+        raise RoughCutError("the timeline is empty; run 'storyboard build' first")
+    starts: dict[str, int] = {}
+    for item in main_track(timeline)["items"]:
+        starts.setdefault(item.get("scene") or "", item["at"])
+    unknown = [c["scene"] for c in cues if c["scene"] not in starts]
+    if unknown:
+        raise RoughCutError(f"there is no scene {', '.join(unknown)} with a shot in it; see the storyboard for the scene order")
+    at = [starts[c["scene"]] for c in cues]
+    if any(b <= a for a, b in zip(at, at[1:])):
+        raise RoughCutError("give the cues in the order of the film, one for each scene")
+    track = next((t for t in timeline["tracks"] if t.get("role") == "music"), None)
+    if track is None:
+        taken = {t["id"] for t in timeline["tracks"]}
+        track = {"id": next(f"A{n}" for n in range(1, len(taken) + 2) if f"A{n}" not in taken),
+                 "kind": "audio", "role": "music", "enabled": True, "items": []}
+        timeline["tracks"].append(track)
+    spare = list(track["items"])
+    track.update(enabled=True, items=[])
+    taken_ids = all_ids(timeline) | {i["id"] for i in spare}
+    notes: list[str] = []
+    for index, cue in enumerate(cues):
+        entry, name = cue["entry"], Path(cue["entry"]["path"]).name
+        end = at[index + 1] if index + 1 < len(cues) else length
+        room = floor_frames(parse_fraction(entry["duration"]) - cue["skip"], rate)
+        if room < 1:
+            raise RoughCutError(f"{name} has no sound left {float(cue['skip']):g} s into the song")
+        frames = min(end - at[index], room)
+        old = next((i for i in spare if i.get("media") == entry["id"]), None)
+        if old:
+            spare.remove(old)
+        item = {"id": old["id"] if old else new_id("mu", taken_ids), "type": "clip", "media": entry["id"],
+                "in": frac_str(cue["skip"]), "at": at[index], "frames": frames, "status": "approved"}
+        taken_ids.add(item["id"])
+        if old and old.get("gain"):
+            item["gain"] = old["gain"]
+        before = track["items"][-1] if track["items"] else None
+        if before and before["at"] + before["frames"] == item["at"]:
+            fade = min(round_frames(CUE_FADE_S, rate), before["frames"], frames)
+            item["transition"] = {"kind": "dissolve", "frames": fade}
+        if at[index] + frames < end:
+            gap = float(frames_to_seconds(end - at[index] - frames, rate))
+            what = "the next song" if index + 1 < len(cues) else "the picture does"
+            notes.append(f"{name} ends {gap:.1f} s before {what}")
+        track["items"].append(item)
+    if at[0] > 0:
+        notes.append(f"there is no music for the first {float(frames_to_seconds(at[0], rate)):.1f} s")
+    return track["items"], notes
+
+
+def cue_beats(items: list[dict], lists: list[list[dict]], rate: Fraction) -> list[dict]:
+    """The beats of several songs in programme seconds, only where each song is heard."""
+    rows: list[dict] = []
+    for item, beats in zip(items, lists):
+        start, begin = frames_to_seconds(item["at"], rate), parse_fraction(item["in"])
+        for beat in beats:
+            when = fraction_from_float(beat["at"]) - begin
+            if 0 <= when < frames_to_seconds(item["frames"], rate) and (not rows or float(start + when) > rows[-1]["at"]):
+                rows.append({**beat, "at": float(start + when)})
+    return rows
+
+
 def _photo_note(timeline: dict) -> list[str]:
     """trove-beat-sync: not every beat may be a zoom."""
     run = longest = 0
@@ -653,18 +724,49 @@ def _photo_note(timeline: dict) -> list[str]:
 
 # ── the command ──────────────────────────────────────────────────────────────
 
+def _cues(args: argparse.Namespace, stored: dict, job: Job, job_doc: dict) -> list[dict]:
+    """The songs and where each starts: what was asked now, or else what was asked before."""
+    if args.cue is None:
+        if args.track:
+            return []
+        return [{"track": _resolve(job, job_doc, c["track"]).resolve(), "scene": c["scene"],
+                 "skip": parse_fraction(c.get("skip", "0/1"))} for c in stored.get("cues", [])]
+    if args.track:
+        raise RoughCutError("give one soundtrack, or a --cue for each song, not both")
+    cues = []
+    for text in args.cue:
+        song, _, spot = text.rpartition("@")
+        scene, plus, skip = spot.partition("+")
+        if not song or not scene:
+            raise RoughCutError(f"--cue needs SONG@SCENE or SONG@SCENE+SECONDS, not {text!r}")
+        try:
+            begin = fraction_from_float(float(skip)) if plus else Fraction(0)
+        except ValueError as exc:
+            raise RoughCutError(f"{skip!r} is not a number of seconds in {text!r}") from exc
+        if begin < 0:
+            raise RoughCutError(f"a song cannot start before its beginning: {text!r}")
+        cues.append({"track": Path(song).expanduser().resolve(), "scene": scene, "skip": begin})
+    return cues
+
+
 def _settings(args: argparse.Namespace, stored: dict) -> dict:
     """What was asked now, on top of what was asked before for this soundtrack."""
     job = job_from_args(args)
     job_doc = job.load()
-    track = Path(args.track).expanduser().resolve() if args.track else None
+    cues = _cues(args, stored, job, job_doc)
+    if cues and (args.points is not None or args.beat_one is not None):
+        raise RoughCutError("--points and --beat-one belong to one song; they cannot be used with --cue")
+    missing = [str(c["track"]) for c in cues if not c["track"].is_file()]
+    if missing:
+        raise RoughCutError(f"there is no soundtrack at {', '.join(missing)}")
+    track = Path(args.track).expanduser().resolve() if args.track else (cues[0]["track"] if cues else None)
     if track is None:
         if not stored.get("track"):
             raise RoughCutError("name the soundtrack: music SONG --job JOB")
         track = _resolve(job, job_doc, stored["track"]).resolve()
     if not track.is_file():
         raise RoughCutError(f"there is no soundtrack at {track}")
-    same = bool(stored.get("track")) and _resolve(job, job_doc, stored["track"]).resolve() == track
+    same = not cues and not stored.get("cues") and bool(stored.get("track")) and _resolve(job, job_doc, stored["track"]).resolve() == track
     kept = stored if same else {}
     rate = Fraction(30000, 1001)
 
@@ -681,6 +783,7 @@ def _settings(args: argparse.Namespace, stored: dict) -> dict:
     beat_one = kept.get("beat_one") if args.beat_one is None else seconds(args.beat_one)
     return {
         "track": track,
+        "cues": cues,
         "mode": MODES[args.mode] if args.mode else stored.get("mode", "key-moments"),
         "mode_chosen": bool(args.mode) or bool(stored.get("mode_chosen")),
         "scenes": stored.get("scenes", []) if args.scenes is None else list(args.scenes),
@@ -698,11 +801,85 @@ def _summary(section: Section) -> str:
     return f"{span}: no steady beat ({section.support:.0%} of beats on an attack)"
 
 
+def _run_cues(args: argparse.Namespace, job: Job, stored: dict, settings: dict) -> dict:
+    """Several songs, each from its own scene.  Beats are matched in programme time."""
+    cues, mode = settings["cues"], settings["mode"]
+    if not job.timeline_file.is_file():
+        raise RoughCutError("a --cue starts at a scene, so run 'storyboard build' first")
+    analyses = {track: analyze_track(track) for track in dict.fromkeys(c["track"] for c in cues)}
+    media_doc = load_media(job.media_file)
+    places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
+    waiting = require_applied(job) if args.apply else None
+    current = load_timeline(job.timeline_file, media=media_doc, places=places)
+    timeline = copy.deepcopy(current)
+    rate = parse_rate(timeline["rate"])
+    notes: list[str] = []
+    if not settings["mode_chosen"]:
+        notes.append("nobody chose yet, so key moments (A) is assumed; ask the user")
+    edited = undo(timeline, stored.get("moves", []))
+    if edited:
+        notes.append(f"changed since the last match, so left where they are: {', '.join(edited)}")
+    items, said = place_cues(timeline, [{**c, "entry": media_entry(job, media_doc, c["track"])} for c in cues])
+    notes += said
+    unknown = [s for s in settings["scenes"] if s not in {x["id"] for x in timeline.get("scenes", [])}]
+    if unknown:
+        raise RoughCutError(f"there is no scene {', '.join(unknown)}; see the storyboard for the scene order")
+    beats = cue_beats(items, [beat_list(analyses[c["track"]], [], None) for c in cues], rate)
+    matched, left = [], []
+    if mode == "off" or not beats:
+        for cut in picture_cuts(timeline):
+            cut.after.pop("beat", None)
+    else:
+        matched, left = match(job, timeline, media_doc, beats, Fraction(0), mode=mode, scenes=settings["scenes"],
+                              protect=settings["protect"], window=settings["window"])
+        notes += _photo_note(timeline)
+    timeline.setdefault("features", {})["beat_match"] = mode if beats else "off"
+    heard = [
+        {"song": c["track"].name, "scene": c["scene"], "item": i["id"], "bpm": analyses[c["track"]]["bpm"],
+         "from": round(float(frames_to_seconds(i["at"], rate)), 2),
+         "to": round(float(frames_to_seconds(i["at"] + i["frames"], rate)), 2)}
+        for c, i in zip(cues, items)
+    ]
+    result = {"command": "music", "ok": True, "cues": heard, "mode": MODE_TEXT[mode], "beats": len(beats),
+              "matched" if args.apply else "would_match": matched, "off_beat": left}
+    if not settings["mode_chosen"]:
+        result["question"] = QUESTION
+    moves = stored.get("moves", [])
+    if args.apply:
+        write_json(job.media_file, media_doc)
+        if waiting is not None and waiting.requests != timeline.get("requests", []):
+            timeline["requests"] = waiting.requests
+        if timeline != current or not job.storyboard_file.is_file():
+            commit(job, timeline, media_doc, places)
+        result["revision"] = timeline["revision"]
+        moves = [{"item": m["item"], "frames": m["moved"], "state": _state(timeline, m["item"])}
+                 for m in matched if m["moved"]]
+    else:
+        matched = stored.get("matched", [])
+        notes.append("nothing changed yet; run 'music --apply' to place the songs and move these cuts")
+    first = analyses[cues[0]["track"]]
+    write_json(job.music_file, validate_music({
+        "schema": 1, "track": str(cues[0]["track"]), "media": items[0]["media"], "mode": mode,
+        "mode_chosen": settings["mode_chosen"], "bpm": first["bpm"],
+        "cues": [{"track": str(c["track"]), "scene": c["scene"], "skip": frac_str(c["skip"])} for c in cues],
+        # With cues the beats are in programme seconds, not song seconds.
+        "beats": [{"t": frac_str(fraction_from_float(b["at"])), "strength": round(b["strength"], 3)} for b in beats],
+        "sections": [], "points": [], "picked": [], "beat_one": None,
+        "scenes": settings["scenes"], "protect": settings["protect"], "window": settings["window"],
+        "matched": matched, "moves": moves,
+    }))
+    result["notes"] = notes
+    return result
+
+
 def run_music_command(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
     stored = read_json(job.music_file) if job.music_file.is_file() else {}
     settings = _settings(args, stored)
     track, mode = settings["track"], settings["mode"]
+    cues = settings["cues"]
+    if cues:
+        return _run_cues(args, job, stored, settings)
     analysis = analyze_track(track)
     beats = beat_list(analysis, settings["picked"], settings["beat_one"])
     accepted = [s for s in analysis["sections"] if s.accepted]
@@ -760,7 +937,7 @@ def run_music_command(args: argparse.Namespace) -> dict:
         result["off_beat"] = left
         if args.apply:
             write_json(job.media_file, media_doc)
-            if waiting is not None:
+            if waiting is not None and waiting.requests != timeline.get("requests", []):
                 timeline["requests"] = waiting.requests
             if timeline != current or not job.storyboard_file.is_file():
                 commit(job, timeline, media_doc, places)

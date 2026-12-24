@@ -402,10 +402,10 @@ def build_places(
                     }
         else:
             for key in ("altitude_m", "accuracy_m", "heading_deg", "fix_utc", "geoname_id", "country", "distance_km",
-                        "named_from", "source_media", "estimated", "visibility_by_user", "airport"):
+                        "named_from", "source_media", "estimated", "visibility_by_user", "airport", "landmark", "local_name"):
                 if key in matched:
                     pin[key] = matched[key]
-        for key in ("visibility_by_user", "airport"):
+        for key in ("visibility_by_user", "airport", "landmark", "local_name"):
             if key in (matched or {}):
                 pin[key] = matched[key]
         if user_edited and matched and matched.get("edited_by_user"):
@@ -418,7 +418,7 @@ def build_places(
     for pin in existing_places.values():
         if pin["id"] in placed_ids:
             continue
-        if pin.get("edited_by_user") or pin.get("visibility_by_user") or pin.get("airport"):
+        if pin.get("edited_by_user") or pin.get("visibility_by_user") or pin.get("airport") or pin.get("landmark") or pin.get("local_name"):
             kept = dict(pin)
             kept["auto"] = False
             places.append(kept)

@@ -408,7 +408,7 @@ def test_online_engines_need_approval_and_satellite_warns(tmp_path):
     assert offline["engine"] == "offline"
     assert "--offline" in offline["commands"][0] and "--engine offline" in offline["commands"][1]
     kinds = {(row["kind"], row["source"]) for row in offline["credits"]}
-    assert ("sound", "CC BY 4.0") in kinds
+    assert "map" in {kind for kind, _ in kinds} and "sound" not in {kind for kind, _ in kinds}  # maps render silent
 
     online = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car",
                  "--engine", "maplibre", "--style", "satellite", "--online-approved")
@@ -708,10 +708,12 @@ def _renderer_ready() -> bool:
 
 
 @pytest.mark.skipif(not _renderer_ready(), reason="trove-video-mapview node modules are not installed")
-def test_offline_map_clip_renders_places_and_plays_in_a_preview(tmp_path):
+@pytest.mark.parametrize("style", [None, "cartoon"])
+def test_a_map_drawn_here_renders_and_goes_into_the_cut(tmp_path, style):
     job = unit_job(tmp_path)
     run(job, "pins", "on")
-    plan = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car")
+    plan = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car",
+               *(["--style", style] if style else []))
     project = job.directory / plan["project"]
     route_cmd, render_cmd, qa_cmd = plan["argv"]
     for argv in (route_cmd, render_cmd, qa_cmd):
@@ -720,7 +722,7 @@ def test_offline_map_clip_renders_places_and_plays_in_a_preview(tmp_path):
         assert done.returncode == 0, done.stderr[-800:]
     clip = project / "map.mp4"
     info = decode.probe(clip)
-    assert info["size"] == [1920, 1080] and info["has_audio"]
+    assert info["size"] == [1920, 1080] and not info["has_audio"]  # the programme mix brings the sound
     report = read_json(project / "qa" / "qa-report.json")
     assert report.get("passed") is True
     assert (project / "qa" / "contact-sheet.png").is_file()
@@ -735,7 +737,108 @@ def test_offline_map_clip_renders_places_and_plays_in_a_preview(tmp_path):
     placed = run(job, "map", "place", "--clip", str(clip))
     assert placed["item"] == "x001" and placed["seconds"] == round(float(info["duration"]), 3)
     rows = {row["kind"]: row["text"] for row in placed["credits"]}
-    assert "offline" in rows["map"]
-    assert "Illinois_Roadbuff" in rows["sound"]
+    assert ("not to scale" if style else "offline") in rows["map"] and "sound" not in rows
+    if style:
+        assert float(info["duration"]) == pytest.approx(maps.CARTOON_SECONDS, abs=0.1)
     # The real render is longer than the 0.5 s synthetic test clips, so placing it is all this test checks.
     assert read_json(job.timeline_file)["tracks"][0]["items"][1]["type"] == "map"
+
+
+# ── stops without GPS, and the cartoon map ───────────────────────────────────
+
+def test_a_stop_added_by_name_serves_footage_without_a_position(tmp_path):
+    job = unit_job(tmp_path)
+    added = run(job, "pins", "add", "--name", "Harbour Steps", "--local-name", "港の階段", "--lat", "38.80", "--lng", "-9.05",
+                "--landmark", "bridge", "--scenes", "sc003")
+    assert added["added"] == "p005" and "map pins are off" in added["notes"][0]
+    assert read_json(job.places_file)["enabled"] is False  # adding a stop is not a yes to showing it
+    pin = next(p for p in read_json(job.places_file)["places"] if p["id"] == "p005")
+    assert (pin["source"], pin["confidence"], pin["landmark"], pin["local_name"]) == ("user", "medium", "bridge", "港の階段")
+    scenes = {s["id"]: s for s in read_json(job.timeline_file)["scenes"]}
+    assert scenes["sc003"]["place"] == "p005" and scenes["sc002"]["place"] == "p002"
+    # A refresh of the media keeps it, with its picture and its second name.
+    again = places.build_places(read_json(job.media_file), existing=read_json(job.places_file))
+    assert next(p for p in again["places"] if p["id"] == "p005")["landmark"] == "bridge"
+    for wrong, words in (
+        (("--name", "Harbour Steps", "--lat", "38.80", "--lng", "-9.05"), "already there"),
+        (("--name", "Nowhere"), "needs --name, --lat and --lng"),
+        (("--name", "Moon", "--lat", "99", "--lng", "0"), "not a latitude"),
+        (("--name", "Fort", "--lat", "1", "--lng", "1", "--landmark", "castle"), "unknown landmark"),
+        (("--name", "Fort", "--lat", "1", "--lng", "1", "--scenes", "sc099"), "no scene sc099"),
+    ):
+        with pytest.raises(RoughCutError, match=words):
+            run(job, "pins", "add", *wrong)
+    assert len(read_json(job.places_file)["places"]) == 5
+    changed = run(job, "pins", "set", "p002", "--landmark", "food", "--scenes", "sc004")
+    assert "pin p002 landmark is 'food'" in changed["changes"] and "scene sc004 is at pin p002" in changed["changes"]
+
+
+def test_the_cartoon_map_is_drawn_here_at_the_wanted_length(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    listing = run(job, "map", "plan")
+    assert "cartoon" in listing["question"] and "sends the stops to Google" in listing["question"]
+    assert "question" not in run(job, "map", "plan", "--style", "cartoon")
+    run(job, "pins", "set", "p001", "--landmark", "bridge", "--local-name", "Cais Norte")
+    leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "train", "--style", "cartoon")
+    plan = run(job, *leg, "--seconds", "5")
+    assert (plan["engine"], plan["style"], plan["warnings"]) == ("offline", "cartoon", [])
+    assert "--offline" in plan["argv"][0] and all(["--style", "cartoon"] == a[a.index("--style"):a.index("--style") + 2] for a in plan["argv"])
+    assert plan["argv"][1][plan["argv"][1].index("--res") + 1] == "1080p"
+    trip_file = job.directory / plan["trip"]
+    trip = read_json(trip_file)
+    assert (trip["mapStyle"], trip["hud"], trip["bilingual"]) == ("cartoon", False, True)
+    assert trip["stops"][0]["landmark"] == "bridge" and trip["stops"][0]["localName"] == "Cais Norte"
+    assert trip["introDurationSec"] + trip["legs"][0]["durationSec"] + trip["outroDurationSec"] == pytest.approx(5.0)
+    assert any("not to scale" in row["text"] for row in plan["credits"])
+
+    # Rivers written into the trip by hand survive another plan.
+    trip["cartoon"] = {"rivers": [{"points": [[38.8, -9.2], [38.7, -9.0]]}]}
+    write_json(trip_file, trip)
+    run(job, *leg)
+    kept = read_json(trip_file)
+    assert kept["cartoon"] == trip["cartoon"]
+    assert kept["introDurationSec"] + kept["legs"][0]["durationSec"] + kept["outroDurationSec"] == pytest.approx(maps.CARTOON_SECONDS)
+
+    with pytest.raises(RoughCutError, match="drawn on this computer"):
+        run(job, *leg, "--engine", "google", "--online-approved")
+    with pytest.raises(RoughCutError, match="--seconds"):
+        run(job, *leg, "--seconds", "1")
+    assert maps._map_resolution({"size": [3840, 2160]}, "cartoon") == "4k"
+    assert maps._map_resolution({"size": [3840, 2160]}, None) == "1080p"
+
+
+def test_the_landmark_list_is_the_one_the_map_renderer_draws():
+    import re
+
+    source = (maps.sibling_skill_dir("trove-video-mapview") / "scripts" / "lib" / "view-selector.mjs").read_text(encoding="utf-8")
+    block = re.search(r"VALID_LANDMARKS = new Set\(\[(.*?)\]\)", source, re.S).group(1)
+    assert set(re.findall(r"'([a-z]+)'", block)) == set(maps.LANDMARKS)
+
+
+def test_a_map_can_go_before_the_ride_between_two_places(tmp_path):
+    job = unit_job(tmp_path)
+    timeline = read_json(job.timeline_file)
+    timeline["scenes"][1].pop("place")  # the ride itself has no place
+    write_json(job.timeline_file, timeline)
+    run(job, "pins", "on")
+    timeline = read_json(job.timeline_file)
+    timeline["scenes"][1].pop("place", None)
+    write_json(job.timeline_file, timeline)
+    run(job, "storyboard", "build")
+    leg = ("map", "plan", "--from-place", "p001", "--to-place", "p003", "--mode", "train", "--style", "cartoon")
+    with pytest.raises(RoughCutError, match="before sc002, sc003, not before sc004"):
+        run(job, *leg, "--scene", "sc004")
+    plan = run(job, *leg, "--scene", "sc002")
+    clip = _synthetic_map_clip(job, plan["project"])
+    placed = run(job, "map", "place", "--clip", str(clip))
+    main = read_json(job.timeline_file)["tracks"][0]["items"]
+    assert [i["id"] for i in main] == ["s001", placed["item"], "s002", "s003", "s004"]
+    assert main[1]["scene"] == "sc002" and main[1]["place"] == "p003"
+    record = next(b for b in run(job, "map", "plan")["breaks"] if b["to_scene"] == "sc003")
+    assert record["map_item"] == placed["item"]
+    # Moving it to the arrival replaces it: one leg has one map.
+    moved = run(job, "map", "place", "--clip", str(clip), "--scene", "sc003")
+    main = read_json(job.timeline_file)["tracks"][0]["items"]
+    assert moved["replaced"] == [placed["item"]] and [i["id"] for i in main if i["type"] == "map"] == [moved["item"]]
+    assert main[2]["id"] == moved["item"]

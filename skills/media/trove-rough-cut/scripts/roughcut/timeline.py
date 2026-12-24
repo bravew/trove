@@ -616,6 +616,16 @@ def validate_music_doc(doc: Any) -> list[str]:
         errors.append("music.json: track must be a path string")
     if doc.get("mode") not in BEAT_MODES:
         errors.append(f"music.json: mode must be one of {', '.join(BEAT_MODES)}")
+    cues = doc.get("cues", [])
+    if not isinstance(cues, list):
+        errors.append("music.json: cues must be a list")
+    else:
+        for index, cue in enumerate(cues):
+            where = f"music.json cues[{index}]"
+            if not isinstance(cue, dict) or not all(isinstance(cue.get(k), str) and cue[k] for k in ("track", "scene")):
+                errors.append(f"{where}: needs a track and a scene")
+            else:
+                _check_fraction_field(cue.get("skip", "0/1"), f"{where}.skip", errors, minimum=Fraction(0))
     beats = doc.get("beats", [])
     if not isinstance(beats, list):
         errors.append("music.json: beats must be a list")

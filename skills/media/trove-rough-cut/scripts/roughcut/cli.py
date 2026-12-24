@@ -379,6 +379,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("music", cmd_music, "build music.json from a soundtrack, and match cuts to its beat")
     p.add_argument("track", nargs="?", help="soundtrack file")
+    p.add_argument("--cue", action="append", default=None, metavar="SONG@SCENE[+SECONDS]",
+                   help="start a song at a scene, that many seconds into the song; repeat it for each song")
     p.add_argument("--mode", choices=["key-moments", "full-rhythm", "background"], default=None)
     p.add_argument("--apply", action="store_true", help="place the soundtrack and move cuts to the rhythm")
     p.add_argument("--scenes", nargs="*", help="limit beat matching to these scene ids")
@@ -416,13 +418,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hold", metavar="SECONDS", help="how long a freeze lasts (default 2)")
 
     p = add("pins", cmd_pins, "map pin settings")
-    p.add_argument("action", choices=["on", "off", "set", "hide", "list"])
+    p.add_argument("action", choices=["on", "off", "add", "set", "hide", "list"])
     p.add_argument("place_id", nargs="?", help="place id")
     p.add_argument("--visibility", choices=["exact", "area", "hidden"])
     p.add_argument("--name", help="place name")
     p.add_argument("--lat", type=float)
     p.add_argument("--lng", type=float)
     p.add_argument("--airport", metavar="LAT,LNG", help="airport coordinates for a flight leg")
+    p.add_argument("--local-name", help="the name in the local language, shown under the first on a map")
+    p.add_argument("--landmark", metavar="PICTURE", help="the cartoon map's drawing for this stop, such as pagoda, food or station")
+    p.add_argument("--scenes", nargs="+", metavar="ID", help="scenes filmed at this stop (add, set)")
 
     p = add("broll", cmd_broll, "source b-roll with clear rights")
     p.add_argument("action", choices=["search", "fetch", "add", "score", "list"])
@@ -458,7 +463,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", choices=["car", "train", "plane", "walk", "cycle", "ferry", "bus", "boat"], default=None,
                    help="travel mode the user confirmed (the renderer animates only car, train and plane)")
     p.add_argument("--engine", choices=["offline", "maplibre", "google"], default=None)
-    p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark"], default=None)
+    p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark", "cartoon"], default=None,
+                   help="cartoon is an illustrated map drawn on this computer")
+    p.add_argument("--seconds", type=float, help="length of the map clip")
+    p.add_argument("--scene", metavar="ID", help="put the clip before this scene on the way, instead of before the arrival")
     p.add_argument("--online-approved", action="store_true",
                    help="the user agreed that stops may be sent to an online map service")
 

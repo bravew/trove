@@ -553,3 +553,52 @@ def test_a_song_that_ends_before_the_picture_fades_out(tmp_path, footage):
     middle = float(level[48000:72000].mean())
     near_end = float(level[int(2.9 * 48000) - 4800:int(2.9 * 48000)].mean())
     assert middle > 0.01 and near_end < middle * 0.6 and float(level[int(3.05 * 48000):].max()) == 0.0
+
+
+# ── several songs ────────────────────────────────────────────────────────────
+
+def _three_scenes():
+    return [_shot("s1", "m0", 0, 0, 90), _shot("s2", "m1", 30, 90, 90, scene="sc002"),
+            _shot("s3", "m3", 30, 180, 90, scene="sc003"), _shot("s4", "m4", 30, 270, 90, scene="sc003")]
+
+
+def test_each_song_starts_at_its_scene_and_fades_into_the_next(tmp_path, footage):
+    job, _ = project(tmp_path, footage, _three_scenes())
+    first = beat_song(tmp_path / "first @ home.wav", 0.0, 0.5, 24.0)
+    second = beat_song(tmp_path / "second.wav", 0.1, 0.4, 24.0)
+    where = ("--job", str(job.directory))
+    result = run_cli("music", "--cue", f"{first}@sc001", "--cue", f"{second}@sc002+4", "--cue", f"{first}@sc003+10",
+                     "--mode", "full-rhythm", "--apply", *where)
+    timeline = json.loads(job.timeline_file.read_text())
+    songs = next(t for t in timeline["tracks"] if t.get("role") == "music")["items"]
+    assert [(i["at"], i["frames"], float(parse_fraction(i["in"]))) for i in songs] == [(0, 90, 0), (90, 90, 4), (180, 180, 10)]
+    assert "transition" not in songs[0] and [i["transition"] for i in songs[1:]] == [{"kind": "dissolve", "frames": 30}] * 2
+    assert songs[0]["media"] == songs[2]["media"] != songs[1]["media"]  # one song twice is one file
+    # Every matched cut is on a beat of the song heard there: the first has beats at 0.5 s, the second at 4.1 s + 0.4 n.
+    seconds = {i["id"]: i["at"] * FRAME_S for i in timeline["tracks"][0]["items"]}
+    assert {m["item"] for m in result["matched"]} == {"s2", "s3", "s4"}
+    assert abs((seconds["s4"] - 180 * FRAME_S + 10) % 0.5) < 0.03 or abs((seconds["s4"] - 180 * FRAME_S + 10) % 0.5 - 0.5) < 0.03
+    stored = json.loads(job.music_file.read_text())
+    assert [c["scene"] for c in stored["cues"]] == ["sc001", "sc002", "sc003"] and stored["track"] == str(first)
+
+    # Asking again changes nothing; one plain song replaces the cues.
+    revision = json.loads(job.timeline_file.read_text())["revision"]
+    assert run_cli("music", "--apply", *where)["revision"] == revision
+    run_cli("music", str(first), "--apply", *where)
+    songs = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    assert len(songs) == 1 and "cues" not in json.loads(job.music_file.read_text())
+
+
+def test_a_song_that_runs_out_is_reported_and_wrong_cues_are_refused(tmp_path, footage, capsys):
+    job, _ = project(tmp_path, footage, _three_scenes())
+    short = beat_song(tmp_path / "short.wav", 0.0, 0.5, 4.0)
+    where = ("--job", str(job.directory))
+    result = run_cli("music", "--cue", f"{short}@sc001+3", "--cue", f"{short}@sc003", *where)
+    assert any("ends 5.0 s before the next song" in n for n in result["notes"])
+    assert any("ends 2.0 s before the picture does" in n for n in result["notes"])
+    assert not any(t.get("role") == "music" for t in json.loads(job.timeline_file.read_text())["tracks"])  # only a look
+    for argv in (
+        ("--cue", f"{short}@sc002", "--cue", f"{short}@sc001"), ("--cue", f"{short}@sc009"), ("--cue", str(short)),
+        ("--cue", f"{short}@sc001+9"), ("--cue", f"{short}@sc001", "--points", "1"), (str(short), "--cue", f"{short}@sc001"),
+    ):
+        assert cli_main(["music", *argv, *where]) != 0, argv

@@ -122,7 +122,8 @@ Then ask only the rows below that apply.
 | May photos be shown with a slow move, or as a snapshot over the clip they were taken during? | There are photos | Yes |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
 | Where may b-roll come from: your own folder, unused shots, Pexels and Pixabay, or YouTube? | The story lacks a place, season or time of day | Unused shots and a folder the user named |
-| Do you want map pins? Exact, a rough area, or hidden? | The files carry positions. Ask about the first and last stop of each day, which are often a home or hotel | Off |
+| Show a map between places? Which look: cartoon, real Google Maps, plain, or none? | A travel film with two or more places, with or without GPS. Name the legs you would show | Recommend a look that suits the story. No map until they say yes |
+| Show pins as exact, a rough area, or hidden? | They want a map or pins. Ask about the first and last stop of each day, which are often a home or hotel | Hide homes and hotels |
 | Do you want colour grading, and separately a film look? | Always, in one line | Both off |
 | Which editor will you finish in? | Before the first export | Preview and storyboard only |
 
@@ -237,7 +238,11 @@ full-frame impacts in a film.
 ```sh
 ... music SONG --mode key-moments --job JOB
 ... music --apply --job JOB
+... music --cue "ONE@sc001" --cue "TWO@sc004+12" --apply --job JOB
 ```
+
+Use a `--cue` for each song when one is too short or the mood changes. `+12`
+starts 12 seconds into the song. Songs that touch fade into each other.
 
 **B-roll** (`references/broll-sourcing.md`). Open the sheet for each local
 result, then record what you see with `broll score`. "Unknown" is never a
@@ -254,15 +259,17 @@ approval.
 
 **Map pins** (`references/map-pins.md`). `pins on` shows stops in the
 storyboard; `pins off` removes them and any map clip, and keeps the readings.
-`map plan` prints the render commands. The offline map sends nothing. Pass
-`--online-approved` only after the user agrees to send those stops to a named
-service.
+`map plan` prints the render commands. `--style cartoon` and the plain offline
+map send nothing. Google and MapLibre get the stops, so pass `--online-approved`
+only after the user agrees to that named service. For footage without GPS, add
+the confirmed places with `pins add`.
 
 ```sh
 ... pins list --job JOB
 ... pins on --job JOB
 ... pins set p001 --visibility area --job JOB
-... map plan --from-place p001 --to-place p002 --mode car --job JOB
+... pins add --name "Old Harbour" --lat LAT --lng LNG --landmark bridge --scenes sc002 --job JOB
+... map plan --from-place p001 --to-place p002 --mode car --style cartoon --job JOB
 ... map place --clip MAP.mp4 --job JOB
 ```
 

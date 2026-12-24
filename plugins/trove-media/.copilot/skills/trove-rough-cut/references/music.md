@@ -34,6 +34,26 @@ programme length, and fades out over 1.5 s if the song ends first. A file from
 outside the media folder is listed in `media.json` with its full path and
 marked `"external": true`; `ingest` keeps that line when it runs again.
 
+## More than one song
+
+A song that is shorter than the film, or a change of mood, needs a second song.
+Ask before choosing one. Give each song a cue:
+
+```sh
+... music --cue "theme.mp3@sc001" --cue "night.mp3@sc005+8" --cue "theme.mp3@sc008+40" --mode key-moments --apply --job JOB
+```
+
+- Each song starts at the first shot of its scene, `+SECONDS` into the song, and
+  plays to the next cue or to its own end. The same song may be used twice.
+- Songs that touch fade into each other over one second.
+- `notes` says when a song ends before the next one. Move a cue, start earlier
+  in the song, or keep the gap for a moment of real sound.
+- Give the cues in the order of the film, one for each scene.
+- `music --apply` alone uses the same cues again. Run it after scenes change
+  length, because the songs do not move with them. One plain `music SONG` drops
+  the cues.
+- `--points` and `--beat-one` belong to a single song and are refused here.
+
 ## Finding the beat
 
 Each 10 s section of the song goes to `trove-cinetic-studio/scripts/rhythm.py`.

@@ -13,6 +13,21 @@ Ask once, in the same message as the other questions:
 > storyboard? They can be exact, shown as a rough area, or hidden. Nothing is
 > shown or sent anywhere until you say yes.
 
+When the footage carries no position but the film visits several places, offer a
+map all the same, with the places you confirmed from signs and speech:
+
+> The film goes from the harbour to the market town by train. Shall I show that
+> on a map?
+> A. Cartoon map (recommended here, the film is a family comedy): drawn on this
+>    computer, with a small picture at each stop.
+> B. Real Google Maps in 3D: sends the stops to Google, needs a key, and keeps
+>    Google's logo on screen.
+> C. Plain globe and relief, drawn on this computer.
+> D. No map.
+
+Recommend the look that suits the story, name the legs, and say what each choice
+sends out. One map for each real change of place is enough.
+
 If the user says "just do it", map pins stay off: that shortcut never shows
 exact locations.
 
@@ -24,7 +39,14 @@ exact locations.
 ... pins set p004 --name "The flat" --lat 45.47 --lng -73.74 --job JOB
 ... pins set p002 --airport 45.4705,-73.7408 --job JOB
 ... pins hide p004 --job JOB
+... pins add --name "Old Harbour" --local-name "老港口" --lat 45.47 --lng -73.74 \
+      --landmark bridge --scenes sc002 sc003 --job JOB
 ```
+
+`pins add` makes a stop for footage without GPS. Take the position from public
+information about a place you confirmed, never from a guess, and never look up a
+home or hotel. `--scenes` says which scenes were filmed there. Its confidence is
+`medium` because nobody measured it. Adding a stop does not turn pins on.
 
 `pins on` sets `features.map_pins` in `timeline.json`, fills in a scene's
 `place` from its media when it has none, and writes the `## Stops` list and
@@ -93,6 +115,13 @@ the user write a `Place:` for those scenes in the storyboard.
 ... map credits --job JOB
 ```
 
+A scene on the way often has no place of its own, such as the train ride. The
+map comes before the arrival by default. `--scene sc003` puts it before that
+scene instead; `may_go_before` in the listing names the choices.
+
+`--seconds N` sets the length of the clip. A cartoon map lasts 6.5 seconds
+without it. A map shorter than 3 seconds cannot be read and is refused.
+
 Travel modes:
 
 - The renderer animates only **car**, **train** and **plane**.
@@ -103,6 +132,24 @@ Travel modes:
 - For a flight, put the airport in the stop's `airport` field with
   `pins set pXXX --airport LAT,LNG`. The flight starts and ends at those
   airports while the scene pin stays at the stop's own position.
+
+## The cartoon map
+
+`--style cartoon` draws an illustrated map with trees, clouds, name ribbons and
+bouncing pins. It uses no key and no network, and renders at 4K when the film is
+larger than 1080p. Set the drawing with `pins set p001 --landmark food`. The
+choices are city, house, gate, pagoda, museum, tower, bridge, station, airport,
+food, tea, shopping, panda, mountain, beach, park and lights. `--local-name`
+adds a second line in the local language.
+
+A well-known river helps people find the place. Add it to `trip.json` after
+`map plan` and run the printed commands; a later `map plan` keeps it:
+
+```json
+"cartoon": { "rivers": [{ "points": [[45.6, -73.9], [45.4, -73.6], [45.3, -73.2]] }] }
+```
+
+Start and end the river outside the picture. The map is not to scale.
 
 ## Offline first; online needs a yes
 
@@ -134,9 +181,8 @@ adds a normal media entry (`origin: "map"`, path `@job/maps/.../map.mp4`) and
 inserts a `map` item at the start of the destination scene. Approve, trim,
 move or remove it through the storyboard like any other item.
 
-Its sound follows the timeline rules: the clip's own sound plays on the main
-track, music ducks under it like any main-track sound, and exports carry it
-on `camera-sound`.
+Map clips are rendered silent, so the music carries them. If you render one with
+its own sound, it plays on the main track and music ducks under it.
 
 If a pin used by a map clip later changes, `check`, `preview` and `export`
 refuse the stale clip until it is rendered and placed again.
@@ -147,11 +193,11 @@ refuse the stale clip until it is rendered and placed again.
 `maps.credit_rows(job)` returns the same rows as tuples for the cut's
 `credits.md`. Rows cover:
 
-- the map engine and style (offline renderer; OpenStreetMap/OpenMapTiles
+- the map engine and style (offline renderer or cartoon illustration; OpenStreetMap/OpenMapTiles
   for MapLibre; Google terms; EOxCloudless CC BY-NC-SA 4.0 with the
   non-commercial warning);
 - routing data (OpenStreetMap contributors, ODbL);
-- the bundled car and plane sounds (CC BY 4.0) and train sound (CC0);
+- the bundled car and plane sounds (CC BY 4.0) and train sound (CC0), for a clip that has sound;
 - place names from GeoNames cities500 (CC BY 4.0) when names came from it.
 
 ## Location tags in finished files
