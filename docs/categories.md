@@ -90,6 +90,7 @@ A legacy selector is the category a plugin had before this taxonomy.
 | trove-json-canvas | trove-doc |
 | trove-layer-behind-subject | trove-media |
 | trove-product-video | trove-media |
+| trove-rough-cut | trove-media |
 | trove-shot-recipes | trove-media |
 | trove-take-cut | trove-media |
 | trove-video-edit | trove-media |

@@ -76,7 +76,7 @@ def build_fixture(root: Path) -> dict:
         "schema": 1,
         "files": [
             {
-                "id": "m_23976", "path": "clip 23976.mp4", "kind": "video",
+                "id": "m_23976", "has_audio": True, "path": "clip 23976.mp4", "kind": "video",
                 "duration": "10/1", "rate": "24000/1001", "size": SIZE,
                 "device": "cam-a", "recording": "r001",
                 "color": {"tag": "bt709", "profile": "normal", "source": "probe"},
@@ -84,7 +84,7 @@ def build_fixture(root: Path) -> dict:
                              "source": "filename+creation_time", "confidence": "high"},
             },
             {
-                "id": "m_25", "path": "clip 25.mp4", "kind": "video",
+                "id": "m_25", "has_audio": True, "path": "clip 25.mp4", "kind": "video",
                 "duration": "10/1", "rate": "25/1", "size": SIZE,
                 "device": "cam-b", "recording": "r002",
                 "color": {"tag": "bt709", "profile": "normal", "source": "probe"},
@@ -92,7 +92,7 @@ def build_fixture(root: Path) -> dict:
                              "source": "filename+creation_time", "confidence": "high"},
             },
             {
-                "id": "m_2997", "path": "clip 2997.mp4", "kind": "video",
+                "id": "m_2997", "has_audio": True, "path": "clip 2997.mp4", "kind": "video",
                 "duration": "20/1", "rate": "30000/1001", "size": SIZE,
                 "device": "cam-a", "recording": "r003",
                 "timecode": {"value": "01:00:00;02", "rate": "30000/1001", "drop_frame": True},
@@ -101,7 +101,7 @@ def build_fixture(root: Path) -> dict:
                              "source": "filename+creation_time", "confidence": "high"},
             },
             {
-                "id": "m_5994", "path": "clip 5994.mp4", "kind": "video",
+                "id": "m_5994", "has_audio": True, "path": "clip 5994.mp4", "kind": "video",
                 "duration": "10/1", "rate": "60000/1001", "size": SIZE,
                 "device": "phone", "recording": "r004",
                 "color": {"tag": "bt709", "profile": "normal", "source": "probe"},
@@ -109,7 +109,7 @@ def build_fixture(root: Path) -> dict:
                              "source": "filename+creation_time", "confidence": "high"},
             },
             {
-                "id": "m_broll", "path": "broll é.mp4", "kind": "video",
+                "id": "m_broll", "has_audio": False, "path": "broll é.mp4", "kind": "video",
                 "duration": "12/1", "rate": "30000/1001", "size": SIZE,
                 "device": "cam-a", "recording": "r005",
                 "color": {"tag": "bt709", "profile": "normal", "source": "probe"},
@@ -117,7 +117,7 @@ def build_fixture(root: Path) -> dict:
                              "source": "filename+creation_time", "confidence": "high"},
             },
             {
-                "id": "m_angleb", "path": "angle B #2.mp4", "kind": "video",
+                "id": "m_angleb", "has_audio": False, "path": "angle B #2.mp4", "kind": "video",
                 "duration": "20/1", "rate": "30000/1001", "size": SIZE,
                 "device": "cam-b", "recording": "r006",
                 "color": {"tag": "bt709", "profile": "normal", "source": "probe"},

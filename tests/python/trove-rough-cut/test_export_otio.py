@@ -64,12 +64,14 @@ def test_every_clip_programme_and_source_range(fixture, exported, kind):
     readback_doc = exported[kind]
     include_disabled = kind == "otio"
     expected_tracks = [t for t in timeline["tracks"] if include_disabled or t.get("enabled", True)]
-    assert len(readback_doc["tracks"]) == len(expected_tracks)
+    # The camera sound track is generated and comes before the music.
+    assert len(readback_doc["tracks"]) == len(expected_tracks) + 1
+    tracks = readback_doc["tracks"][:-2] + readback_doc["tracks"][-1:]
     tol = _tolerance(kind)
-    for track, track_expected in zip(readback_doc["tracks"], expected_tracks):
+    for track, track_expected in zip(tracks, expected_tracks):
         if kind == "otio":
             assert track["name"] == track_expected["id"]
-            assert track["metadata"]["roughcut"]["enabled"] == track_expected.get("enabled", True)
+            assert track["enabled"] == track["metadata"]["roughcut"]["enabled"] == track_expected.get("enabled", True)
         for item in track_expected["items"]:
             clip = _find_clip(track, item["id"])
             expected_start = item["at"] / float(TIMELINE_RATE)
@@ -96,10 +98,9 @@ def test_drop_frame_timecode_offset_survives(fixture, exported):
 def test_tracks_disabled_angle_and_loss_report(fixture, exported):
     # OTIO keeps the disabled angle on a disabled track; XML leaves it out.
     otio_names = [t["name"] for t in exported["otio"]["tracks"]]
-    assert otio_names == ["V1", "V2", "V3", "A1"]
+    assert otio_names == ["V1", "V2", "V3", "camera-sound", "A1"]
     assert exported["otio"]["tracks"][2]["metadata"]["roughcut"]["enabled"] is False
-    assert len(exported["xml"]["tracks"]) == 3
-    assert exported["xml"]["tracks"][2]["kind"] == "Audio"
+    assert [t["kind"] for t in exported["xml"]["tracks"]] == ["Video", "Video", "Audio", "Audio"]
     kinds = {entry["kind"] for entry in exported["xml_report"]["lost"]}
     assert "disabled_track" in kinds
     disabled = [e for e in exported["xml_report"]["lost"] if e["kind"] == "disabled_track"]
@@ -109,6 +110,25 @@ def test_tracks_disabled_angle_and_loss_report(fixture, exported):
         lost_kinds = {entry["kind"] for entry in report["lost"]}
         assert "photo_move" in lost_kinds  # p001 push-in cannot be an editable OTIO/XML effect
         assert "colour" in lost_kinds  # timeline carries color_hash
+
+
+@pytest.mark.parametrize("kind", ["otio", "xml"])
+def test_every_main_shot_brings_its_own_sound(fixture, exported, kind):
+    sound = exported[kind]["tracks"][-2]
+    assert sound["kind"] == "Audio" and not [e for e in sound["items"] if e["kind"] == "Transition"]
+    shots = [i for i in fixture["timeline"]["tracks"][0]["items"] if i["type"] == "clip"]
+    clips = [e for e in sound["items"] if e["kind"] == "Clip"]
+    assert [c["name"] for c in clips] == [s["id"] for s in shots]  # no photo, title or b-roll
+    for clip, shot in zip(clips, shots):
+        assert abs(clip["programme_start_s"] - shot["at"] * RATE_SECONDS) <= _tolerance(kind)
+        assert abs(clip["source_in_s"] - float(parse_fraction(shot["in"]))) <= _tolerance(kind)
+    assert "sound_fade" in {e["kind"] for e in exported[f"{kind}_report"]["lost"]}
+
+
+def test_a_silent_cut_gets_no_sound_track(fixture, tmp_path):
+    media = {**fixture["media_doc"], "files": [{**e, "has_audio": False} for e in fixture["media_doc"]["files"]]}
+    result = export_file(fixture["timeline"], media, fixture["media_root"], tmp_path, "otio")
+    assert [t["name"] for t in readback(Path(result["output"]))["tracks"]] == ["V1", "V2", "V3", "A1"]
 
 
 def test_transitions_markers_titles_and_length(fixture, exported):

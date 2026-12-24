@@ -6,6 +6,8 @@ import * as path from "node:path";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const SKILL = "trove-rough-cut";
+// Skills whose scripts it runs. Every host installs them side by side.
+const SIBLINGS = ["trove-ffmpeg"];
 
 describe("trove-rough-cut Python suite", () => {
   const has = (command: string, args: string[]) =>
@@ -28,6 +30,9 @@ describe("trove-rough-cut Python suite", () => {
       try {
         const installedSkill = path.join(install, "skills/media", SKILL);
         fs.cpSync(source, installedSkill, { recursive: true });
+        for (const sibling of SIBLINGS) {
+          fs.cpSync(path.join(path.dirname(source), sibling), path.join(install, "skills/media", sibling), { recursive: true });
+        }
         const tests = path.join(install, "tests/python", SKILL);
         fs.cpSync(path.join(ROOT, "tests/python", SKILL), tests, { recursive: true });
         const result = spawnSync(

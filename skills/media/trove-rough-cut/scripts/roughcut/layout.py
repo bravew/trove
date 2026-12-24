@@ -250,7 +250,13 @@ def relay(
             return None
         if item_id not in anchors and was and was.get("in") and new.get("in"):
             offset -= round_frames(parse_fraction(new["in"]) - parse_fraction(was["in"]), rate)
-        return new["at"] + min(max(offset, 0), new["frames"] - 1)
+        fitted = min(max(offset, 0), new["frames"] - 1)
+        if fitted != offset and item_id not in anchors and item_id in all_ids(timeline):
+            notes.append(
+                f"{item_id}: the moment it sat on was trimmed away, so it now starts "
+                f"{float(fitted / rate):.1f} s into {host_id}"
+            )
+        return new["at"] + fitted
 
     for track in timeline["tracks"]:
         role = track.get("role")

@@ -164,6 +164,17 @@ When the main track changes, everything else follows its shot: b-roll and
 markers keep their moment, camera angles keep their sync, and music ends with
 the picture. A cut that moves loses its `beat`.
 
+## Preview files
+
+`preview.json` belongs to the last `preview.mp4`: its revision, frames, join
+sheets, `findings` and `notes`. A finding has a `kind`: `speech`, `black`,
+`jump`, `level`, `flash` or `flagged`. `speech_from` says whether speech came
+from a `transcript`, the `voice detector` or the `simple method`, which also
+takes music and crowds for a voice. `cache/preview/` keeps rendered segments.
+
+`transcripts/<media id>.srt`, `.vtt` or `.json` (`segments` with `start` and
+`end` in source seconds) is optional and wins over the sound.
+
 ## `places.json`
 
 Written when map pins are on.
@@ -251,6 +262,8 @@ revision records the hash of the `color.json` it was approved with in
 - **Premiere XML** (`.xml`): tracks, clips, dissolves, markers, title
   generators and media links. Disabled tracks are left out; track roles, item
   metadata, photo moves and colour are listed in `loss-report.json`.
+- Both add an audio track called `camera-sound` with the main shots' own sound.
+  B-roll is silent. Sound is cut where the picture dissolves.
 - Neither format carries a LUT. Resolve and Premiere get the original clips and
   the `.cube` files from `color/`.
 

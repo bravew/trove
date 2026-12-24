@@ -169,6 +169,34 @@ def extract_audio(path: Path, out: Path, rate: int = 16000) -> Path:
     return out
 
 
+def read_sound(path: Path, start: float, duration: float, rate: int = 48000, channels: int = 2) -> np.ndarray:
+    """Exactly ``duration`` seconds as float samples, shape ``(n, channels)``.
+
+    A stream that starts late or ends early is filled with silence, so sound
+    keeps its place against the picture.
+    """
+    wanted = round(duration * rate)
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{start:.6f}",
+               "-t", f"{duration + 0.1:.6f}", "-i", str(path), "-map", "0:a:0", "-vn",
+               "-af", "aresample=async=1:first_pts=0", "-ac", str(channels), "-ar", str(rate), "-f", "f32le", "pipe:1"]
+    completed = subprocess.run(command, capture_output=True)
+    if completed.returncode != 0:
+        tail = completed.stderr.decode("utf-8", "replace").strip().splitlines()[-2:]
+        raise RoughCutError(f"could not read sound from {Path(path).name}: {' | '.join(tail)}")
+    data = np.frombuffer(completed.stdout, dtype="<f4").reshape(-1, channels)[:wanted]
+    return np.pad(data, ((0, wanted - len(data)), (0, 0)))
+
+
+def write_wav(path: Path, samples: np.ndarray, rate: int = 48000) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = (np.clip(samples, -1, 1) * 32767).round().astype("<i2")
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(data.shape[1])
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(data.tobytes())
+
+
 def read_wav(path: Path) -> tuple[np.ndarray, int]:
     with wave.open(str(path), "rb") as handle:
         rate = handle.getframerate()

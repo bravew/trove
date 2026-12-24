@@ -89,6 +89,37 @@ def _add_rt(ot, seconds: Fraction, rate: Fraction):
     return ot.RationalTime(float(seconds * rate), float(rate))
 
 
+CAMERA_SOUND = "camera-sound"
+
+
+def camera_sound_track(timeline: dict, media_by_id: dict[str, dict]) -> Optional[dict]:
+    """The main shots' own sound as an audio track, which an editor does not add by itself.
+
+    B-roll covers the picture only, so it has no sound here.  Each piece keeps
+    the name of its shot.  Cuts are hard: neither format carries our fades.
+    """
+    pieces = []
+    for track in timeline.get("tracks", []):
+        if track.get("role") != "main":
+            continue
+        for item in track.get("items", []):
+            entry = media_by_id.get(item.get("media") or "", {})
+            if item["type"] == "clip" and entry.get("has_audio"):
+                pieces.append({key: value for key, value in item.items() if key != "transition"})
+    if not pieces:
+        return None
+    return {"id": CAMERA_SOUND, "kind": "audio", "role": "sound", "enabled": True, "items": pieces}
+
+
+def _export_tracks(timeline: dict, media_by_id: dict[str, dict]) -> list[dict]:
+    tracks = list(timeline.get("tracks", []))
+    sound = camera_sound_track(timeline, media_by_id)
+    if sound:
+        first_audio = next((i for i, t in enumerate(tracks) if t.get("kind") == "audio"), len(tracks))
+        tracks.insert(first_audio, sound)
+    return tracks
+
+
 def build_otio(
     timeline: dict,
     media_doc: dict,
@@ -119,7 +150,7 @@ def build_otio(
     )
     result.tracks = stack
 
-    for track in timeline.get("tracks", []):
+    for track in _export_tracks(timeline, media_by_id):
         enabled = track.get("enabled", True)
         if not enabled and not include_disabled:
             continue
@@ -138,6 +169,7 @@ def build_otio(
                 }
             },
         )
+        otio_track.enabled = enabled
         items = sorted(track.get("items", []), key=lambda entry: entry["at"])
         cursor = 0
         for index, item in enumerate(items):
@@ -226,6 +258,7 @@ def build_otio(
                 source_range=source_range,
                 metadata=_item_metadata(item),
             )
+            clip.enabled = enabled
             otio_track.append(clip)
             cursor = item["at"] + item["frames"]
         stack.append(otio_track)
@@ -333,9 +366,6 @@ def loss_report(timeline: dict, target: str) -> dict:
         notes.append("Premiere XML stores source in/out as whole frames at each clip's rate")
     else:
         for track in timeline.get("tracks", []):
-            if not track.get("enabled", True):
-                continue
-        for track in timeline.get("tracks", []):
             track_items = sorted(track.get("items", []), key=lambda entry: entry["at"])
             for item in track_items:
                 if item.get("type") == "photo" and item.get("move") not in (None, "none"):
@@ -346,6 +376,13 @@ def loss_report(timeline: dict, target: str) -> dict:
                             "detail": "OTIO keeps the photo and its exact length; the move is metadata, not a rendered effect",
                         }
                     )
+    if any(_transition_frames(item) for item in items if item.get("type") == "clip"):
+        lost.append(
+            {
+                "kind": "sound_fade",
+                "detail": "the camera sound is cut where the picture dissolves; add a cross fade in the editor",
+            }
+        )
     colour_enabled = bool(timeline.get("color_hash")) or bool(
         (timeline.get("features") or {}).get("color")
     )
@@ -413,6 +450,7 @@ def readback(path: Path) -> dict:
             {
                 "name": track.name,
                 "kind": str(track.kind),
+                "enabled": bool(track.enabled),
                 "metadata": track_meta,
                 "items": track_items,
             }

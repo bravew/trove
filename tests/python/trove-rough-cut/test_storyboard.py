@@ -424,6 +424,13 @@ def test_trimming_the_start_keeps_broll_over_the_same_moment(job):
     assert item(job, "b001")["at"] - item(job, "s002")["at"] == before - 15
 
 
+def test_trimming_away_the_moment_under_broll_is_reported(job):
+    edit(job, "s002", In="4.00")
+    result = run(job, "apply")
+    assert item(job, "b001")["at"] == item(job, "s002")["at"]
+    assert any(note.startswith("b001: the moment") and "0.0 s into s002" in note for note in result["notes"])
+
+
 def test_music_and_camera_angles_follow_the_cut(job):
     doc = timeline(job)
     length = sum(i["frames"] for i in doc["tracks"][0]["items"])

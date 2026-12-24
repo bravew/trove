@@ -406,6 +406,7 @@
         "trove-voice-dub",
         "trove-food-video",
         "trove-layer-behind-subject",
+        "trove-rough-cut",
         "trove-cinetic-studio"
       ],
       "categoryId": "designs-media",
@@ -478,6 +479,7 @@
         "trove-json-canvas",
         "trove-layer-behind-subject",
         "trove-product-video",
+        "trove-rough-cut",
         "trove-shot-recipes",
         "trove-take-cut",
         "trove-video-edit",
@@ -1484,6 +1486,23 @@
         "agents",
         "antigravity",
         "gemini",
+        "copilot"
+      ]
+    },
+    {
+      "name": "trove-rough-cut",
+      "plugin": "trove-media",
+      "categoryId": "designs-media",
+      "categoryLabel": "Designs & media",
+      "description": "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Renders a preview, then exports to DaVinci Resolve, Premiere or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), or captions and overlays on a finished cut (trove-video-edit).",
+      "platforms": [
+        "claude",
+        "cursor",
+        "codex",
+        "agents",
+        "antigravity",
+        "gemini",
+        "opencode",
         "copilot"
       ]
     },

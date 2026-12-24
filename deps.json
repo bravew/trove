@@ -117,6 +117,10 @@
       "trove-secret-scan",
       "trove-security-review"
     ],
+    "trove-rough-cut": [
+      "trove-ffmpeg",
+      "trove-video-review"
+    ],
     "trove-secret-scan": [],
     "trove-security-review": [
       "trove-secret-scan"
@@ -212,6 +216,7 @@
       "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
+      "trove-rough-cut",
       "trove-take-cut",
       "trove-video-edit",
       "trove-video-mapview",
@@ -301,6 +306,7 @@
       "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
+      "trove-rough-cut",
       "trove-video-edit",
       "trove-video-mapview",
       "trove-voice-dub"

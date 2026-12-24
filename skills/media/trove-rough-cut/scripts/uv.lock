@@ -92,6 +92,23 @@ wheels = [
 ]
 
 [[package]]
+name = "pysilero-vad"
+version = "3.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/d7/9fdccd0c627b0aa60d380092edb29ef352587572a751e891d2c1fa8f786f/pysilero_vad-3.4.1.tar.gz", hash = "sha256:23184a3919ca7367c3ac7ba40d1337e9b353d92dd5ed05cb548aa25befaa3dd7", size = 2404077, upload-time = "2026-11-15T19:21:41.253Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/25/3a72d1a43402ba1929a53eb7826609150360e7ce8db67fa1bacdc7612833/pysilero_vad-3.4.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:18d57420cb20af6e3bf34eadd08348673e29f130a1e0191bd4b69f342486db2d", size = 2392582, upload-time = "2026-11-15T19:21:27.017Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/5b/86606b8e29c1c4221fe3be146944903dcbff3bd9890237cadc1c8ecdceec/pysilero_vad-3.4.1-cp39-abi3-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:1f1410611734bb7bc6c505520929d5f63c3c68e42a633ba5230a47120342ddc5", size = 3191301, upload-time = "2026-11-15T19:21:28.845Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/b0/4dac798f37698350351f4b844f4f03b170f5ffdc88a1f9744603eb647d17/pysilero_vad-3.4.1-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:3409e9b406d5861e4165109c06955d709d5f5bf3f17e83bed5ecf4359076d9c0", size = 4041718, upload-time = "2026-11-15T19:21:30.494Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/fd/08e951990651e4be094a1f2f75ba1ed4b94940a57a431ec485c30d86126c/pysilero_vad-3.4.1-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:e8fe0d372d1f8f1a9cf47a20e8f8bd18e45c268b6be3ba852b07a35f15a76443", size = 4748720, upload-time = "2026-11-15T19:21:32.13Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/05/6a69dff5ca894017105639a062fbb446a04479766c2bdc787f15e159e5e2/pysilero_vad-3.4.1-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e1e60dd9aa155dbe68d05d8f1b34ce9cbf36c3a7765cd73431896fa445b2700f", size = 4877428, upload-time = "2026-11-15T19:21:33.795Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/31/3a52164622a0b341abdb8ba8628fbb63fafa21111ccd141e567ca52f994c/pysilero_vad-3.4.1-cp39-abi3-musllinux_1_2_i686.whl", hash = "sha256:f65e462532b7b28ef645c47d6b5a3d9eb50be641c3fd742c43c8e3e4371bdccb", size = 4009970, upload-time = "2026-11-15T19:21:35.385Z" },
+    { url = "https://files.pythonhosted.org/packages/04/8c/05bda4e73b2cfdcc90f027430aea7785535902987f6c11891a108f81c961/pysilero_vad-3.4.1-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:acb8b426f834e74f5c62155a664761ac185a60baf0564f7ab7b247c1572aa972", size = 5596849, upload-time = "2026-11-15T19:21:36.962Z" },
+    { url = "https://files.pythonhosted.org/packages/52/13/c367d1bc6a910f2c71a20c236da822b43fb0e2e5b501ab0f18c7a9333e7e/pysilero_vad-3.4.1-cp39-abi3-win32.whl", hash = "sha256:dadce77dee876fa254cbd3fb693d350b5eb70462d9de1f95f3dfc954a2ae4ef0", size = 1237629, upload-time = "2026-11-15T19:21:38.558Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/50/6ac9b7419753023ca014b94c2deab91b1900910c92eed4a9526d0fbaec43/pysilero_vad-3.4.1-cp39-abi3-win_amd64.whl", hash = "sha256:46cce298b5438f8cbc66b46cffe282d62ccaafb0b2460365e32557f8386627b4", size = 2755612, upload-time = "2026-11-15T19:21:39.891Z" },
+]
+
+[[package]]
 name = "roughcut"
 version = "0.1.0"
 source = { editable = "." }
@@ -101,6 +118,7 @@ dependencies = [
     { name = "otio-fcp-adapter" },
     { name = "pillow" },
     { name = "pillow-heif" },
+    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
 ]
 
 [package.metadata]
@@ -110,4 +128,5 @@ requires-dist = [
     { name = "otio-fcp-adapter", specifier = "==1.0.0" },
     { name = "pillow", specifier = ">=11.0.0" },
     { name = "pillow-heif", specifier = ">=0.18.0" },
+    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')", specifier = "==3.4.1" },
 ]

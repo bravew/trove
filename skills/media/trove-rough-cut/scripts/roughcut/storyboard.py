@@ -93,7 +93,8 @@ def _source_names(media_doc: dict) -> dict[str, str]:
 
 def _colour_text(job: Job) -> str:
     if not job.color_file.is_file():
-        return "as recorded"
+        lut = job.load().get("viewing_lut")
+        return "not graded, log clips shown through " + Path(lut).name if lut else "as recorded"
     doc = read_json(job.color_file)
     if not doc.get("enabled"):
         return "off"

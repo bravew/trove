@@ -1,0 +1,339 @@
+"""Render the cut, then look at every join.
+
+The visible picture becomes segments with exact frame counts.  trove-ffmpeg
+joins them without encoding again, mixes the sound and sets the loudness.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from fractions import Fraction
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from . import decode, soundtrack, speech
+from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, render_all
+from .scan import load_flags
+from .sheets import Strip, clock_label, to_image, write_sheets
+from .timeline import items_by_id, load_media, load_timeline, main_track, media_index, timeline_length_frames, validate_places
+
+PREVIEW_LONG_SIDE = 1280
+FULL_LONG_SIDE = 1920
+FLASH_FRAMES = 6
+MUSIC_FADE_S = 1.5
+LOUDNESS_LUFS = -14
+
+
+def engine(script: str, args: list[str], what: str) -> dict:
+    """Run one trove-ffmpeg script and return its JSON result."""
+    path = sibling_script("trove-ffmpeg", f"scripts/{script}")
+    completed = subprocess.run([sys.executable, str(path), *args, "--overwrite", "--json-brief"], capture_output=True, text=True)
+    if completed.returncode != 0:
+        tail = [line for line in (completed.stderr or completed.stdout).strip().splitlines() if line.strip()][-4:]
+        raise RoughCutError(f"{what} failed in trove-ffmpeg/{script}: {' | '.join(tail) or 'no reason given'}")
+    try:
+        return json.loads(completed.stdout[completed.stdout.index("{"):])
+    except ValueError:
+        return {}
+
+
+def output_size(timeline: dict, long_side: Optional[int]) -> tuple[int, int]:
+    width, height = timeline["size"]
+    if long_side is None:
+        return width // 2 * 2, height // 2 * 2
+    return decode.fit((width, height), long_side)
+
+
+def export_encoder(size: tuple[int, int], rate: Fraction) -> tuple[str, ...]:
+    """The preview's encoder at a bitrate meant for keeping."""
+    encoder = decode.proxy_encoder()
+    if "libx264" in encoder:
+        return ("-c:v", "libx264", "-preset", "medium", "-crf", "17")
+    megabits = max(8, round(size[0] * size[1] * float(rate) * 0.2 / 1e6))
+    return (*encoder[:2], "-b:v", f"{megabits}M")
+
+
+def scene_range(timeline: dict, scene_id: str) -> tuple[int, int]:
+    items = [i for i in main_track(timeline)["items"] if i.get("scene") == scene_id]
+    if not items:
+        known = ", ".join(s["id"] for s in timeline.get("scenes", []))
+        raise RoughCutError(f"no shots in scene {scene_id!r}; scenes are {known or 'not set'}")
+    return items[0]["at"], items[-1]["at"] + items[-1]["frames"]
+
+
+# ── checks ───────────────────────────────────────────────────────────────────
+
+def _source_time(item: dict, frame: int, rate: Fraction) -> float:
+    return float(parse_fraction(item["in"]) + frames_to_seconds(frame - item["at"], rate))
+
+
+def speech_findings(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[list[dict], dict[str, str]]:
+    """Cuts of the main sound that fall inside speech, with the nearest pauses."""
+    rate = canvas.rate
+    items = main_track(timeline)["items"]
+    findings: list[dict] = []
+    checked: dict[str, str] = {}
+    for index, item in enumerate(items):
+        if item["type"] != "clip" or item["at"] + item["frames"] <= first or item["at"] >= last:
+            continue
+        entry = canvas.media[item["media"]]
+        if not soundtrack.has_sound(canvas, entry):
+            continue
+        before = items[index - 1] if index else None
+        after = items[index + 1] if index + 1 < len(items) else None
+        path = canvas.job.media_path(entry["path"], canvas.job_doc)
+        duration = float(parse_fraction(entry["duration"]))
+        edges = [("In", _source_time(item, item["at"], rate), soundtrack.continues(before, item, rate)),
+                 ("Out", _source_time(item, item["at"] + item["frames"], rate), bool(after) and soundtrack.continues(item, after, rate))]
+        for name, at, joined in edges:
+            if joined or at < 0.1 or at > duration - 0.1:
+                continue
+            ranges, checked[entry["id"]] = speech.ranges_near(canvas.job, entry, path, at - 6, min(duration, at + 6))
+            hit = speech.cut_in_speech(ranges, at)
+            if hit is None:
+                continue
+            pauses = [round(t, 2) for t in (hit[0] - 0.1, hit[1] + 0.1) if 0 <= t <= duration]
+            findings.append({
+                "kind": "speech", "item": item["id"], "edge": name, "at": round(at, 2), "pauses": pauses,
+                "from": checked[entry["id"]],
+                "text": f"{item['id']}: {name} {at:.2f} falls inside speech; pauses at " + " and ".join(f"{p:.2f}" for p in pauses),
+            })
+    return findings, checked
+
+
+def join_frames(segments: list[Segment]) -> list[tuple[int, Segment, Segment]]:
+    """Hard cuts and gaps.  Inside a dissolve there is no single frame to look at."""
+    result = []
+    for before, after in zip(segments, segments[1:]):
+        if before.b is None and after.b is None and before.a != after.a:
+            result.append((after.start, before, after))
+    return result
+
+
+def _name(canvas: Canvas, item_id: Optional[str]) -> str:
+    if item_id is None:
+        return "gap"
+    return item_id
+
+
+def check_joins(canvas: Canvas, video: Path, segments: list[Segment], first: int, sound: np.ndarray, prefix: str) -> tuple[list[dict], list[str]]:
+    """Read the finished file around every join, draw the sheet and name what looks wrong."""
+    rate = canvas.rate
+    joins = join_frames(segments)
+    dissolves = [s for s in segments if s.b is not None]
+    wanted: dict[int, None] = {}
+    for at, _, _ in joins:
+        for frame in (at - 2, at - 1, at, at + 1):
+            wanted[frame - first] = None
+    for segment in dissolves:
+        for frame in (segment.start - 1, segment.start + segment.frames // 2, segment.end):
+            wanted[frame - first] = None
+    size = decode.fit(canvas.size, 320)
+    pictures: dict[int, np.ndarray] = {}
+    if wanted:
+        for index, (_, frame) in enumerate(decode.read_frames(video, size)):
+            if index in wanted:
+                pictures[index] = frame.copy()
+    findings: list[dict] = []
+    strips: list[tuple[int, Strip]] = []
+
+    def cells(strip: Strip, frames: list[int], flag: Optional[str]) -> None:
+        for frame in frames:
+            picture = pictures.get(frame - first)
+            if picture is not None:
+                strip.cells.append((clock_label(float(frames_to_seconds(frame, rate))), to_image(picture), flag))
+
+    for at, before, after in joins:
+        when = float(frames_to_seconds(at, rate))
+        problems = []
+        a, b = pictures.get(at - 1 - first), pictures.get(at - first)
+        shown_a, shown_b = canvas.items.get(before.a or ""), canvas.items.get(after.a or "")
+        if a is not None and b is not None and shown_a and shown_b:
+            for picture, item in ((a, shown_a), (b, shown_b)):
+                if item["type"] != "title" and float(picture.max()) < 24:
+                    problems.append(("black", f"{item['id']} is black at the join"))
+            difference = float(np.abs(a.astype(np.float32) - b.astype(np.float32)).mean())
+            if shown_a.get("media") == shown_b.get("media") and difference < 14 and not soundtrack.continues(shown_a, shown_b, rate):
+                problems.append(("jump", f"{shown_a['id']} and {shown_b['id']} show nearly the same view, so the cut looks like a jump"))
+        step = round(rate * Fraction(1, 2))
+        left = sound[soundtrack.sample(max(0, at - step - first), rate):soundtrack.sample(at - first, rate)]
+        right = sound[soundtrack.sample(at - first, rate):soundtrack.sample(at + step - first, rate)]
+        jump = soundtrack.level_db(right) - soundtrack.level_db(left)
+        if min(soundtrack.level_db(left), soundtrack.level_db(right)) > -60 and abs(jump) > 15:
+            problems.append(("level", f"the sound gets {abs(jump):.0f} dB {'louder' if jump > 0 else 'quieter'} at the join"))
+        title = f"{_name(canvas, before.a)} to {_name(canvas, after.a)}"
+        for kind, text in problems:
+            findings.append({"kind": kind, "at": round(when, 2), "text": f"{clock_label(when)} {title}: {text}"})
+        strip = Strip(clock_label(when), title)
+        cells(strip, [at - 2, at - 1, at, at + 1], problems[0][0] if problems else None)
+        strips.append((at, strip))
+    for segment in dissolves:
+        strip = Strip(clock_label(float(frames_to_seconds(segment.start, rate))), f"{segment.a} dissolves to {segment.b}")
+        cells(strip, [segment.start - 1, segment.start + segment.frames // 2, segment.end], None)
+        strips.append((segment.start, strip))
+    for segment in segments[1:-1]:
+        if segment.b is None and segment.frames < FLASH_FRAMES:
+            when = float(frames_to_seconds(segment.start, rate))
+            findings.append({"kind": "flash", "at": round(when, 2),
+                             "text": f"{clock_label(when)} {_name(canvas, segment.a)} is on screen for only {segment.frames} frame(s)"})
+    strips.sort(key=lambda pair: pair[0])
+    where = write_sheets([s for _, s in strips if s.cells], canvas.job.sheets_dir, prefix)
+    return findings, sorted({name for places in where.values() for name, _, _ in places})
+
+
+def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
+    """Ranges the scan marked as bad that are on screen in the cut."""
+    findings = []
+    for segment in segments:
+        item = canvas.items.get(segment.a or "")
+        if not item or segment.b or item["type"] not in ("clip", "broll"):
+            continue
+        start, end = (_source_time(item, frame, canvas.rate) for frame in (segment.start, segment.end))
+        for flag in load_flags(canvas.job, item["media"]):
+            low, high = float(parse_fraction(flag["in"])), float(parse_fraction(flag["out"]))
+            if min(end, high) - max(start, low) > 0.2:
+                name = flag["flag"].replace("_", " ")
+                findings.append({"kind": "flagged", "item": item["id"], "at": round(float(frames_to_seconds(segment.start, canvas.rate)), 2),
+                                 "text": f"{item['id']} shows {item['media']} from {max(start, low):.1f} to {min(end, high):.1f} s, which the scan marked as {name}"})
+    return findings
+
+
+# ── rendering ────────────────────────────────────────────────────────────────
+
+def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool) -> Canvas:
+    return Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals)
+
+
+def _progress(done: int, total: int) -> None:
+    if done == total or done % 10 == 0:
+        print(f"rendered {done} of {total} segments", file=sys.stderr, flush=True)
+
+
+def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cache: Path, *, loudness: bool) -> dict:
+    """Write ``out`` for programme frames ``[first, last)`` and return what was measured."""
+    segments = flatten(timeline, first, last)
+    if not segments:
+        raise RoughCutError("the timeline is empty; run 'storyboard build' first")
+    files, reused = render_all(canvas, segments, cache, _progress)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    work = out.parent / f".{out.stem}-work"
+    work.mkdir(exist_ok=True)
+    made: list[Path] = []
+    try:
+        picture = files[0]
+        if len(files) > 1:
+            listing, picture = work / "segments.txt", work / "picture.mp4"
+            listing.write_text("".join(f"{path}\n" for path in files), "utf-8")
+            made += [listing, picture]
+            engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
+        main, music = soundtrack.build(canvas, timeline, first, last)
+        peak = float(np.abs(main).max()) if len(main) else 0.0
+        if peak > 1:
+            main /= peak
+        voice, mixed = work / "main.wav", work / "mixed.mp4"
+        made += [voice, mixed]
+        decode.write_wav(voice, main)
+        args = [str(picture), "--replace", str(voice)]
+        if music is not None:
+            bed = work / "music.wav"
+            made.append(bed)
+            decode.write_wav(bed, music)
+            args += ["--music", str(bed), "--music-fade-out", str(MUSIC_FADE_S)]
+            # With no other sound there is nothing to stay under.
+            args += ["--duck"] if peak > 0.003 else ["--music-volume", "-3"]
+        engine("audio.py", [*args, "-o", str(mixed)], "mixing the sound")
+        finished = mixed
+        if loudness and (peak > 0.003 or music is not None):
+            finished = work / "loud.mp4"
+            made.append(finished)
+            engine("loudness.py", [str(mixed), "-I", str(LOUDNESS_LUFS), "-o", str(finished)], "setting the loudness")
+        count = frame_count(finished)
+        if count != last - first:
+            raise RoughCutError(f"the render has {count} frames and the timeline has {last - first}; nothing was replaced")
+        finished.replace(out)
+    finally:
+        for path in made:
+            path.unlink(missing_ok=True)
+        if not any(work.iterdir()):
+            work.rmdir()
+    return {"segments": segments, "files": files, "reused": reused, "sound": main, "frames": count}
+
+
+def _load(job: Job) -> tuple[dict, dict]:
+    media = load_media(job.media_file)
+    places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
+    return load_timeline(job.timeline_file, media=media, places=places), media
+
+
+def _prune(job: Job, folder: Path, used: list[Path]) -> None:
+    """Keep the segments of this preview and the one before it."""
+    ledger = folder / "used.json"
+    before = read_json(ledger) if ledger.is_file() else []
+    names = sorted({path.name for path in used})
+    keep = {*names, *before}
+    for path in folder.glob("*.mp4"):
+        if path.name not in keep:
+            path.unlink()
+    write_json(ledger, names)
+
+
+def run_preview_command(args) -> dict:
+    job = job_from_args(args)
+    timeline, media = _load(job)
+    rate = parse_rate(timeline["rate"])
+    first, last = 0, timeline_length_frames(timeline)
+    name = "preview"
+    if args.scene:
+        first, last = scene_range(timeline, args.scene)
+        name = f"preview-{args.scene}"
+    size = output_size(timeline, FULL_LONG_SIDE if args.full else PREVIEW_LONG_SIDE)
+    canvas = make_canvas(job, timeline, media, size, decode.proxy_encoder(), originals=args.full)
+    cache = job.directory / "cache" / "preview"
+    out = job.directory / f"{name}.mp4"
+    result = render(canvas, timeline, first, last, out, cache, loudness=False)
+    if not args.scene:
+        _prune(job, cache, result["files"])
+    segments = result["segments"]
+    findings, sheets = check_joins(canvas, out, segments, first, result["sound"], "scenejoins" if args.scene else "joins")
+    spoken, checked = speech_findings(canvas, timeline, first, last)
+    findings += spoken + flagged_ranges(canvas, segments)
+    notes = canvas.notes + held_frames(canvas, segments)
+    proposed = [i["id"] for i in canvas.items.values() if i.get("status") == "proposed"]
+    if proposed:
+        notes.append(f"shown but not approved yet: {', '.join(proposed)}")
+    report = {
+        "command": "preview", "ok": True, "output": out.name, "revision": timeline.get("revision", 0),
+        "frames": result["frames"], "seconds": round(float(frames_to_seconds(last - first, rate)), 3), "size": list(size),
+        "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
+        "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
+    }
+    write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
+    return report
+
+
+def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
+    """Full size from the original files, with the loudness set for the web."""
+    rate = parse_rate(timeline["rate"])
+    size = output_size(timeline, None)
+    canvas = make_canvas(job, timeline, media, size, export_encoder(size, rate), originals=True)
+    last = timeline_length_frames(timeline)
+    cache = job.directory / "cache" / "export"
+    out = out_dir / "roughcut.mp4"
+    result = render(canvas, timeline, 0, last, out, cache, loudness=True)
+    lost = [{"kind": "note", "detail": note} for note in canvas.notes + held_frames(canvas, result["segments"])]
+    report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "notes": [f"loudness set to {LOUDNESS_LUFS} LUFS"]}
+    write_json(out_dir / "loss-report.json", report)
+    write_json(out_dir / "export.json", {"target": "mp4", "format": "mp4", "revision": report["revision"],
+                                         "files": [out.name, "loss-report.json"], "loss_report": report, "generated": utc_now()})
+    # Full-size segments are large and the finished file replaces them.
+    for path in result["files"]:
+        path.unlink(missing_ok=True)
+    return {
+        "command": "export", "target": "mp4", "revision": report["revision"], "frames": result["frames"], "size": list(size),
+        "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
+        "lost": len(lost), "notes": [entry["detail"] for entry in lost],
+    }
