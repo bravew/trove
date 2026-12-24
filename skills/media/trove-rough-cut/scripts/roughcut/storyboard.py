@@ -528,6 +528,10 @@ def commit(job: Job, timeline: dict, media_doc: dict, places: Optional[dict], *,
         timeline["revision"] = timeline.get("revision", 0) + 1
     from .color import record_colour
 
+    if timeline.get("game"):  # for changes that did not go through relay
+        from .angles import rebuild
+
+        rebuild(timeline, media_doc)
     record_colour(job, timeline)
     validate_timeline(timeline, media=media_doc, places=places)
     text = render(job, timeline, media_doc, places)

@@ -100,6 +100,22 @@ def map_source_time(sync: dict, from_media: str, seconds: Fraction | str | int, 
     seconds = parse_fraction(seconds)
     if from_media == to_media:
         return seconds
+    shift, scale = clock_between(sync, from_media, to_media)
+    mapped = shift + seconds * scale
+    duration = _recording_entries(sync)[to_media].get("duration")
+    if mapped < 0 or (duration and mapped >= parse_fraction(duration)):
+        raise RoughCutError(f"{to_media} was not recording at that moment")
+    return mapped
+
+
+def clock_between(sync: dict, from_media: str, to_media: str) -> tuple[Fraction, Fraction]:
+    """``(shift, scale)`` with ``to_time = shift + from_time * scale``.
+
+    Says nothing about whether ``to_media`` was recording then; a caller that
+    needs one moment uses :func:`map_source_time`.
+    """
+    if from_media == to_media:
+        return Fraction(0), Fraction(1)
     entries = _recording_entries(validate_sync(sync))
     pair = []
     for media_id in (from_media, to_media):
@@ -116,11 +132,7 @@ def map_source_time(sync: dict, from_media: str, seconds: Fraction | str | int, 
 
     offset_from, rate_from = clock(source)
     offset_to, rate_to = clock(target)
-    mapped = (offset_from + seconds / rate_from - offset_to) * rate_to
-    duration = target.get("duration")
-    if mapped < 0 or (duration and mapped >= parse_fraction(duration)):
-        raise RoughCutError(f"{to_media} was not recording at that moment")
-    return mapped
+    return (offset_from - offset_to) * rate_to, rate_to / rate_from
 
 
 def map_programme_frame(sync: dict, item: dict, frame: int, rate: Fraction, to_media: str) -> Fraction:

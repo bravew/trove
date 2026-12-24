@@ -1,6 +1,10 @@
 # Multi-camera sports
 
-Two or more cameras filming the same game. Sync first; angles come later.
+Two or more cameras filming the same game: sync, mark the rallies, then cut.
+
+Rally marking and angle switching are **experimental** until a real two-camera
+game passes. Say so to the user every time, and have every rally watched before
+the cut is shared. A cut into a live rally is the worst error.
 
 ## Sync
 
@@ -85,3 +89,112 @@ A camera that stops and restarts gets one offset per recording.
 The sound check reads mono 8 kHz sound. The whole reference is read once per
 run for the independent search; the other file only in windows. An hour-long
 pair takes a few seconds of numpy and a few calls to `sync.py`.
+
+## Rallies (experimental)
+
+```text
+roughcut rally mark --job JOB --media m001
+roughcut rally list --job JOB
+roughcut rally sheet --job JOB --media m001 --from 4:00 --to 5:30
+roughcut rally set --job JOB --media m001 --from 4:12 --to 4:31 --label dead
+```
+
+Mark the files of the wide camera; those are the ranges a cut uses. `mark`
+reads whistles (a short, steady tone at 2 to 4.5 kHz), how much of the picture
+moves once camera movement is taken out, and how loud the crowd is. It writes
+`rallies.json` and timecoded sheets (`sheets/rally-*.jpg`). Each range is
+`before-serve`, `in-play`, `dead` or `uncertain`, with its evidence and a
+confidence.
+
+The signals only suggest. Expect most of a game to come back `uncertain`, and
+uncertain time stays in the cut. Removing dead time is mostly your work:
+
+1. Look at the sheets. Use `rally sheet` for one picture a second.
+2. Set what you can see with `rally set`. Leave anything doubtful.
+3. When a range touches a rally, ask the user.
+
+Do not call a stretch `dead` because it has no whistle or little movement. A
+far camera sees little change in a live rally, and the next court's referee
+sounds like this one.
+
+A correction stays: `mark` never overwrites a range set with `rally set` or
+edited by hand in `rallies.json`, and a range deleted by hand comes back as
+`uncertain`.
+
+Only `before-serve` and `dead` time is removed. By default 2 s stay before the
+serve and 1.5 s after the point; change them with `--before` and `--after` on
+`rally set` or `rally mark`. Gaps under 2 s are not cut.
+
+## Angles (experimental)
+
+```text
+roughcut angles plan --job JOB
+roughcut angles apply --job JOB --wide A --side A=neutral --side B=left --side C=right
+roughcut angles apply --job JOB --wide A --side A=neutral --side B=left --sound A --moments moments.json
+roughcut angles switch g004 B --job JOB
+```
+
+Ask the user, after they have seen the sync sheets:
+
+- Which camera is the safe wide one (`--wide`). `plan` suggests the one with
+  the most synced footage; that says nothing about its view.
+- Which side of the court each camera is on (`--side`): `left`, `right`, or
+  `neutral` for an end-line or wide view.
+
+`apply` writes `timeline.json` and `storyboard.md`. It changes camera between
+kept stretches, in turn. Rallies closer together than both margins are one
+stretch. Inside a stretch it changes only at a moment you give:
+
+```json
+[{"at": "252.4", "camera": "B"}, {"at": "259.0"}]
+```
+
+`at` is seconds in the wide camera's file (add `"media"` when the wide camera
+has several files, or to use another camera's clock). Without `camera`, the
+next one that may take over is used.
+
+The rules it keeps:
+
+- Never an unsynced or missing file, and never a camera that was not recording
+  for the whole shot. The wide camera takes its place.
+- Each angle holds for at least 3 s around a moment.
+- Inside a stretch, no switch from `left` to `right` or back without a
+  `neutral` angle between. Between stretches it is allowed and noted.
+- One sound all through, from `--sound` (default: the wide camera), on the
+  `game-sound` track, with short edges where time was removed. Shots under it
+  are muted. Where that camera was not recording, the shot keeps its own sound.
+- The other angles are on disabled `cam-A`, `cam-B` tracks, in sync, so an OTIO
+  export carries them. Premiere XML leaves disabled tracks out.
+
+Everything afterwards works as for any cut: `preview`, storyboard edits,
+`storyboard restore --id dead003` for removed time, `export`. To change one
+angle, use `angles switch SHOT CAMERA`. The same edit in the storyboard is a
+new row (empty ID) with the other camera's file and its own In and Out, in
+place of the old row. After a new `sync`, run `angles apply` again; `check` and
+`export` refuse a cut built on the old clocks.
+
+`apply` builds the cut anew from `rallies.json` and the moments, so it replaces
+earlier storyboard edits and angle switches. Make those last.
+
+A storyboard edit is not held to the 3 s and line rules; `angles switch` is.
+
+### Quick look
+
+`preview` is the true cut. When every camera is one file, `apply` also writes
+`multicam-switch.txt` and prints a `quick_look` command for trove-ffmpeg's
+`multicam.py`. That script measures its own offsets and fills every gap with
+the wide camera, so removed time is still in what it renders. Use it only to
+compare angles, and check that the offsets it prints match `sync.json`.
+
+### Limits
+
+- Not proven on a real two-camera game.
+- Whistles from other courts, music and a quiet or far game defeat the signals.
+- The sound must come from a camera that `sync` synced. A separate sound
+  recorder is not synced yet.
+- The ball is not tracked and no contacts are found. Moments come from you.
+- A camera that starts a new file inside a shot cannot take that shot by
+  `angles switch`.
+
+A finished game cut can be handed to `trove-game-broadcast` for score, team
+names and replays.

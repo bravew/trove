@@ -58,7 +58,7 @@ def programme_captions(job: Job, timeline: dict) -> list[tuple[Fraction, Fractio
     """Transcript lines of the main shots, moved to programme time."""
     rate = parse_rate(timeline["rate"])
     found = []
-    for item in main_track(timeline)["items"]:
+    for item in soundtrack.dialogue_items(timeline):
         if item["type"] != "clip":
             continue
         start = parse_fraction(item["in"])
@@ -256,7 +256,7 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         lost.append({"kind": "dissolve", "detail": f"add the transitions by hand before {', '.join(fades)}; the clips have no spare frames, so CapCut may shorten the cut"})
     if (timeline.get("features") or {}).get("loop"):
         lost.append({"kind": "loop", "detail": "the last picture turns into the first only in guide.mp4 and the MP4 export"})
-    if "music.wav" in beds and sound is not None:
+    if "music.wav" in beds and (sound is not None or "sounds.wav" in beds):
         lost.append({"kind": "ducking", "detail": "the music is at full level; turn it down under speech in CapCut, as guide.mp4 does"})
     if programme_titles(timeline):
         lost.append({"kind": "title_style", "detail": "titles over the picture come as captions without their style"})

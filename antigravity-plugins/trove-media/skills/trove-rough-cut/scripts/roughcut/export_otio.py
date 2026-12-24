@@ -110,7 +110,8 @@ def camera_sound_track(timeline: dict, media_by_id: dict[str, dict]) -> Optional
             continue
         for item in track.get("items", []):
             entry = media_by_id.get(item.get("media") or "", {})
-            if item["type"] in ("clip", "map") and entry.get("has_audio"):
+            # A muted shot's sound is already on the game's own sound track.
+            if item["type"] in ("clip", "map") and entry.get("has_audio") and not item.get("mute"):
                 pieces.append({key: value for key, value in item.items() if key != "transition"})
     if not pieces:
         return None

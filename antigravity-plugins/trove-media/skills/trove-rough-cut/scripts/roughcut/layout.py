@@ -221,6 +221,10 @@ def relay(
     notes: list[str] = []
     main = main_track(timeline)["items"]
     old_main = main_track(old)["items"]
+    if timeline.get("game"):  # a game cut makes its sound and angle tracks again below
+        from .angles import is_derived, rebuild
+
+        timeline["tracks"] = [track for track in timeline["tracks"] if not is_derived(track)]
     old_by, new_by = ({i["id"]: i for i in items} for items in (old_main, main))
     old_end = old_main[-1]["at"] + old_main[-1]["frames"] if old_main else 0
 
@@ -320,6 +324,8 @@ def relay(
         else:
             markers.append({**marker, "at": at})
     timeline["markers"] = markers
+    if timeline.get("game"):
+        notes += rebuild(timeline, media_doc)
     return notes
 
 

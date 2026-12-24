@@ -66,7 +66,7 @@ def _source_time(item: dict, frame: int, rate: Fraction) -> float:
 def speech_findings(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[list[dict], dict[str, str]]:
     """Cuts of the main sound that fall inside speech, with the nearest pauses."""
     rate = canvas.rate
-    items = main_track(timeline)["items"]
+    items = soundtrack.dialogue_items(timeline)
     findings: list[dict] = []
     checked: dict[str, str] = {}
     for index, item in enumerate(items):
@@ -272,9 +272,10 @@ def _load(job: Job) -> tuple[dict, dict]:
     media = load_media(job.media_file)
     places = validate_places(read_json(job.places_file)) if job.places_file.is_file() else None
     timeline = load_timeline(job.timeline_file, media=media, places=places)
+    from .angles import stale_game
     from .maps import stale_map_items
 
-    stale = stale_map_items(timeline, media, places)
+    stale = stale_map_items(timeline, media, places) + stale_game(job, timeline)
     if stale:
         raise RoughCutError("Nothing was rendered:\n" + "\n".join(f"  - {line}" for line in stale))
     return timeline, media

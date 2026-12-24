@@ -48,9 +48,10 @@ def cmd_export(args: argparse.Namespace) -> dict:
 
         places = validate_places(read_json(job.places_file))
     timeline = _load_timeline(job, media, places)
+    from .angles import stale_game
     from .maps import stale_map_items
 
-    stale = stale_map_items(timeline, media, places)
+    stale = stale_map_items(timeline, media, places) + stale_game(job, timeline)
     if stale:
         raise RoughCutError("Nothing was exported:\n" + "\n".join(f"  - {line}" for line in stale))
     job_doc = job.load()
@@ -141,8 +142,10 @@ def cmd_check(args: argparse.Namespace) -> dict:
         try:
             timeline = _load_timeline(job, media, places)
             checked.append("timeline.json")
+            from .angles import stale_game
             from .maps import stale_map_items
 
+            problems.extend(stale_game(job, timeline))
             if media is not None:
                 problems.extend(stale_map_items(timeline, media, places))
             for item in (i for t in timeline["tracks"] for i in t["items"]):
@@ -260,6 +263,32 @@ def cmd_photos(args: argparse.Namespace) -> dict:
     from .photos import run_photos_command
 
     return run_photos_command(args)
+
+
+def cmd_rally(args: argparse.Namespace) -> dict:
+    from .rally import run_rally_command
+
+    return run_rally_command(args)
+
+
+def cmd_angles(args: argparse.Namespace) -> dict:
+    from .angles import run_angles_command
+
+    return run_angles_command(args)
+
+
+def _label_game(args: argparse.Namespace, result: dict) -> None:
+    """Whatever touches a game cut says that the mode is experimental."""
+    if args.command not in ("storyboard", "preview", "export", "check"):
+        return
+    try:
+        game = read_json(job_from_args(args).timeline_file).get("game")
+    except (RoughCutError, OSError, ValueError, AttributeError):
+        return
+    if game:
+        from .angles import EXPERIMENTAL
+
+        result["mode"] = EXPERIMENTAL
 
 
 # ── parser ───────────────────────────────────────────────────────────────────
@@ -427,6 +456,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scene", help="render one scene only")
     p.add_argument("--full", action="store_true", help="render from originals instead of proxies")
 
+    p = add("rally", cmd_rally, "experimental: mark before-serve, in-play, dead and uncertain time in a game")
+    p.add_argument("action", choices=["mark", "set", "list", "sheet"])
+    p.add_argument("--media", nargs="+", help="media ids (mark: all videos when left out)")
+    p.add_argument("--from", dest="start", help="start of the range, in source seconds or M:SS (set, sheet)")
+    p.add_argument("--to", dest="end", help="end of the range (set, sheet)")
+    p.add_argument("--label", choices=["before-serve", "in-play", "dead", "uncertain"], help="what the range is (set)")
+    p.add_argument("--before", type=float, help="seconds kept before the serve (default 2)")
+    p.add_argument("--after", type=float, help="seconds kept after the point (default 1.5)")
+    p.add_argument("--step", type=float, help="seconds between sheet pictures (mark: 2, sheet: 1)")
+
+    p = add("angles", cmd_angles, "experimental: cut a synced game and switch camera angles")
+    p.add_argument("action", choices=["plan", "apply", "switch"])
+    p.add_argument("shot", nargs="?", help="shot id (switch)")
+    p.add_argument("camera", nargs="?", help="camera letter or name (switch)")
+    p.add_argument("--wide", help="the safe wide camera, chosen with the user (apply)")
+    p.add_argument("--side", action="append", default=[], metavar="CAM=SIDE",
+                   help="side of the court of each camera: left, right or neutral (apply)")
+    p.add_argument("--sound", help="camera whose sound runs through the cut (default: the wide one)")
+    p.add_argument("--moments", metavar="FILE", help='JSON list of clear moments to switch at, [{"at": "12.4", "camera": "B"}]')
+
     add("export", cmd_export, "export to otio, resolve, premiere, capcut, remotion or mp4").add_argument(
         "--to", required=True, choices=["otio", "resolve", "premiere", "xml", "capcut", "remotion", "mp4"]
     )
@@ -439,6 +488,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         result = args.handler(args)
+        _label_game(args, result)
     except SchemaError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -455,6 +505,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 def _print_human(result: dict) -> None:
     command = result.get("command", "")
+    if command in ("export", "check") and result.get("mode"):
+        print(result["mode"])
+    if command == "rally" and "ranges" in result:
+        print(result["mode"])
+        for r in result["ranges"]:
+            print(f"{r['media']}  {r['from']} to {r['to']}  {r['label']:<12} {r['by']:<7} {r['evidence']}")
+        for entry in result["files"]:
+            print(f"{entry['media']}: {entry['removed_s']} of {entry['seconds']} s would be removed in {entry['cuts']} cut(s)")
+        return
     if command == "export":
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")

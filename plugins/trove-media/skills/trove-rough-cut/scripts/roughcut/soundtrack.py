@@ -34,6 +34,12 @@ def sample(frames: int | Fraction, rate: Fraction) -> int:
     return round(Fraction(frames) / rate * RATE)
 
 
+def dialogue_items(timeline: dict) -> list[dict]:
+    """The clips actually heard, including a game camera and any fallback shots."""
+    tracks = [main_track(timeline), *(t for t in visible_tracks(timeline, "audio") if t["id"] == "game-sound")]
+    return sorted((i for track in tracks for i in track["items"] if not i.get("mute")), key=lambda i: i["at"])
+
+
 def continues(previous: Optional[dict], item: dict, rate: Fraction) -> bool:
     """True when two shots are one unbroken piece of the same file."""
     if not previous or previous.get("media") != item.get("media") or previous["at"] + previous["frames"] != item["at"]:
@@ -43,16 +49,23 @@ def continues(previous: Optional[dict], item: dict, rate: Fraction) -> bool:
 
 
 def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[np.ndarray]:
-    """One track's sound on a silent bed.  Dissolves cross-fade, cuts get a 5 ms edge."""
+    """One track's sound on a silent bed.  Dissolves cross-fade, cuts get a 5 ms edge.
+
+    A ``mute`` shot is picture only: a game cut takes its sound from one camera
+    on a track of its own.
+    """
     rate = canvas.rate
     bed = np.zeros((total, 2), dtype=np.float32)
     used = False
     for index, item in enumerate(items):
         entry = canvas.media.get(item.get("media") or "")
-        if entry is None or not has_sound(canvas, entry):
+        if entry is None or item.get("mute") or not has_sound(canvas, entry):
             continue
         before = items[index - 1] if index else None
         after = items[index + 1] if index + 1 < len(items) else None
+        # Next to a muted shot the sound starts or stops here, so it needs an edge.
+        before = None if before and before.get("mute") else before
+        after = None if after and after.get("mute") else after
 
         def dissolve(incoming: Optional[dict], outgoing: Optional[dict]) -> int:
             transition = (incoming or {}).get("transition") or {}
