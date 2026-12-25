@@ -317,8 +317,11 @@ Each export has its own folder, `exports/r012/<target>/`. Tell the user what
 its `loss-report.json` lists, because no editor receives everything. Name
 `grade.md` when colour is on: it says which LUT goes on which clip. Name
 `credits.md` when it exists, and every clip whose rights are not confirmed.
-Resolve and Premiere open the original files, so those must stay where they
-are. `references/export-matrix.md` compares the targets.
+Premiere opens the original files, so those must stay where they are. A
+Resolve export gathers a link to every file it uses into `media/` beside the
+`.otio`. Tell the user to add that one folder (`media_folder` in the report)
+under Media Storage before importing. `references/export-matrix.md` compares
+the targets.
 
 At the final review, state the film's resolution, frame rate and length, and why
 each was chosen. `preview`, `check` and `export --to mp4` return them as `film`.

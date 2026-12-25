@@ -349,8 +349,21 @@ def test_a_photo_keeps_its_exact_length_in_every_editor_export(tmp_path, footage
         assert round(clip["duration_s"] * RATE) == round(clip["source_duration_s"] * RATE) == item["frames"]
     assert clips["p001"]["target_url"].endswith("wide.jpg")
     for item_id, head in (("p002", 5), ("p003", 4)):
-        assert "/baked/" in clips[item_id]["target_url"] and clips[item_id]["target_url"].endswith(".mp4")
+        assert clips[item_id]["target_url"].endswith(".mp4")
         assert round(clips[item_id]["source_in_s"] * RATE) == head
+    if target == "resolve":
+        # Resolve is handed one folder with a link to every file it needs.
+        media = (job.directory / result["output"]).parent.resolve() / "media"
+        assert result["media_folder"] == str(media.relative_to(job.directory))
+        assert Path(clips["p001"]["target_url"]).parent == media
+        assert Path(clips["p001"]["target_url"]).samefile(footage / "wide.jpg")
+        for item_id in ("p002", "p003"):
+            gathered = Path(clips[item_id]["target_url"])
+            baked = [p for p in (job.directory / "baked").iterdir() if p.name.startswith(item_id + "-")]
+            assert gathered.parent == media and len(baked) == 1 and gathered.samefile(baked[0])
+    else:
+        for item_id in ("p002", "p003"):
+            assert "/baked/" in clips[item_id]["target_url"]
     lost = read_json(job.directory / result["loss_report"])["lost"]
     assert sorted(e["item"] for e in lost if e["kind"] == "photo_baked") == ["p002", "p003"]
     assert not [e for e in lost if e["kind"] in ("photo_move", "photo_layout")]

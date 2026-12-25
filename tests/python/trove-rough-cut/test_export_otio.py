@@ -11,8 +11,8 @@ from xml.etree import ElementTree
 import pytest
 
 from fixture_builder import LENGTH_FRAMES, TIMELINE_RATE, build_fixture
-from roughcut import metadata, titles
-from roughcut.common import Job, format_timecode, parse_fraction, write_json
+from roughcut import export_otio, metadata, titles
+from roughcut.common import Job, format_timecode, parse_fraction, read_json, write_json
 from roughcut.export_otio import _snapped, export_file, loss_report, readback
 from roughcut.picture import frame_count
 from roughcut.timeline import validate_media_doc, validate_timeline_doc
@@ -220,6 +220,101 @@ def test_loss_report_for_xml_lists_metadata_and_frame_snapping(fixture):
 def test_exported_documents_validate_against_contract(fixture):
     assert validate_timeline_doc(fixture["timeline"], media=fixture["media_doc"]) == []
     assert validate_media_doc(fixture["media_doc"]) == []
+
+
+def _clip_urls(result):
+    doc = readback(Path(result["output"]))
+    return [Path(e["target_url"]) for t in doc["tracks"] for e in t["items"] if e.get("target_url")]
+
+
+def _fixture_sources(fixture):
+    return {(fixture["media_root"] / e["path"]).resolve() for e in fixture["media_doc"]["files"]}
+
+
+def test_resolve_export_gathers_every_clip_into_one_folder(fixture, tmp_path):
+    """Resolve finds clips by file name in its media locations, so one folder must hold them all."""
+    out = tmp_path / "resolve"
+    result = export_file(fixture["timeline"], fixture["media_doc"], fixture["media_root"], out, "resolve")
+    media_dir = (out / "media").resolve()
+    urls = _clip_urls(result)
+    sources = _fixture_sources(fixture)
+    assert len(urls) > len(sources)  # several clips share a file
+    gathered = set(urls)
+    assert {url.parent for url in gathered} == {media_dir}
+    assert {url.name for url in gathered} == {source.name for source in sources}
+    for url in gathered:
+        source = next(s for s in sources if s.name == url.name)
+        assert url.is_file() and url.samefile(source)  # a hard link costs no disk space
+    manifest = read_json(out / "export.json")
+    assert manifest["media"] == {"folder": "media", "files": len(sources), "linked": len(sources), "copied": 0}
+    assert Path(result["media"]["folder"]) == media_dir
+    assert not (out / "photos").exists()
+
+
+def test_plain_otio_export_still_links_the_originals(fixture, tmp_path):
+    out = tmp_path / "otio"
+    result = export_file(fixture["timeline"], fixture["media_doc"], fixture["media_root"], out, "otio")
+    assert not (out / "media").exists()
+    assert "media" not in read_json(out / "export.json")
+    assert "media" not in result
+    sources = _fixture_sources(fixture)
+    assert {Path(e["target_url"]) for e in readback(Path(result["output"]))["tracks"][0]["items"] if e.get("target_url")} <= sources
+
+
+def test_gathered_clips_with_the_same_name_get_unique_names(tmp_path):
+    root = tmp_path / "footage"
+    for folder, text in (("train", b"train map"), ("car", b"car map")):
+        (root / "maps" / folder).mkdir(parents=True)
+        (root / "maps" / folder / "map.mp4").write_bytes(text)
+    media = {"schema": 1, "files": [
+        {"id": "m_train", "path": "maps/train/map.mp4", "kind": "video", "duration": "10/1", "rate": "30000/1001",
+         "size": [320, 180]},
+        {"id": "m_car", "path": "maps/car/map.mp4", "kind": "video", "duration": "10/1", "rate": "30000/1001",
+         "size": [320, 180]},
+    ]}
+    timeline = {"schema": 1, "revision": 1, "rate": "30000/1001", "size": [320, 180], "tracks": [
+        {"id": "V1", "kind": "video", "role": "main", "enabled": True, "items": [
+            {"id": "x1", "type": "map", "media": "m_train", "in": "0/1", "at": 0, "frames": 30},
+            {"id": "x2", "type": "map", "media": "m_car", "in": "0/1", "at": 30, "frames": 30},
+        ]},
+    ]}
+    out = tmp_path / "resolve"
+    result = export_file(timeline, media, root, out, "resolve")
+    clips = {e["name"]: e for e in readback(Path(result["output"]))["tracks"][0]["items"] if e["kind"] == "Clip"}
+    assert Path(clips["x1"]["target_url"]).name == "train-map.mp4"
+    assert Path(clips["x2"]["target_url"]).name == "car-map.mp4"
+    assert clips["x1"]["media_name"] == "train-map.mp4" and clips["x2"]["media_name"] == "car-map.mp4"
+    assert (out / "media" / "train-map.mp4").read_bytes() == b"train map"
+    assert (out / "media" / "car-map.mp4").read_bytes() == b"car map"
+
+
+def test_gathering_copies_when_a_hard_link_is_not_possible(fixture, tmp_path, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(export_otio, "_link_file", refuse)
+    out = tmp_path / "resolve"
+    result = export_file(fixture["timeline"], fixture["media_doc"], fixture["media_root"], out, "resolve")
+    sources = _fixture_sources(fixture)
+    gathered = set(_clip_urls(result))
+    assert len(gathered) == len(sources)
+    for url in gathered:
+        source = next(s for s in sources if s.name == url.name)
+        assert url.is_file() and not url.samefile(source)
+        assert url.read_bytes() == source.read_bytes()
+    manifest = read_json(out / "export.json")
+    assert manifest["media"]["copied"] == len(sources) and manifest["media"]["linked"] == 0
+
+
+def test_exporting_again_keeps_the_gathered_folder(fixture, tmp_path):
+    out = tmp_path / "resolve"
+    export_file(fixture["timeline"], fixture["media_doc"], fixture["media_root"], out, "resolve")
+    before = sorted(p.name for p in (out / "media").iterdir())
+    inode = (out / "media" / before[0]).stat().st_ino
+    export_file(fixture["timeline"], fixture["media_doc"], fixture["media_root"], out, "resolve")
+    assert sorted(p.name for p in (out / "media").iterdir()) == before
+    assert (out / "media" / before[0]).stat().st_ino == inode
+    assert read_json(out / "export.json")["media"]["linked"] == len(before)
 
 
 def _xml_files(exported):

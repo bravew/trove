@@ -15,10 +15,15 @@ DaVinci Resolve 21 adds two of its own.  It reads the in-point of an XML clip
 in timeline frames, whatever rate the clip names, so every XML clip is written
 at the timeline rate and only its ``<file>`` keeps the file's own rate.  It
 rounds an OTIO source start down to a timeline frame, so a start is written a
-hair after the nearest one.
+hair after the nearest one.  It also ignores the paths in an OTIO file and
+looks for each file name in its media locations, so the ``resolve`` export
+gathers a link to every file it uses into ``media/`` beside the file.
 """
 from __future__ import annotations
 
+import os
+import shutil
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Optional
@@ -513,6 +518,7 @@ def readback(path: Path) -> dict:
                     entry["source_duration_s"] = source_range.duration.to_seconds()
                 entry["media_kind"] = type(getattr(item, "media_reference", None)).__name__
                 entry["target_url"] = _link_path(getattr(getattr(item, "media_reference", None), "target_url", None))
+                entry["media_name"] = getattr(getattr(item, "media_reference", None), "name", None)
                 entry["metadata"] = _plain(getattr(item, "metadata", {}) or {})
             elif isinstance(item, otio.schema.Transition):
                 entry["in_offset_s"] = item.in_offset.to_seconds()
@@ -645,6 +651,99 @@ def _polish_xml(path: Path, timeline: dict, media_doc: dict, media_root: Path, b
     path.write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n{body}\n', encoding="utf-8")
 
 
+def _link_file(source: Path, destination: Path) -> None:
+    os.link(source, destination)
+
+
+def _unique_names(sources: list[Path]) -> dict[Path, str]:
+    """File names for the gathered folder; a name shared by two files gets its folder added."""
+    counts = Counter(source.name for source in sources)
+    names: dict[Path, str] = {}
+    used: set[str] = set()
+    for source in sources:
+        if counts[source.name] == 1:
+            names[source] = source.name
+            used.add(source.name)
+    for source in sources:
+        if source in names:
+            continue
+        candidate = source.name
+        for parent in reversed(source.parent.parts):
+            if parent in ("/", ".", ""):
+                continue
+            candidate = f"{parent}-{candidate}"
+            if candidate not in used:
+                break
+        stem, suffix = os.path.splitext(candidate)
+        number = 2
+        while candidate in used:
+            candidate = f"{stem}-{number}{suffix}"
+            number += 1
+        names[source] = candidate
+        used.add(candidate)
+    return names
+
+
+def _referenced_files(document) -> list[Path]:
+    otio, _ = _otio()
+    seen: dict[str, Path] = {}
+    for track in document.tracks:
+        for item in track:
+            reference = getattr(item, "media_reference", None)
+            if isinstance(reference, otio.schema.ExternalReference) and reference.target_url:
+                seen.setdefault(reference.target_url, Path(reference.target_url))
+    return list(seen.values())
+
+
+def gather_media(sources: list[Path], out_dir: Path) -> dict:
+    """Put every referenced file in ``out_dir/media`` so Resolve finds all of them in one folder.
+
+    Resolve does not follow the paths written in an OTIO file.  It looks for each
+    file name in its media locations, so an export that links clips from several
+    folders leaves the user adding each of them.  Files on the same volume as the
+    export are hard links and cost no disk space; other files are copied.
+    """
+    media_dir = Path(out_dir) / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    names = _unique_names(sources)
+    links: dict[str, str] = {}
+    linked = copied = 0
+    for source in sources:
+        if not source.is_file():
+            raise RoughCutError(f"cannot gather media for Resolve: {source} is missing")
+        destination = (media_dir / names[source]).resolve()
+        if destination.exists() and os.path.samefile(source, destination):
+            linked += 1
+        else:
+            if destination.exists():
+                destination.unlink()
+            try:
+                _link_file(source, destination)
+                linked += 1
+            except OSError:
+                shutil.copy2(source, destination)
+                copied += 1
+        links[str(source)] = str(destination)
+    return {
+        "folder": str(media_dir.resolve()),
+        "files": len(sources),
+        "linked": linked,
+        "copied": copied,
+        "links": links,
+    }
+
+
+def _relink(document, links: dict[str, str]) -> None:
+    otio, _ = _otio()
+    for track in document.tracks:
+        for item in track:
+            reference = getattr(item, "media_reference", None)
+            if isinstance(reference, otio.schema.ExternalReference) and reference.target_url in links:
+                destination = links[reference.target_url]
+                reference.target_url = destination
+                reference.name = Path(destination).name
+
+
 def export_file(
     timeline: dict,
     media_doc: dict,
@@ -663,12 +762,17 @@ def export_file(
     if normalized == "otio":
         output = out_dir / "roughcut.otio"
         document = build_otio(timeline, media_doc, media_root, include_disabled=True, for_xml=False, baked=baked)
+        gathered = None
+        if target == "resolve":
+            gathered = gather_media(_referenced_files(document), out_dir)
+            _relink(document, gathered.pop("links"))
         otio.adapters.write_to_file(document, str(output), adapter_name="otio_json")
     else:
         output = out_dir / "roughcut.xml"
         document = build_otio(timeline, media_doc, media_root, include_disabled=False, for_xml=True, baked=baked)
         otio.adapters.write_to_file(document, str(output), adapter_name="fcp_xml")
         _polish_xml(output, timeline, media_doc, Path(media_root), baked)
+        gathered = None
     report = loss_report(timeline_for_report, normalized, baked)
     report_path = out_dir / "loss-report.json"
     write_json(report_path, report)
@@ -680,10 +784,15 @@ def export_file(
         "loss_report": report,
         "generated": utc_now(),
     }
+    if gathered:
+        manifest["media"] = {"folder": "media", **{key: gathered[key] for key in ("files", "linked", "copied")}}
     write_json(out_dir / "export.json", manifest)
-    return {
+    result = {
         "output": str(output),
         "loss_report": str(report_path),
         "manifest": str(out_dir / "export.json"),
         "report": report,
     }
+    if gathered:
+        result["media"] = {key: gathered[key] for key in ("folder", "files", "linked", "copied")}
+    return result

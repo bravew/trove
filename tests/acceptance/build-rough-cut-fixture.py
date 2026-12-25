@@ -32,7 +32,7 @@ broll = next(track for track in timeline["tracks"] if track["id"] == "V2")
 broll["items"].append({"id": "t002", "type": "title", "text": "Over the picture // Second line", "style": "poster",
                        "at": 990, "frames": 60})
 swaps = bake_titles(job, timeline, fixture["media_doc"])
-for target in ("otio", "xml"):
+for target in ("otio", "resolve", "xml"):
     result = export_file(
         timeline, fixture["media_doc"], fixture["media_root"], root / "export" / target, target, baked=swaps
     )

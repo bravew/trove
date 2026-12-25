@@ -7,7 +7,8 @@ names that ask for a credit.
 
 | Target | You get | Cuts, b-roll and sound | Other angles | Photo moves | Colour |
 | --- | --- | --- | --- | --- | --- |
-| `resolve`, `otio` | `roughcut.otio` that links the original files | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
+| `resolve` | `roughcut.otio` plus `media/`, one folder holding a link to every file it uses | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
+| `otio` | `roughcut.otio` that links the original files | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
 | `premiere`, `xml` | `roughcut.xml` that links the original files | Editable | Left out | Baked clip | Original clips, `.cube` files and `grade.md` |
 | `mp4` | One finished film, full size | Fixed | Left out | Rendered | Rendered |
 | `capcut` | A folder of numbered clips and a list | Placed by hand | Left out | Baked clip | In the clips |
@@ -59,11 +60,20 @@ Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose
 frame size: type the film's size into the import window, which offers
 1920 × 1080. Both files were checked in Resolve 21.2.
 
-If Resolve says that clips were not found, it is most likely the Mac App Store
-edition, which reads only `Movies` and the folders it was given. Its search
-window lists saved locations only. Tell the user to add the footage folder and
-the job folder under **DaVinci Resolve > Preferences > System > Media Storage**, then to
-import again. That setting is theirs to change, so never do it for them.
+Resolve does not follow the paths written in an OTIO file. It looks for each
+file name in its media locations, so a timeline that links clips from several
+folders imports with most of them offline. The `resolve` export therefore puts
+a hard link to every file it uses into `media/` beside `roughcut.otio`. A file
+on another volume is copied instead, which the report shows as `media_copied`.
+Tell the user to add that one folder, `exports/r012/resolve/media`, under
+**DaVinci Resolve > Preferences > System > Media Storage**, then import. Every
+clip links, and the original footage can move. That setting is theirs to
+change, so never do it for them. The `otio` export keeps linking the original
+files in place.
+
+If Resolve still says that clips were not found, the folder is missing from
+Media Storage. Its search window lists saved locations only, and it searches
+them to any depth.
 
 In Premiere choose **File > Import**
 and pick the `.xml` file. The import into Premiere has not been checked.

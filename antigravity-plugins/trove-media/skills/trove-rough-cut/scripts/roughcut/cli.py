@@ -82,6 +82,11 @@ def cmd_export(args: argparse.Namespace) -> dict:
         if grade is not None:
             report["grade"] = display_path(out_dir / "grade.md", job.directory)
             report["luts"] = len(grade["media_pool"]) + len(grade["clip_luts"]) + len(grade["photos"])
+        if result.get("media"):
+            report["media_folder"] = display_path(result["media"]["folder"], job.directory)
+            report["media_files"] = result["media"]["files"]
+            if result["media"]["copied"]:
+                report["media_copied"] = result["media"]["copied"]
         return _with_credits(job, timeline, out_dir, report)
     if target == "mp4":
         from .preview import export_mp4

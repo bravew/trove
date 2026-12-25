@@ -807,10 +807,13 @@ def test_resolve_export_writes_cubes_list_and_graded_photos(job, built):
     text = (out_dir / "grade.md").read_text()
     assert "Media Pool LUT" in text and "Shots with their own correction" in text
     assert "`s001`" in text and "Replaces the Media Pool LUT" in text and "`p001`" in text
-    # The OTIO timeline keeps the original clips; photos use the graded copies.
+    # The OTIO links every clip from one gathered folder; photos use the graded copies.
     otio_path = out_dir / "roughcut.otio"
     otio_text = otio_path.read_text()
-    assert "normal.mp4" in otio_text and "photos" in otio_text
+    media = (out_dir / "media").resolve()
+    assert str(media / "normal.mp4") in otio_text
+    assert str(media / Path(photos["p001"]["copy"]).name) in otio_text
+    assert report["media_folder"] == str(media.relative_to(job.directory.resolve()))
     # The loss report explains where the cubes are.
     loss = read_json(out_dir / "loss-report.json")
     detail = next(item["detail"] for item in loss["lost"] if item["kind"] == "colour")
@@ -832,7 +835,8 @@ def test_each_use_of_a_photo_keeps_its_own_colour_and_a_moving_one_is_graded_onc
     out_dir = (job.directory / report["output"]).parent
     clips = {c["name"]: c for c in readback(job.directory / report["output"])["tracks"][0]["items"] if c["kind"] == "Clip"}
     stills = [Path(clips[name]["target_url"]) for name in ("p001", "p002")]
-    assert stills[0] != stills[1] and all(p.is_file() and p.parent.name == "photos" for p in stills)
+    assert stills[0] != stills[1] and all(p.is_file() and p.parent == (out_dir / "media").resolve() for p in stills)
+    assert all(any(p.samefile(copy) for copy in (out_dir / "photos").iterdir()) for p in stills)
     light, dark = (np.asarray(Image.open(p).convert("RGB")).mean() for p in stills)
     assert dark < light - 3
     # The moving photo is a clip rendered with its colour, so it gets neither a LUT nor a graded still.
