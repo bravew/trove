@@ -239,6 +239,33 @@ def test_mp4_export_uses_the_timeline_size(tmp_path, footage):
     assert not list((job.directory / "cache" / "export").glob("*.mp4"))
 
 
+def test_setting_the_loudness_keeps_the_balance_of_the_mix(tmp_path):
+    """Quiet music and a few very loud sounds: every quiet part rises by the same amount."""
+    clock = np.arange(24 * 48000) / 48000
+    music = 0.05 * np.sin(2 * np.pi * 220 * clock) * np.where(clock < 12, 1.0, 0.7)
+    shout = np.where((clock % 6 > 4) & (clock % 6 < 4.04), 0.9 * np.sin(2 * np.pi * 1000 * clock), 0)
+    decode.write_wav(tmp_path / "mix.wav", np.column_stack([music + shout] * 2).astype(np.float32))
+    _ffmpeg("-f", "lavfi", "-i", "color=c=gray:s=64x36:r=25:d=24", "-i", str(tmp_path / "mix.wav"), "-c:v", "libx264", "-c:a", "aac", "-b:a", "256k", "-shortest", str(tmp_path / "mix.mp4"))
+    made: list[Path] = []
+    finished, heard = preview.set_loudness(tmp_path / "mix.mp4", tmp_path, made)
+
+    def rise(at: float) -> float:
+        before, after = (tone_level(decode.read_sound(path, at, 1), 220) for path in (tmp_path / "mix.mp4", finished))
+        return 20 * np.log10(after / before)
+
+    rises = [rise(at) for at in (1, 2.5, 8, 13, 14.5, 20)]
+    assert min(rises) > 3
+    assert max(rises) - min(rises) < 0.3
+    peak = np.abs(decode.read_sound(finished, 0, 24)).max()
+    assert peak < 10 ** (-0.8 / 20)
+    assert finished in made and float(heard["input_i"]) < 0
+
+
+def test_silence_has_no_loudness_to_set(tmp_path):
+    decode.write_wav(tmp_path / "none.wav", np.zeros((96000, 2), np.float32))
+    assert preview.set_loudness(tmp_path / "none.wav", tmp_path, []) == (tmp_path / "none.wav", None)
+
+
 def test_missing_media_is_named(tmp_path, footage):
     job, timeline = project(tmp_path, footage, [shot("s1", "a", 0, 0, 30)])
     write_json(job.job_file, {"schema": 1, "media_root": str(tmp_path)})

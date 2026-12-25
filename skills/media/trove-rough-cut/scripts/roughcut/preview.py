@@ -6,6 +6,7 @@ joins them without encoding again, mixes the sound and sets the loudness.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from fractions import Fraction
@@ -28,6 +29,7 @@ FULL_LONG_SIDE = 1920
 FLASH_FRAMES = 6
 MUSIC_FADE_S = 1.5
 LOUDNESS_LUFS = -14
+PEAK_DBTP = -1.5  # room for what the AAC encoder adds; the file stays under -1 dBTP
 MUSIC_DB, ALONE_DB = -14, -3  # the music under other sound, and on its own
 
 
@@ -246,6 +248,33 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
     return mixed, peak
 
 
+def set_loudness(mixed: Path, work: Path, made: list[Path]) -> tuple[Path, Optional[dict]]:
+    """``mixed`` raised to the web's loudness by one gain, with only its peaks held back.
+
+    loudnorm changes the gain from moment to moment when loud sounds leave no
+    room, and that brought the music back up after it had been turned down.
+    """
+    def measure(path: Path) -> dict:
+        return engine("loudness.py", [str(path), "--measure-only"], "measuring the loudness").get("measured") or {}
+
+    try:
+        before = float(measure(mixed)["input_i"])
+    except (KeyError, ValueError):
+        return mixed, None
+    if not math.isfinite(before):
+        return mixed, None
+    sound, finished = work / "loud.wav", work / "loud.mp4"
+    made += [sound, finished]
+    engine("audio.py", [str(mixed), "--gain", f"{LOUDNESS_LUFS - before:.2f}", "--limit", "--limit-mode", "true-peak",
+                        "--limit-ceiling", str(PEAK_DBTP), "-o", str(sound)], "setting the loudness")
+    decode.run_ffmpeg(["-i", str(mixed), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+                       "-b:a", "320k", "-movflags", "+faststart", str(finished)], "setting the loudness")
+    heard = dict(measure(finished))
+    if float(heard.get("input_i", LOUDNESS_LUFS)) < LOUDNESS_LUFS:
+        heard["note"] = "the loudest sounds were held back, and the balance of music and voices stays as in the preview"
+    return finished, heard
+
+
 def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cache: Path, *, loudness: bool) -> dict:
     """Write ``out`` for programme frames ``[first, last)`` and return what was measured."""
     segments = flatten(timeline, first, last)
@@ -267,9 +296,7 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
         mixed, peak = mix_sound(picture, main, music, work, made)
         finished, loud = mixed, None
         if loudness and (peak > 0.003 or music is not None):
-            finished = work / "loud.mp4"
-            made.append(finished)
-            loud = engine("loudness.py", [str(mixed), "-I", str(LOUDNESS_LUFS), "-o", str(finished)], "setting the loudness")
+            finished, loud = set_loudness(mixed, work, made)
         count = frame_count(finished)
         if count != last - first:
             raise RoughCutError(f"the render has {count} frames and the timeline has {last - first}; nothing was replaced")
@@ -280,7 +307,7 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
         if not any(work.iterdir()):
             work.rmdir()
     return {"segments": segments, "files": files, "reused": reused, "sound": main, "frames": count,
-            "loudness": (loud or {}).get("result")}
+            "loudness": loud}
 
 
 def loudness_note(heard: Optional[dict]) -> str:

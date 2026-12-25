@@ -52,6 +52,8 @@ Ask before choosing one. Give each song a cue:
   next `music --apply`.
 - When the user finds the music too loud or too quiet, change every song by the
   same amount, so they still match. 1.5 dB lower sounds about a tenth quieter.
+  The MP4 export raises the whole film by one gain and holds back only the
+  loudest peaks, so the music stays as far under the voices as in the preview.
 - `notes` says when a song ends before the next one. Move a cue, start earlier
   in the song, or keep the gap for a moment of real sound.
 - Give the cues in the order of the film, one for each scene.
