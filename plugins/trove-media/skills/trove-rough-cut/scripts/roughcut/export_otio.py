@@ -15,9 +15,8 @@ DaVinci Resolve 21 adds two of its own.  It reads the in-point of an XML clip
 in timeline frames, whatever rate the clip names, so every XML clip is written
 at the timeline rate and only its ``<file>`` keeps the file's own rate.  It
 rounds an OTIO source start down to a timeline frame, so a start is written a
-hair after the nearest one.  It also ignores the paths in an OTIO file and
-looks for each file name in its media locations, so the ``resolve`` export
-gathers a link to every file it uses into ``media/`` beside the file.
+hair after the nearest one.  The ``resolve`` export gathers every file under
+``media/`` beside the timeline so one readable location covers the whole cut.
 """
 from __future__ import annotations
 
@@ -698,10 +697,9 @@ def _referenced_files(document) -> list[Path]:
 def gather_media(sources: list[Path], out_dir: Path) -> dict:
     """Put every referenced file in ``out_dir/media`` so Resolve finds all of them in one folder.
 
-    Resolve does not follow the paths written in an OTIO file.  It looks for each
-    file name in its media locations, so an export that links clips from several
-    folders leaves the user adding each of them.  Files on the same volume as the
-    export are hard links and cost no disk space; other files are copied.
+    Resolve must be able to read the destination. Opening the timeline alone
+    may leave its media inaccessible in the Mac App Store edition. Use hard
+    links where possible and copy files when the filesystem requires it.
     """
     media_dir = Path(out_dir) / "media"
     media_dir.mkdir(parents=True, exist_ok=True)

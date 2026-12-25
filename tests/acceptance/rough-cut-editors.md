@@ -16,7 +16,8 @@ Use a folder inside `~/Movies`. The App Store edition of Resolve runs in a sandb
 1. In the Project Manager, create a new, empty project called `trove-check-otio`.
 2. Choose File > Import > Timeline and pick `export/otio/roughcut.otio`. If Resolve asks for source folders, pick `fixture media #é`.
 3. Fill in the table, then repeat with a second project, `trove-check-xml`, and `export/xml/roughcut.xml`.
-4. For the `resolve` export, add `export/resolve/media` under DaVinci Resolve > Preferences > System > Media Storage, then import `export/resolve/roughcut.otio` into a third new project. Resolve should link every clip from that one folder without asking for a location. The folder holds hard links to the fixture media and the baked titles.
+4. For the `resolve` export, build the fixture under an existing Media Storage location. Check that the Media page lists the files in `export/resolve/media`. Import `export/resolve/roughcut.otio` into a third empty project with automatic source import on. Check that each clip is online and points into that folder. Save, close, reopen and repeat the check. Dissolves have no media file.
+5. For a job outside Resolve's reach, run `export --to resolve --job JOB --into DIR` with a new directory under a visible Media Storage location. Repeat step 4 with `DIR/media` and `DIR/roughcut.otio`. Leave preferences unchanged.
 
 The timeline is 29.97 fps, 320 × 180, 1349 frames long. Frame 0 is the first frame. An OTIO file carries no frame size, so Resolve offers 1920 × 1080. Type the real size in the import window.
 
@@ -57,7 +58,7 @@ App version, edition (free or Studio, App Store or download), system version, th
 
 | Editor | Status |
 | --- | --- |
-| DaVinci Resolve 21.2.2, free, App Store, macOS 27.3 | Passed on 2026-12-24 with the generated media, OTIO and XML. The first run found late or early source starts and missing titles; the exporter was fixed and both files were imported again. A real five-minute film also passed as OTIO, with two map clips, two songs and small stand-in copies of the camera files. Importing that film's `otio` export into a fresh project left every clip offline, because Resolve searched its own media locations and ignored the paths in the file. The `resolve` export now gathers a link to each file into `media/`; imported from a media location, it brought all 29 generated clips online. |
+| DaVinci Resolve 21.2.2, free, App Store, macOS 27.3 | Passed on 2026-12-24 with the generated media, OTIO and XML. The first run found late or early source starts and missing titles; the exporter was fixed and both files were imported again. A real five-minute film also passed as OTIO, with two map clips, two songs and small stand-in copies of the camera files. All 29 generated clips linked under a readable location. On a real job, Resolve could open the timeline but saw no files in the gathered folder. Exporting under an existing Media Storage location brought all original and generated media online. Every linked path still matched after closing and reopening the project. |
 | Adobe Premiere 26 or later | Not run yet |
 
 ## Automated coverage

@@ -57,9 +57,16 @@ def cmd_export(args: argparse.Namespace) -> dict:
     job_doc = job.load()
     out_dir = job.revision_dir(timeline.get("revision", 0), target)
     if args.into:
-        if target != "remotion":
-            raise RoughCutError("--into refreshes a Remotion project; use it with --to remotion")
+        if target not in ("resolve", "remotion"):
+            raise RoughCutError("use --into with --to resolve or --to remotion")
         out_dir = Path(args.into).expanduser().resolve()
+        if target == "resolve":
+            try:
+                out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if any(out_dir.iterdir()):
+                    raise RoughCutError("choose a new or empty folder under a Resolve Media Storage location for --into")
+            except OSError as exc:
+                raise RoughCutError(f"cannot prepare Resolve export folder {out_dir}: {exc}") from exc
     if target in ("otio", "resolve", "premiere", "xml"):
         from .color import export_grade
         from .export_otio import export_file
@@ -539,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("export", cmd_export, "export to otio, resolve, premiere, capcut, remotion or mp4")
     p.add_argument("--to", required=True, choices=["otio", "resolve", "premiere", "xml", "capcut", "remotion", "mp4"])
-    p.add_argument("--into", metavar="DIR", help="refresh the Remotion project in DIR, keeping its code")
+    p.add_argument("--into", metavar="DIR", help="export Resolve into a new or empty folder in Media Storage, or refresh a Remotion project")
     add("check", cmd_check, "validate the job and the last export")
     return parser
 
@@ -578,6 +585,9 @@ def _print_human(result: dict) -> None:
     if command == "export":
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")
+        if result.get("media_folder"):
+            print(f"Check that Resolve can see {result['media_folder']} ({result['media_files']} files) in Media Storage.")
+            print("If the files are hidden, export again with --into DIR under an existing Media Storage location.")
         for warning in result.get("rights_warnings", []):
             print(f"rights: {warning}")
         if result.get("credits"):

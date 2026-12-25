@@ -337,6 +337,44 @@ def test_only_photos_an_editor_would_show_differently_are_baked(tmp_path, footag
     assert picture.frame_count(Path(baked["p003"]["path"])) == baked["p003"]["frames"] == 29
 
 
+def test_resolve_export_into_media_storage(tmp_path: Path, footage: Path) -> None:
+    job, _, _ = make_job(tmp_path, footage, mixed_cut())
+    dest = tmp_path.resolve() / "Media Storage" / "film é #1"
+    args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
+    result = args.handler(args)
+    assert Path(result["output"]) == dest / "roughcut.otio"
+    assert Path(result["media_folder"]) == dest / "media"
+    assert Path(result["loss_report"]).parent == dest
+    assert read_json(dest / "export.json")["media"]["files"] == result["media_files"]
+    paths = {Path(item["target_url"]) for track in readback(dest / "roughcut.otio")["tracks"]
+             for item in track["items"] if item["kind"] == "Clip"}
+    assert paths == set((dest / "media").iterdir())
+    assert len(paths) == result["media_files"] > 1
+    assert all(path.is_file() for path in paths)
+    assert not job.revision_dir(1, "resolve").exists()
+
+
+def test_resolve_export_shows_media_access_hint(tmp_path: Path, footage: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    job, _, _ = make_job(tmp_path, footage, [walk()])
+    assert cli.main(["export", "--to", "resolve", "--job", str(job.directory)]) == 0
+    output = capsys.readouterr().out
+    assert str(Path("exports/r001/resolve/media")) in output
+    assert "--into" in output and "Media Storage" in output
+
+
+def test_resolve_into_preserves_existing_files(tmp_path: Path, footage: Path) -> None:
+    job, _, _ = make_job(tmp_path, footage, [walk()])
+    dest = tmp_path / "Media Storage"
+    dest.mkdir()
+    timeline = dest / "roughcut.otio"
+    timeline.write_text("keep", encoding="utf-8")
+    args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
+    with pytest.raises(RoughCutError, match="empty"):
+        args.handler(args)
+    assert list(dest.iterdir()) == [timeline]
+    assert timeline.read_text(encoding="utf-8") == "keep"
+
+
 @pytest.mark.parametrize("target", ["otio", "resolve", "premiere", "xml"])
 def test_a_photo_keeps_its_exact_length_in_every_editor_export(tmp_path, footage, target, capsys):
     job, _, _ = make_job(tmp_path, footage, mixed_cut())

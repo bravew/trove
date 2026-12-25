@@ -311,15 +311,18 @@ flat. Explain Remotion's licence before offering that export. See
 ... check --job JOB
 ```
 
-Each export has its own folder, `exports/r012/<target>/`. Tell the user what
+By default each export goes in `exports/r012/<target>/`. Tell the user what
 its `loss-report.json` lists, because no editor receives everything. Name
 `grade.md` when colour is on: it says which LUT goes on which clip. Name
 `credits.md` when it exists, and every clip whose rights are not confirmed.
-Premiere opens the original files, so those must stay where they are. A
-Resolve export gathers a link to every file it uses into `media/` beside the
-`.otio`. Tell the user to add that one folder (`media_folder` in the report)
-under Media Storage before importing. `references/export-matrix.md` compares
-the targets.
+Premiere opens the original files, so those must stay where they are.
+
+For Resolve, check whether the editor can see the export location in Media
+Storage. If the job is outside its reach, use `export --to resolve --job JOB
+--into DIR` with a new folder under an existing, private Media Storage location.
+Prefer the same drive. Give the user the returned `output` path and keep
+`media/` beside it. Verify links inside Resolve before reporting them online.
+See `references/export-matrix.md` for import and recovery steps.
 
 At the final review, state the film's resolution, frame rate and length, and why
 each was chosen. `preview`, `check` and `export --to mp4` return them as `film`.

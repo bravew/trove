@@ -60,20 +60,27 @@ Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose
 frame size: type the film's size into the import window, which offers
 1920 × 1080. Both files were checked in Resolve 21.2.
 
-Resolve does not follow the paths written in an OTIO file. It looks for each
-file name in its media locations, so a timeline that links clips from several
-folders imports with most of them offline. The `resolve` export therefore puts
-a hard link to every file it uses into `media/` beside `roughcut.otio`. A file
-on another volume is copied instead, which the report shows as `media_copied`.
-Tell the user to add that one folder, `exports/r012/resolve/media`, under
-**DaVinci Resolve > Preferences > System > Media Storage**, then import. Every
-clip links, and the original footage can move. That setting is theirs to
-change, so never do it for them. The `otio` export keeps linking the original
-files in place.
+The Mac App Store edition can open an OTIO file while seeing none of the
+media beside it. Check the **Media Storage** browser on the Media page. If
+Resolve cannot see the job folder, export to a new or empty folder under a
+private location it already lists. Leave the user's storage settings alone.
 
-If Resolve still says that clips were not found, the folder is missing from
-Media Storage. Its search window lists saved locations only, and it searches
-them to any depth.
+```sh
+... export --to resolve --job JOB --into "/path/to/media storage/film-r012"
+```
+
+The `resolve` export writes absolute paths to `media/` beside `roughcut.otio`.
+Pick a stable location on the source drive. The exporter uses hard links where
+possible and reports copies as `media_copied`. A symlink to a folder outside
+Resolve's access can still leave clips offline. The `otio` target links the
+original files in place.
+
+Check that Resolve can see the files in `media_folder`. Import the returned
+`output` path with automatic source import on. If prompted to search, pick
+that exact media folder. After import, check the linked paths and offline
+status, including titles, maps and music. Reopen the project to check again.
+Keep the folder in place. If you move it, relink the affected Media Pool
+clips to the new `media/` folder. Re-exporting does not update old timelines.
 
 In Premiere choose **File > Import**
 and pick the `.xml` file. The import into Premiere has not been checked.
