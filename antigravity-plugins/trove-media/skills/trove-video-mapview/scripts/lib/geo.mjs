@@ -305,6 +305,52 @@ export function resamplePath(rawPoints, targetCount = 120) {
   return out;
 }
 
+/** Share of a rail leg, at each end, where a station loop is looked for. The drawn train is about this long. */
+const STATION_LOOP_SHARE = 0.15;
+
+/**
+ * Ease the loops that a railway makes beside its first and last station.
+ *
+ * The drawn train is far longer than a real one, so on a loop shorter than the train it
+ * would fold over itself. Where the line turns by more than 100 degrees near an end, that
+ * part becomes one curve that meets the rest of the line in its own direction. The rest of
+ * the line and the total distance do not change.
+ */
+export function easeStationLoops(points) {
+  const span = Math.round((points.length - 1) * STATION_LOOP_SHARE);
+  if (span < 4) return points;
+  const total = points[points.length - 1].distanceKm;
+
+  const easeStart = (line) => {
+    const bearings = [];
+    for (let i = 0; i < span; i += 1) {
+      if (haversineKm(line[i], line[i + 1]) > 1e-6) bearings.push(initialBearing(line[i], line[i + 1]));
+    }
+    const turn = (a, b) => Math.abs(((b - a + 540) % 360) - 180);
+    if (!bearings.some((a, i) => bearings.slice(i + 1).some((b) => turn(a, b) > 100))) return line;
+
+    const [start, join, next] = unwrapLongitudes([line[0], line[span], line[span + 1]]);
+    const stepLat = next.lat - join.lat;
+    const stepLng = next.lng - join.lng;
+    const squeeze = Math.cos((join.lat * Math.PI) / 180);
+    const reach = Math.hypot(join.lat - start.lat, (join.lng - start.lng) * squeeze) / 2;
+    const step = Math.hypot(stepLat, stepLng * squeeze) || 1;
+    const bend = { lat: join.lat - (stepLat / step) * reach, lng: join.lng - (stepLng / step) * reach };
+    return line.map((point, i) => {
+      if (i === 0 || i >= span) return point;
+      const t = i / span;
+      const mix = (key) => (1 - t) ** 2 * start[key] + 2 * t * (1 - t) * bend[key] + t ** 2 * join[key];
+      return { ...point, lat: Number(mix('lat').toFixed(6)), lng: Number(normalizeLng(mix('lng')).toFixed(6)) };
+    });
+  };
+
+  const eased = easeStart([...easeStart(points)].reverse()).reverse();
+  if (eased.every((point, i) => point.lat === points[i].lat && point.lng === points[i].lng)) return points;
+  const even = resamplePath(eased, points.length);
+  const scale = total / (even[even.length - 1].distanceKm || 1);
+  return even.map((point) => ({ ...point, distanceKm: Number((point.distanceKm * scale).toFixed(3)) }));
+}
+
 /**
  * Compute geographic bounds and center across a list of points.
  */
@@ -342,9 +388,11 @@ export function recommendedCameraRangeM(distanceKm, view) {
       peakRangeM: clamp(distanceKm * 1050, 1400000, 11500000),
     };
   }
+  // A drive across one city needs a much closer camera than a trip between cities,
+  // or the vehicle covers the whole route and hardly seems to move.
   return {
-    endpointRangeM: clamp(distanceKm * 320, 85000, 280000),
-    chaseRangeM: clamp(distanceKm * 620, 145000, 440000),
+    endpointRangeM: clamp(distanceKm * 320, clamp(distanceKm * 1200, 6000, 85000), 280000),
+    chaseRangeM: clamp(distanceKm * 620, clamp(distanceKm * 2100, 10000, 145000), 440000),
   };
 }
 

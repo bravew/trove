@@ -66,6 +66,31 @@
     }
   }
 
+  // Wider than the box kept free around a stop, or every place ties and the name jumps about.
+  const STOP_LABEL_GAP = 20;
+
+  /**
+   * The side of a stop its road or railway does not use, so the vehicle never drives over the name.
+   * Worked out from the route alone: the name then stays on one side for the whole clip.
+   */
+  function stopLabelSide(stop, legs) {
+    let north = 0;
+    for (const leg of legs || []) {
+      const points = leg.points || [];
+      if (points.length < 2) continue;
+      const near = Math.max(1, Math.round((points.length - 1) * 0.15));
+      const ends = [];
+      if (leg.fromId === stop.id) ends.push([points[0], points[near]]);
+      if (leg.toId === stop.id) ends.push([points[points.length - 1], points[points.length - 1 - near]]);
+      for (const [here, there] of ends) {
+        const dy = there.lat - here.lat;
+        const dx = (there.lng - here.lng) * Math.cos(here.lat * DEG);
+        north += dy / (Math.hypot(dx, dy) || 1);
+      }
+    }
+    return north < -0.05 ? 'above' : 'below';
+  }
+
   function escapeXml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -902,7 +927,9 @@
       const minX = 10;
       const minY = 10;
       const maxX = stageW - 10;
-      const maxY = stageH - 42;
+      // The route panel uses the bottom edge; without it a name may sit lower instead of changing sides.
+      const panelOff = el.closest('.stage')?.dataset.hud === 'false';
+      const maxY = stageH - (panelOff ? 14 : 42);
       const pad = 4;
 
       let best = null;
@@ -1003,6 +1030,16 @@
           map.setLayoutProperty(id, 'visibility', vis);
         } catch {
           // Ignore layers that cannot toggle visibility
+        }
+      };
+      // Small towns and road numbers crowd a map of a whole region, so they wait for a close view.
+      const declutterLayer = (layer) => {
+        const minzoom = /^label_town/.test(layer.id) ? 10.2 : /shield/.test(layer.id) ? 12 : null;
+        if (minzoom === null) return;
+        try {
+          map.setLayerZoomRange(layer.id, minzoom, 24);
+        } catch {
+          // Ignore layers that a changed style no longer has
         }
       };
       const localizeLayer = (layer) => {
@@ -1115,6 +1152,7 @@
           if (!beforeDarkLineId && (layer.type === 'line' || layer.type === 'symbol')) {
             beforeDarkLineId = layer.id;
           }
+          declutterLayer(layer);
           localizeLayer(layer);
         }
         map.addLayer(
@@ -1139,6 +1177,7 @@
             setLayerVis(layer.id, 'none');
             continue;
           }
+          declutterLayer(layer);
           localizeLayer(layer);
         }
       }
@@ -1206,7 +1245,7 @@
         if (stop.color) el.style.borderColor = stop.color;
         el.style.display = 'none';
         container.appendChild(el);
-        stopLabels.push({ stop, el });
+        stopLabels.push({ stop, el, side: stopLabelSide(stop, route.legs) });
 
         const iconEntry = cityIconImages.get(stop.id);
         if (iconEntry) {
@@ -1380,7 +1419,7 @@
       const hiddenLabelSet = new Set(
         Array.isArray(state.hiddenLabelStopIds) ? state.hiddenLabelStopIds : []
       );
-      for (const { stop, el } of stopLabels) {
+      for (const { stop, el, side } of stopLabels) {
         if (!revealedSet.has(stop.id) || hiddenLabelSet.has(stop.id)) {
           el.style.display = 'none';
           continue;
@@ -1411,13 +1450,14 @@
 
         const bw = el.offsetWidth || 120;
         const bh = el.offsetHeight || 26;
+        const below = { x: pt.x - bw / 2, y: pt.y + STOP_LABEL_GAP };
+        const above = { x: pt.x - bw / 2, y: pt.y - bh - STOP_LABEL_GAP };
         const candidates = [
-          { x: pt.x - bw / 2, y: pt.y + 13 },
-          { x: pt.x - bw / 2, y: pt.y - bh - 13 },
-          { x: pt.x + 13, y: pt.y - bh / 2 },
-          { x: pt.x - bw - 13, y: pt.y - bh / 2 },
+          ...(side === 'above' ? [above, below] : [below, above]),
+          { x: pt.x + STOP_LABEL_GAP, y: pt.y - bh / 2 },
+          { x: pt.x - bw - STOP_LABEL_GAP, y: pt.y - bh / 2 },
         ];
-        placeBoxWithAvoidance(el, candidates, stageW, stageH, placedBoxes, pt.x - bw / 2, pt.y + 13);
+        placeBoxWithAvoidance(el, candidates, stageW, stageH, placedBoxes, candidates[0].x, candidates[0].y);
       }
 
       if (finishToastEl) {
@@ -1443,6 +1483,11 @@
               { x: pt.x + 18, y: pt.y + 14 },
               { x: pt.x - bw / 2, y: pt.y - bh - 46 },
             ];
+            const name = stopLabels.find((entry) => entry.stop.id === toStop.id);
+            if (name && name.side === 'above') {
+              // On top of the name, clear of the vehicle that arrives from below.
+              candidates.unshift({ x: pt.x - bw / 2, y: pt.y - STOP_LABEL_GAP - (name.el.offsetHeight || 26) - 10 - bh });
+            }
             placeBoxWithAvoidance(finishToastEl, candidates, stageW, stageH, placedBoxes, pt.x + 18, pt.y - bh - 14);
           } else {
             finishToastEl.style.display = 'none';
@@ -1916,6 +1961,7 @@
   }
 
   window.TravelMapEngine = {
+    stopLabelSide,
     async create(stageEl, route, overrides = {}) {
       let config = {
         hasApiKey: false,

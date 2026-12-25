@@ -180,13 +180,18 @@ Read the reference that matches what you are changing:
 ## Stage 2: resolve the route
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT"
+node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT" --engine maplibre
 ```
+
+Compare a rail line with the stations the traveller names. When the router chose
+another line, add towns on the right one as `"waypoints": [{"lat":…,"lng":…}]` on
+that leg and run it again.
 
 This writes `route.json` and `index.html`. The engine is not stored in
 `route.json`: pass the Gate 1 choice as `--engine google|maplibre|offline` to
-`preview.mjs`, `qa.mjs`, and `render.mjs` every time (`route.mjs` takes
-`--offline` only). Without `--engine`, a configured Google key wins.
+`route.mjs`, `preview.mjs`, `qa.mjs`, and `render.mjs` every time. `route.mjs` looks
+up roads and railways, so with `--engine maplibre` or `offline` it never contacts
+Google, even when a key is saved. Without `--engine`, a configured Google key wins.
 Other flags: `--view auto|globe|terrain`,
 `--style 3d-terrain|classic-terrain|satellite|dark|cartoon`,
 `--theme cinematic-dark|editorial-light|minimal-pill|cartoon`, `--no-hud`,

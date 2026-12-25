@@ -163,8 +163,8 @@
     const metersPerLng = metersPerLat * cosLat;
     const dNorthM = (camLat - pt.lat) * metersPerLat;
     const dEastM = (camLngU - pt.lng) * metersPerLng;
-    const maxNorthM = Math.max(8000, chaseRangeM * 0.11);
-    const maxEastM = Math.max(12000, chaseRangeM * 0.18);
+    const maxNorthM = chaseRangeM * 0.11;
+    const maxEastM = chaseRangeM * 0.18;
     const norm = Math.hypot(dEastM / maxEastM, dNorthM / maxNorthM);
     if (norm > 1) {
       camLat = pt.lat + (dNorthM / norm) / metersPerLat;
