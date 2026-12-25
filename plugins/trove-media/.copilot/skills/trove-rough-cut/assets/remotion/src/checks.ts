@@ -35,7 +35,7 @@ export const needs = (timeline: Timeline): Map<string, Need> => {
 };
 
 export const isMovie = (item: Item): boolean =>
-  item.type === 'clip' || item.type === 'broll' || item.type === 'map' || item.treatment === 'snapshot';
+  item.type === 'clip' || item.type === 'broll' || item.type === 'map' || item.treatment === 'snapshot' || item.treatment === 'collage';
 
 // The file and the frame of it that shows the item's first frame, or why there is none.
 export const movieOf = (

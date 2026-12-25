@@ -19,11 +19,11 @@ from typing import Iterator, Optional
 
 import numpy as np
 
-from . import decode, soundtrack, speech, subtitles
+from . import decode, mixplan, soundtrack, speech, subtitles
 from .common import Job, RoughCutError, format_timecode, frames_to_seconds, parse_fraction, parse_rate, utc_now, write_json
 from .ledger import clean, md
 from .picture import Canvas, Segment, frame_count, held_frames, render_all, shallow_shots
-from .preview import MUSIC_FADE_S, PREVIEW_LONG_SIDE, engine, film_canvas, make_canvas, output_size, render
+from .preview import MUSIC_FADE_S, PREVIEW_LONG_SIDE, engine, film_canvas, make_canvas, music_db, output_size, render
 from .sheets import clock_label
 from .timeline import load_media, main_track, timeline_length_frames, visible_tracks
 
@@ -101,7 +101,7 @@ def _main_pieces(timeline: dict) -> Iterator[tuple[Optional[dict], int, int]]:
 
 
 def _camera_sound(canvas: Canvas, timeline: dict, total: int) -> Optional[np.ndarray]:
-    """The main shots' own sound with hard cuts, so each clip holds only its own."""
+    """The main shots' own sound with hard cuts, so each clip holds only its own.  The planned volume comes after."""
     items = [{key: value for key, value in item.items() if key != "transition"} for item in main_track(timeline)["items"]]
     return soundtrack._lay(canvas, items, soundtrack.sample(total, canvas.rate), 0)
 
@@ -180,6 +180,9 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         }
 
     sound = _camera_sound(canvas, timeline, total)
+    planned = mixplan.gains(canvas, timeline, 0, soundtrack.sample(total, rate), soundtrack.RATE) if sound is not None else None
+    if planned:
+        sound *= planned[0][:, None]
     clips, overlays = [], []
     work = out_dir / ".work.wav"
     try:
@@ -204,8 +207,9 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     # The camera sound is in the clips, so these beds hold only the other tracks.
     others = {**timeline, "tracks": [
         {**track, "items": []} if track is base else track for track in timeline["tracks"]]}
-    sounds, music = soundtrack.build(canvas, others, 0, total)
+    sounds, music = soundtrack.build(canvas, others, 0, total, timeline if planned else None)
     if music is not None:
+        music *= 10 ** (music_db(float(np.abs(sound).max()) if sound is not None else 0.0) / 20)
         fade = min(len(music), round(MUSIC_FADE_S * soundtrack.RATE))
         music[len(music) - fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
     beds = []
@@ -249,8 +253,9 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         lost.append({"kind": "dissolve", "detail": f"add the transitions by hand before {', '.join(fades)}; the clips have no spare frames, so CapCut may shorten the cut"})
     if (timeline.get("features") or {}).get("loop"):
         lost.append({"kind": "loop", "detail": "the last picture turns into the first only in guide.mp4 and the MP4 export"})
-    if "music.wav" in beds and (sound is not None or "sounds.wav" in beds):
-        lost.append({"kind": "ducking", "detail": "the music is at full level; turn it down under speech in CapCut, as guide.mp4 does"})
+    if "music.wav" in beds and planned:
+        lost.append({"kind": "music_fades", "detail": "music.wav and the clips already have their fades and volumes; to change where the music "
+                     "stops, set the shot's sound and export again"})
     if programme_titles(timeline):
         lost.append({"kind": "title_style", "detail": "titles over the picture come as captions without their style"})
     unused = [t["id"] for t in timeline["tracks"] if t.get("enabled", True) is False and t.get("items")]

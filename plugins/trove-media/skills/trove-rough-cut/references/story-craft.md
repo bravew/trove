@@ -124,16 +124,37 @@ shot when the cut changes. Each line can carry one or two languages:
 
 Tell the user which lines are your reading of unclear speech.
 
-Mute shots that only show something (`"mute": true` in the draft) and lift the
-voices that matter (`"gain": 6`). Music drops only while the main sound is
-above about -26 dBFS, so a quiet voice needs gain before the music gives way.
-Loud peaks are limited where they happen.
+Decide for each shot who is heard. Music goes fully off under speech and under
+shots you mark `"sound": "lead"`, and the camera's sound is a quiet background
+everywhere else. Give `lead` to good natural sound, such as a seller's call or a
+train announcement. Mute shots whose talk or noise has nothing to do with the
+scene (`"mute": true`), and lift the quiet voices that matter (`"gain": 6`).
+Loud peaks are limited where they happen. See "Music and the camera's own
+sound" in `music.md`.
 
 `derive` makes a new clip from a source range: `--freeze`, `--speed`, or
 `--zoom 1:1.6 --focus 0.4,0.3` to move closer. Only a closer view keeps sound.
 Give each effect a reason: a freeze for a punchline, speed for a dull walk, a
 slow move closer for a reaction. A film in which every shot has one looks
 restless.
+
+**Fonts that suit the place.** System fonts look plain on a travel film. Offer a
+pair that fits the trip, such as a Chinese brush face with a Latin serif for a
+trip to China, and show samples on the film's own frames before choosing. Use
+only fonts whose licence allows it (for example OFL fonts from Google Fonts),
+keep them with their licence in `JOB/fonts/`, and set them in the draft:
+
+```json
+"title_font": {"cjk": "fonts/mashanzheng/MaShanZheng-Regular.ttf",
+               "latin": "fonts/cormorantgaramond/CormorantGaramond.ttf",
+               "latin_weight": "SemiBold", "latin_scale": 1.15, "accent": "#c42c1e"}
+```
+
+For a cut that already exists, put the same object in a file and run
+`storyboard fonts --from JOB/fonts.json`; `--from off` returns to the system fonts.
+
+A brush font often lacks punctuation; the missing letter is taken from the
+other font, then from the system.
 
 ## Choosing
 
@@ -231,7 +252,7 @@ seconds or `H:MM:SS.mmm`. The script snaps them to frames.
 - `place` takes a pin id or a name. Without it, the scene uses the pin that
   most of its footage belongs to.
 - `assumptions` lists every question that was not asked.
-- `gain`, `mute` and a title's `style` are described above.
+- `gain`, `mute`, `sound` and a title's `style` are described above.
 - List every range you rejected. The user can restore it by its ID.
 - A new draft for an existing job must keep locked shots under the same id.
   Prefer editing the storyboard, because a draft replaces the whole order.

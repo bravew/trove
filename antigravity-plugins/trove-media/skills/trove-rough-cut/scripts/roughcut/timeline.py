@@ -35,7 +35,9 @@ VISIBILITY = ("exact", "area", "hidden")
 SYNC_STATUS = ("verified", "user-set", "unsynced")
 BEAT_MODES = ("off", "key-moments", "full-rhythm")
 UNEVEN_MODES = ("motion", "nearest")  # clips whose rate does not divide evenly
-PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen")
+PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen", "collage")
+COLLAGE_LAYOUTS = ("columns", "cards", "wall", "strip", "magazine")
+MAX_PANELS = 5  # beside the first photo
 PHOTO_MOVES = ("none", "push-in", "push-out", "pan-left", "pan-right", "pan-up", "pan-down")
 TITLE_STYLES = ("plain", "big", "label", "poster")
 GAIN_DB = (-60, 24)
@@ -248,6 +250,11 @@ def validate_timeline_doc(
             errors.append("timeline.json.features.loop: must hold a positive whole 'frames' and, if any, a known 'style'")
         if features.get("uneven_rates", "motion") not in UNEVEN_MODES:
             errors.append(f"timeline.json.features.uneven_rates: must be one of {', '.join(UNEVEN_MODES)}")
+        fonts = features.get("title_font")
+        if fonts is not None and not (isinstance(fonts, dict) and (fonts.get("cjk") or fonts.get("latin"))):
+            errors.append("timeline.json.features.title_font: must name a 'cjk' or 'latin' font file")
+        elif fonts and fonts.get("accent") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(fonts["accent"])):
+            errors.append("timeline.json.features.title_font.accent: must look like '#c42c1e'")
 
     media_by_id = media_index(media) if media is not None else None
     place_ids = None
@@ -407,6 +414,18 @@ def validate_timeline_doc(
                     and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in focus)
                 ):
                     errors.append(f"{iwhere}.focus: must be [x, y], each between 0 and 1")
+                panels = item.get("panels")
+                if item.get("treatment") == "collage":
+                    if not (isinstance(panels, list) and 1 <= len(panels) <= MAX_PANELS and all(isinstance(v, str) for v in panels)):
+                        errors.append(f"{iwhere}.panels: a collage needs 1 to {MAX_PANELS} more photos")
+                    elif media_by_id is not None:
+                        for media_id_ in panels:
+                            if (media_by_id.get(media_id_) or {}).get("kind") != "photo":
+                                errors.append(f"{iwhere}.panels: {media_id_!r} is not a photo in media.json")
+                    if item.get("layout", "columns") not in COLLAGE_LAYOUTS:
+                        errors.append(f"{iwhere}.layout: must be one of {', '.join(COLLAGE_LAYOUTS)}")
+                elif panels is not None:
+                    errors.append(f"{iwhere}.panels: only a collage has panels")
             if kind == "title" and item.get("style", "plain") not in TITLE_STYLES:
                 errors.append(f"{iwhere}.style: a title can be {', '.join(TITLE_STYLES)}")
             gain = item.get("gain")
@@ -414,6 +433,8 @@ def validate_timeline_doc(
                 errors.append(f"{iwhere}.gain: must be from {GAIN_DB[0]} to {GAIN_DB[1]} dB")
             if "mute" in item and not isinstance(item["mute"], bool):
                 errors.append(f"{iwhere}.mute: must be true or false")
+            if "sound" in item and item["sound"] not in ("lead", "under"):
+                errors.append(f"{iwhere}.sound: must be lead or under")
             transition = item.get("transition")
             if transition is not None:
                 if not isinstance(transition, dict):

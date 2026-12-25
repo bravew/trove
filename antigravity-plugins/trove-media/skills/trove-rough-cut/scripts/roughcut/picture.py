@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 import numpy as np
-from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageCms, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from . import color_math as cm
 from . import decode
+from .collage import COLLAGE_RENDERER, collage_frames
 from .color_probe import filter_value
 from .common import Job, RoughCutError, frames_to_seconds, parse_fraction
-from .fonts import bold_for, font_for
+from .fonts import TITLE_FONT_FILES, Face, bold_for, font_for, has_cjk, title_font_stamp
 from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
@@ -401,6 +402,33 @@ def layer_over(layer: Image.Image, space: Space = SDR):
     return over
 
 
+def _length(draw: ImageDraw.ImageDraw, text: str, font) -> float:
+    return font.getlength(text) if isinstance(font, Face) else draw.textlength(text, font=font)
+
+
+def _draw_text(draw: ImageDraw.ImageDraw, xy, text: str, font, **style) -> None:
+    if isinstance(font, Face):
+        font.draw(draw, xy, text, **style)
+    else:
+        draw.text(xy, text, font=font, **style)
+
+
+def title_font(job: Job, features: dict) -> Optional[dict]:
+    """``features.title_font`` with its font files found, beside the job or anywhere."""
+    spec = features.get("title_font")
+    if not spec:
+        return None
+    spec = dict(spec)
+    for name in TITLE_FONT_FILES:
+        if spec.get(name):
+            path = Path(spec[name]).expanduser()
+            path = path if path.is_absolute() else job.directory / path
+            if not path.is_file():
+                raise RoughCutError(f"title font is missing: {spec[name]}")
+            spec[name] = str(path)
+    return spec
+
+
 def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     lines: list[str] = []
     # Chinese and Japanese have no spaces, so those texts wrap by character.
@@ -408,7 +436,7 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, width: int) -> list[str]:
     parts = text.split() if spaced else list(text)
     for part in parts:
         trial = (f"{lines[-1]} {part}" if spaced else lines[-1] + part) if lines else part
-        if lines and draw.textlength(trial, font=font) <= width:
+        if lines and _length(draw, trial, font) <= width:
             lines[-1] = trial
         else:
             lines.append(part)
@@ -422,27 +450,35 @@ LANDS = ("big", "poster")  # styles that arrive with a small zoom
 TITLE_RENDERER = 3  # raise it when styled text is drawn differently, so no old picture is reused
 
 
-def _fit(draw: ImageDraw.ImageDraw, text: str, points: int, box: tuple[int, int], bold: bool) -> tuple[list[str], object, int, int]:
+def _fit(draw: ImageDraw.ImageDraw, text: str, points: int, box: tuple[int, int], bold: bool,
+         fonts: Optional[dict] = None) -> tuple[list[str], object, int, int]:
     """``(lines, font, outline, points)`` of a text made smaller until it fits."""
+    if fonts and not has_cjk(text):
+        points = round(points * float(fonts.get("latin_scale") or 1))
     while True:
-        font, outline = bold_for(text, points) if bold else (font_for(text, points), 0)
+        if fonts:
+            font, outline = Face(text, points, fonts), 0
+        else:
+            font, outline = bold_for(text, points) if bold else (font_for(text, points), 0)
         lines = _wrap(draw, text, font, box[0])
-        if points <= 12 or (points * 1.25 * len(lines) <= box[1] and max(draw.textlength(line, font=font) for line in lines) <= box[0]):
+        if points <= 12 or (points * 1.25 * len(lines) <= box[1] and max(_length(draw, line, font) for line in lines) <= box[0]):
             return lines, font, outline, points
         points = round(points * 0.9)
 
 
-def _styled_title(text: str, size: tuple[int, int], style: str, over: bool, raised: bool = False) -> Image.Image:
+def _styled_title(text: str, size: tuple[int, int], style: str, over: bool, raised: bool = False,
+                  fonts: Optional[dict] = None) -> Image.Image:
     """``big`` in the middle, ``label`` at the top left, ``poster`` large and low, ``subtitle`` at the bottom."""
     width, height = size
     side = min(size)
+    accent = (*ImageColor.getrgb(fonts["accent"]), 255) if fonts and fonts.get("accent") else ACCENT
     parts = [part for part in (text.split("\n") if style == "subtitle" else text.split(TITLE_BREAK)) if part.strip()]
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
     scales = {"big": (0.15, 0.062), "label": (0.066, 0.046), "poster": (0.2, 0.062), "subtitle": (0.052, 0.048)}[style]
     room = (round(width * (0.86 if style != "label" else 0.6)), round(height * {"big": 0.45, "poster": 0.26}.get(style, 0.2)))
     rows = []  # (line, font, outline, points, part number)
     for number, part in enumerate(parts):
-        lines, font, outline, points = _fit(probe, part, round(side * scales[min(number, 1)]), room, style == "subtitle" or number == 0)
+        lines, font, outline, points = _fit(probe, part, round(side * scales[min(number, 1)]), room, style == "subtitle" or number == 0, fonts)
         rows += [(line, font, outline, points, number) for line in lines]
     tall = [round(points * 1.25) for *_, points, _ in rows]
     if style == "big":
@@ -454,7 +490,7 @@ def _styled_title(text: str, size: tuple[int, int], style: str, over: bool, rais
     margin = round(width * 0.05)
     places, y = [], top
     for (line, font, outline, points, number), step in zip(rows, tall):
-        x = margin + round(side * 0.022) if style == "label" else (width - probe.textlength(line, font=font)) / 2
+        x = margin + round(side * 0.022) if style == "label" else (width - _length(probe, line, font)) / 2
         places.append((x, y, line, font, outline, points, number))
         y += step
     canvas = Image.new("RGBA", size, (0, 0, 0, 0) if over else (12, 12, 14, 255))
@@ -462,38 +498,40 @@ def _styled_title(text: str, size: tuple[int, int], style: str, over: bool, rais
         shadow = Image.new("RGBA", size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(shadow)
         for x, y_at, line, font, outline, points, _ in places:
-            draw.text((x, y_at), line, font=font, fill=(0, 0, 0, 230), stroke_width=outline + max(1, points // 14), stroke_fill=(0, 0, 0, 230))
+            _draw_text(draw, (x, y_at), line, font, fill=(0, 0, 0, 230), stroke_width=outline + max(1, points // 14), stroke_fill=(0, 0, 0, 230))
         canvas = shadow.filter(ImageFilter.GaussianBlur(max(1, side / (260 if style == "subtitle" else 130))))
     draw = ImageDraw.Draw(canvas)
     if style == "label":
-        draw.rectangle((margin, top + round(side * 0.008), margin + max(2, round(side * 0.006)), y - round(side * 0.004)), fill=ACCENT)
+        draw.rectangle((margin, top + round(side * 0.008), margin + max(2, round(side * 0.006)), y - round(side * 0.004)), fill=accent)
     for x, y_at, line, font, outline, points, number in places:
         # The second language has its own colour, so the eye finds its line.
-        fill = (255, 226, 150, 255) if style == "subtitle" and number else ACCENT if style == "poster" and not number else (250, 250, 250, 255)
+        fill = (255, 226, 150, 255) if style == "subtitle" and number else accent if style == "poster" and not number else (250, 250, 250, 255)
         if over:  # a hard dark edge keeps small or bright text readable on grass and lights
-            edge = outline + max(1, round(points * (0.05 if style == "poster" else 0.06)))
-            draw.text((x, y_at), line, font=font, fill=(10, 10, 12, 255), stroke_width=edge, stroke_fill=(10, 10, 12, 255))
-        draw.text((x, y_at), line, font=font, fill=fill, stroke_width=outline, stroke_fill=fill)
+            # A brush or serif face has fine strokes, which a heavy edge would swallow.
+            edge = outline + max(1, round(points * (0.025 if fonts else 0.05 if style == "poster" else 0.06)))
+            _draw_text(draw, (x, y_at), line, font, fill=(10, 10, 12, 255), stroke_width=edge, stroke_fill=(10, 10, 12, 255))
+        _draw_text(draw, (x, y_at), line, font, fill=fill, stroke_width=outline, stroke_fill=fill)
     return canvas
 
 
-def draw_title(text: str, size: tuple[int, int], *, over: bool, style: str = "plain", raised: bool = False) -> Image.Image:
+def draw_title(text: str, size: tuple[int, int], *, over: bool, style: str = "plain", raised: bool = False,
+               fonts: Optional[dict] = None) -> Image.Image:
     """A title: centred on a card, or low on the picture with a soft shadow.  See ``_styled_title`` for the others.
 
     ``raised`` leaves room for subtitles below a title that stands low.
     """
     if style != "plain":
-        return _styled_title(text, size, style, over, raised)
+        return _styled_title(text, size, style, over, raised, fonts)
     text = text.replace(TITLE_BREAK, " · ")
     width, height = size
     canvas = Image.new("RGBA", size, (0, 0, 0, 0) if over else (12, 12, 14, 255))
     draw = ImageDraw.Draw(canvas)
     points = round(min(width, height) * (0.06 if over else 0.085))
     while True:
-        font = font_for(text, points)
+        font = Face(text, points, fonts) if fonts else font_for(text, points)
         lines = _wrap(draw, text, font, round(width * 0.8))
         step = round(points * 1.3)
-        if points <= 12 or (step * len(lines) <= height * 0.7 and max(draw.textlength(l, font=font) for l in lines) <= width * 0.9):
+        if points <= 12 or (step * len(lines) <= height * 0.7 and max(_length(draw, l, font) for l in lines) <= width * 0.9):
             break
         points = round(points * 0.9)
     top = round(height * (0.78 if raised else 0.88)) - step * len(lines) if over else (height - step * len(lines)) // 2
@@ -501,13 +539,13 @@ def draw_title(text: str, size: tuple[int, int], *, over: bool, style: str = "pl
         shadow = Image.new("RGBA", size, (0, 0, 0, 0))
         shadow_draw = ImageDraw.Draw(shadow)
         for index, line in enumerate(lines):
-            x = (width - shadow_draw.textlength(line, font=font)) / 2
-            shadow_draw.text((x, top + index * step), line, font=font, fill=(0, 0, 0, 220), stroke_width=max(1, points // 16), stroke_fill=(0, 0, 0, 220))
+            x = (width - _length(shadow_draw, line, font)) / 2
+            _draw_text(shadow_draw, (x, top + index * step), line, font, fill=(0, 0, 0, 220), stroke_width=max(1, points // 16), stroke_fill=(0, 0, 0, 220))
         canvas = shadow.filter(ImageFilter.GaussianBlur(points / 14))
         draw = ImageDraw.Draw(canvas)
     for index, line in enumerate(lines):
-        x = (width - draw.textlength(line, font=font)) / 2
-        draw.text((x, top + index * step), line, font=font, fill=(245, 245, 245, 255))
+        x = (width - _length(draw, line, font)) / 2
+        _draw_text(draw, (x, top + index * step), line, font, fill=(245, 245, 245, 255))
     return canvas
 
 
@@ -538,7 +576,8 @@ def title_layer(art: Image.Image, opacity: float, zoom: float) -> Image.Image:
 def _with_texts(canvas: Canvas, segment: Segment, shown: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
     items = [canvas.items[text_id] for text_id in segment.texts]
     raised = any(item.get("style") == "subtitle" for item in items)
-    art = [draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised) for item in items]
+    art = [draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised,
+                      fonts=canvas.title_font) for item in items]
     state, over = None, None
     for index, frame in enumerate(shown):
         now = [title_state(item, segment.start + index - item["at"], canvas.rate) for item in items]
@@ -572,6 +611,7 @@ class Canvas:
     space: Space = SDR
     film: bool = False  # a finished film, not a preview: footage keeps its own colours and the finest scaler
     uneven: str = "motion"  # how a clip whose rate does not divide evenly is converted
+    title_font: Optional[dict] = None  # the fonts titles are drawn with; see title_font()
 
     @property
     def notes(self) -> list[str]:
@@ -749,11 +789,22 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
     item = canvas.items[item_id]
     first = start - item["at"]
     if item["type"] == "title":
-        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False, style=item.get("style", "plain")), canvas.space)
+        card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False, style=item.get("style", "plain"),
+                                     fonts=canvas.title_font), canvas.space)
         for _ in range(count):
             yield card
         return
     entry = canvas.media[item["media"]]
+    if item["type"] == "photo" and item.get("treatment") == "collage":
+        photos = []
+        for media_id in (item["media"], *item["panels"]):
+            panel = canvas.media[media_id]
+            path = canvas.job.media_path(panel["path"], canvas.job_doc)
+            photo = canvas.photo_grade(item, panel, path) if canvas.photo_grade is not None else None
+            photos.append(photo if photo is not None else load_photo(path, int(panel.get("rotate_fix") or 0)))
+        for frame in collage_frames(photos, canvas.size, item, first, count, canvas.rate, canvas.seen.get(item_id, (0, 0))):
+            yield rgb_to_yuv(frame, canvas.space)
+        return
     if item["type"] == "photo":
         path = canvas.job.media_path(entry["path"], canvas.job_doc)
         rotate = int(entry.get("rotate_fix") or 0)
@@ -845,6 +896,8 @@ def _key(canvas: Canvas, segment: Segment) -> str:
         part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
         if item.get("style"):
             part["style"] = [item["style"], TITLE_RENDERER]
+        if item["type"] == "title" and canvas.title_font:
+            part["font"] = title_font_stamp(canvas.title_font)
         part["first"] = segment.start + shift - item["at"]
         if item["type"] == "photo":
             part["length"] = item["frames"]
@@ -853,6 +906,14 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             if item.get("treatment") == "snapshot" and item_id in canvas.beneath:
                 other, frame = canvas.beneath[item_id]
                 part["beneath"] = _key(canvas, Segment(frame, 1, other))
+            if item.get("treatment") == "collage":
+                part["panels"] = [COLLAGE_RENDERER]
+                for media_id in item["panels"]:
+                    panel = canvas.media[media_id]
+                    path = canvas.job.media_path(panel["path"], canvas.job_doc)
+                    stat = path.stat()
+                    look = canvas.grade.key(item, panel) if canvas.grade is not None and canvas.photo_grade is not None else None
+                    part["panels"].append([str(path), stat.st_size, stat.st_mtime_ns, panel.get("rotate_fix"), look])
         if item.get("media"):
             entry = canvas.media[item["media"]]
             source = canvas.job.media_path(entry["path"], canvas.job_doc) if entry["kind"] == "photo" else canvas.source(entry)
@@ -867,7 +928,8 @@ def _key(canvas: Canvas, segment: Segment) -> str:
     parts.append([segment.start - segment.fade_start, segment.fade_frames, segment.style] if segment.b else None)
     for item in (canvas.items[i] for i in segment.texts):
         style = item.get("style", "plain")
-        parts.append([item["text"], style, *([segment.start - item["at"], item["frames"]] if style in FADES_S else []), *([TITLE_RENDERER] if style != "plain" else [])])
+        parts.append([item["text"], style, *([segment.start - item["at"], item["frames"]] if style in FADES_S else []), *([TITLE_RENDERER] if style != "plain" else []),
+                      *([title_font_stamp(canvas.title_font)] if canvas.title_font else [])])
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 

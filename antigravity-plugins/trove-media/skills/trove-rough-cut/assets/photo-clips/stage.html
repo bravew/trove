@@ -1,0 +1,482 @@
+<!doctype html>
+<!-- A photo clip.  Every frame is drawn from the time alone: window.seek(seconds) puts the page
+     at that moment, 0 being the first frame in the film.  Nothing is loaded from the network. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; font-src file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Photo clip</title>
+<style>
+/*FONTS*/
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0c0a09; }
+#stage { position: absolute; inset: 0; overflow: hidden; font-family: TitleLatin, TitleCjk, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+#stage div, #stage img, #stage svg, #stage canvas { position: absolute; }
+.fill { inset: 0; width: 100%; height: 100%; }
+img { display: block; }
+.soft { inset: -6%; width: 112%; height: 112%; object-fit: cover; }
+.print { background: #fbf8f1; }
+.print > img { object-fit: cover; }
+.tape { background: rgba(236, 214, 160, .74); box-shadow: 0 1px 3px rgba(0, 0, 0, .22); }
+.caption { white-space: nowrap; text-align: center; line-height: 1.12; }
+.caption span { display: block; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+window.SCENE = /*SCENE*/null;
+</script>
+<script>
+'use strict';
+const S = window.SCENE;
+const W = S.width, H = S.height, L = S.length, N = S.photos.length;
+const U = Math.min(W, H) / 1080;            // one pixel of a 1080-line picture
+const stage = document.getElementById('stage');
+let pending = null;                         // a picture that must arrive before the frame is taken
+
+// ── small tools ────────────────────────────────────────────────────────────
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const mix = (a, b, k) => a + (b - a) * k;
+const part = (t, a, b) => clamp((t - a) / (b - a));
+const smooth = (k) => k * k * k * (k * (6 * k - 15) + 10);
+const out = (k) => 1 - Math.pow(1 - k, 3);
+const back = (k) => { const c = 1.25, q = k - 1; return 1 + (c + 1) * q * q * q + c * q * q; };
+function chance(seed) {                     // the same numbers on every run
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let r = Math.imul(a ^ (a >>> 15), 1 | a);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function add(parent, tag, className, style) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  Object.assign(node.style, style || {});
+  parent.appendChild(node);
+  return node;
+}
+const px = (value) => `${value.toFixed(3)}px`;
+function picture(parent, src, style) {
+  const image = add(parent, 'img', '', style);
+  image.src = src;
+  return image;
+}
+/** The largest size of a photo inside a box. */
+function fit(photo, width, height) {
+  const k = Math.min(width / photo.w, height / photo.h);
+  return [photo.w * k, photo.h * k];
+}
+/** Two lines at most, Chinese above English as written.  A line wider than `room` gets smaller. */
+const labels = [];
+function words(parent, lines, size, style, room = 0.9 * W) {
+  const node = add(parent, 'div', 'caption', style);
+  labels.push({ node, room });
+  lines.forEach((line, index) => {
+    const span = document.createElement('span');
+    span.textContent = line;
+    span.style.fontSize = px(size * (index ? 0.62 : 1));
+    if (index) span.style.marginTop = px(size * 0.12);
+    node.appendChild(span);
+  });
+  return node;
+}
+function fitWords() {
+  labels.forEach(({ node, room }) => [...node.children].forEach((span) => {
+    span.style.display = 'inline-block';
+    const width = span.offsetWidth;
+    span.style.display = 'block';
+    if (width > room) span.style.fontSize = px(parseFloat(span.style.fontSize) * room / width);
+  }));
+}
+
+/**
+ * Where the view is, in photos: it drifts on each one and then travels to the next.
+ * It never stands still, so a cut or a blur into the clip meets movement.
+ */
+function travel(t, slot, count, hold = 0.56) {
+  const at = clamp(Math.floor(t / slot), 0, count - 1);
+  const f = t / slot - at;
+  const drift = 0.09;
+  if (at === count - 1 || f < 0) return at + drift * f;
+  return at + drift * f + (1 - drift) * smooth(part(f, hold, 1));
+}
+
+// ── what stands behind the photos ──────────────────────────────────────────
+/** Moving footage when there is some, else a soft copy of the photo in view. */
+function backdrop(dark) {
+  const root = add(stage, 'div', 'fill');
+  const moving = S.backdrop ? add(root, 'img', 'soft') : null;
+  const softs = moving ? [] : S.photos.map((photo) => {
+    const image = picture(root, photo.soft);
+    image.className = 'soft';
+    return image;
+  });
+  add(root, 'div', 'fill', { background: `rgba(10, 8, 7, ${dark})` });
+  add(root, 'div', 'fill', { background: 'radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 38%, rgba(0,0,0,.52) 100%)' });
+  return (t, p) => {
+    if (moving) {
+      const at = clamp(Math.round((t + S.handle) * S.fps), 0, S.backdrop.frames - 1);
+      moving.src = `backdrop/${String(at + 1).padStart(5, '0')}.jpg`;
+      pending = moving.decode();
+      return;
+    }
+    softs.forEach((image, i) => {
+      // Stacked, so one fades in over the other and the light never dips between them.
+      image.style.opacity = i === 0 ? 1 : smooth(clamp(p - i + 1));
+      image.style.transform = `translateX(${px((i - p) * W * 0.03)}) scale(1.03)`;
+    });
+  };
+}
+
+/** Warm specks of light that hang in the air. */
+function lights(parent, count, reach) {
+  const next = chance(11);
+  return Array.from({ length: count }, () => {
+    const size = mix(5, 26, next() * next()) * U;
+    const node = add(parent, 'div', '', {
+      width: px(size), height: px(size), borderRadius: '50%',
+      background: 'radial-gradient(circle, rgba(255,226,170,.85), rgba(255,196,110,.28) 55%, rgba(255,190,100,0) 72%)',
+    });
+    return { node, x: mix(-0.9, 0.9, next()) * W, y: mix(-0.62, 0.62, next()) * H, z: mix(300, -reach, next()), a: next() * 6.283, s: mix(0.3, 0.9, next()) };
+  });
+}
+
+function print(parent, photo, w, h, options = {}) {
+  const border = options.border ?? 14 * U;
+  const foot = options.foot ?? border;
+  const card = add(parent, 'div', 'print', {
+    width: px(w + 2 * border), height: px(h + border + foot),
+    left: px(-(w / 2 + border)), top: px(-(h + border + foot) / 2),
+  });
+  picture(card, photo.src, { left: px(border), top: px(border), width: px(w), height: px(h) });
+  add(card, 'div', '', { left: px(border), top: px(border), width: px(w), height: px(h), boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.10)' });
+  return card;
+}
+
+// ── gallery: the view flies past prints that hang in the air ────────────────
+function gallery() {
+  const wide = W > H;
+  const DEPTH = 1050 * U, LENS = 1350 * U;
+  const behind = backdrop(0.42);
+  const room = add(stage, 'div', 'fill', { perspective: px(LENS), perspectiveOrigin: '50% 50%' });
+  const world = add(room, 'div', '', { left: '50%', top: '50%', width: 0, height: 0, transformStyle: 'preserve-3d' });
+  const cards = S.photos.map((photo, i) => {
+    const side = i % 2 ? 1 : -1;
+    const last = i === N - 1;
+    const said = photo.caption.length > 0;
+    const [w, h] = fit(photo, W * (wide ? 0.54 : 0.84), H * (wide ? (said ? 0.7 : 0.8) : 0.66));
+    // A wide photo stays nearer the middle, so its far edge is still in the picture.
+    const x = N === 1 || last ? 0 : side * Math.max(0, Math.min(W * (wide ? 0.29 : 0.07), (0.41 * W - w / 2) / 0.7));
+    const y = (i % 3 - 1) * H * 0.018 - (said ? 0.035 * H : 0);
+    const holder = add(world, 'div', '', { width: 0, height: 0, transformStyle: 'preserve-3d' });
+    const card = print(holder, photo, w, h);
+    card.style.boxShadow = `0 ${px(26 * U)} ${px(60 * U)} rgba(0,0,0,.5)`;
+    if (photo.caption.length) {
+      words(holder, photo.caption, 40 * U, { left: px(-W / 2), width: px(W), top: px(h / 2 + 26 * U), color: '#fff7e6', textShadow: `0 ${px(2 * U)} ${px(10 * U)} rgba(0,0,0,.8)` }, Math.max(w, 0.36 * W));
+    }
+    return { holder, x, y, z: -i * DEPTH, turn: last ? 0 : -side * 9 };
+  });
+  const specks = lights(world, 46, N * DEPTH);
+  const slot = L / N;
+  return (t) => {
+    const p = travel(t, slot, N) - 0.42 * (1 - out(part(t, -S.handle, 0.7)));
+    behind(t, p);
+    const i = clamp(Math.floor(p), 0, N - 1), j = Math.min(N - 1, i + 1), f = clamp(p - i);
+    const camX = mix(cards[i].x, cards[j].x, f) * 0.3;
+    const camY = mix(cards[i].y, cards[j].y, f) * 0.6;
+    world.style.transform = `rotateY(${(Math.sin(t * 0.55) * 1.5).toFixed(4)}deg) rotateX(${(Math.sin(t * 0.4 + 1) * 0.8).toFixed(4)}deg) translate3d(${px(-camX)}, ${px(-camY)}, ${px(p * DEPTH)})`;
+    cards.forEach((card, k) => {
+      const depth = (p - k) * DEPTH;                    // above 0 it has come past the photo's place
+      const near = part(depth, 0.24 * DEPTH, 0.86 * DEPTH);
+      const far = part(-depth, 0.25 * DEPTH, 3.4 * DEPTH);
+      const flat = 1 - smooth(clamp(Math.abs(p - k)));  // turns to face us as it arrives
+      const show = (1 - smooth(near)) * (1 - 0.55 * far);
+      card.holder.style.opacity = show.toFixed(4);
+      card.holder.style.visibility = show < 0.004 || near >= 1 ? 'hidden' : 'visible';
+      const blur = near * 16 * U + far * 7 * U;
+      card.holder.style.filter = blur > 0.25 * U ? `blur(${px(blur)})` : 'none';
+      card.holder.style.transform = `translate3d(${px(card.x + depth * Math.sign(card.x) * 0.16 * near)}, ${px(card.y + Math.sin(t * 0.8 + k) * 5 * U)}, ${px(card.z)}) rotateY(${(card.turn * (1.15 - 0.75 * flat)).toFixed(4)}deg) rotateZ(${(Math.sin(k * 2.3) * 1.4).toFixed(4)}deg)`;
+    });
+    specks.forEach((s) => {
+      s.node.style.transform = `translate3d(${px(s.x + Math.sin(t * s.s + s.a) * 26 * U)}, ${px(s.y - t * 9 * U * s.s)}, ${px(s.z)})`;
+    });
+  };
+}
+
+// ── table: prints land on an old map and a dotted route links them ──────────
+function table() {
+  const wide = W > H;
+  const sizes = S.photos.map((photo) => fit(photo, (wide ? 0.44 : 0.76) * W, (wide ? 0.7 : 0.5) * H));
+  const foot = S.photos.some((photo) => photo.caption.length) ? 92 * U : 46 * U;
+  const cellW = Math.max(...sizes.map((s) => s[0])) + 84 * U, cellH = Math.max(...sizes.map((s) => s[1])) + foot + 78 * U;
+  const columns = clamp(Math.round(Math.sqrt(N * (W / H) / (cellW / cellH))), 1, N);
+  const rows = Math.ceil(N / columns);
+  const next = chance(7);
+  const spots = S.photos.map((photo, i) => {
+    const row = Math.floor(i / columns), inRow = Math.min(columns, N - row * columns);
+    const col = row % 2 ? inRow - 1 - (i % columns) : i % columns;   // back and forth, like a walk
+    return {
+      x: (col - (inRow - 1) / 2) * cellW + (next() - 0.5) * 26 * U,
+      y: (row - (rows - 1) / 2) * cellH + (i % 2 ? 1 : -1) * 20 * U + (next() - 0.5) * 16 * U,
+      turn: (i % 2 ? 1 : -1) * mix(1.6, 4.4, next()),
+    };
+  });
+  const board = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+  const reachW = columns * cellW + 2.4 * W, reachH = rows * cellH + 2.4 * H;
+  add(board, 'div', '', { left: px(-reachW / 2), top: px(-reachH / 2), width: px(reachW), height: px(reachH), backgroundImage: 'url(paper.jpg)', backgroundSize: `${px(1500 * U)} ${px(1500 * U)}`, backgroundPosition: 'center' });
+  // The route bends between two stops, so it shows in the gaps.
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', `${-reachW / 2} ${-reachH / 2} ${reachW} ${reachH}`);
+  Object.assign(svg.style, { left: px(-reachW / 2), top: px(-reachH / 2), width: px(reachW), height: px(reachH) });
+  board.appendChild(svg);
+  let line = `M ${spots[0].x - 0.8 * W} ${spots[0].y + 0.32 * H} Q ${spots[0].x - 0.4 * W} ${spots[0].y - 0.12 * H} ${spots[0].x} ${spots[0].y}`;
+  const marks = [];
+  const route = (d, style) => {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    Object.entries({ fill: 'none', 'stroke-linecap': 'round', ...style }).forEach(([k, v]) => path.setAttribute(k, v));
+    return path;
+  };
+  marks.push(line);
+  for (let i = 1; i < N; i += 1) {
+    const a = spots[i - 1], b = spots[i], bend = (i % 2 ? 1 : -1) * 0.17 * H;
+    line += ` Q ${(a.x + b.x) / 2} ${(a.y + b.y) / 2 + bend} ${b.x} ${b.y}`;
+    marks.push(line);
+  }
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+  const mask = document.createElementNS('http://www.w3.org/2000/svg', 'mask');
+  mask.id = 'walked';
+  mask.setAttribute('maskUnits', 'userSpaceOnUse');
+  [['x', -reachW / 2], ['y', -reachH / 2], ['width', reachW], ['height', reachH]].forEach(([k, v]) => mask.setAttribute(k, v));
+  const walked = route(line, { stroke: '#fff', 'stroke-width': 30 * U });
+  mask.appendChild(walked);
+  defs.appendChild(mask);
+  svg.appendChild(defs);
+  const shown = route(line, { stroke: S.accent, 'stroke-width': 7 * U, 'stroke-dasharray': `${1 * U} ${20 * U}`, mask: 'url(#walked)' });
+  svg.appendChild(shown);
+  const whole = walked.getTotalLength();
+  const lengths = marks.map((d) => route(d, {}).getTotalLength());
+  walked.setAttribute('stroke-dasharray', `${whole} ${whole + 10}`);
+
+  const prints = S.photos.map((photo, i) => {
+    const holder = add(board, 'div', '', { left: px(spots[i].x), top: px(spots[i].y), width: 0, height: 0 });
+    const [w, h] = sizes[i];
+    const shade = add(holder, 'div', '', { width: px(w + 32 * U), height: px(h + 16 * U + foot), left: px(-(w / 2 + 16 * U)), top: px(-(h + 16 * U + foot) / 2), background: 'rgba(58,40,20,.55)' });
+    const card = print(holder, photo, w, h, { border: 16 * U, foot });
+    if (photo.caption.length) {
+      words(card, photo.caption, 36 * U, { left: 0, width: '100%', top: px(h + 16 * U + 12 * U), color: '#3a2f28' }, w);
+    }
+    if (i % 3 === 2) {
+      add(holder, 'div', '', { width: px(26 * U), height: px(26 * U), left: px(-13 * U), top: px(-(h + 16 * U + foot) / 2 + 6 * U), borderRadius: '50%', background: `radial-gradient(circle at 36% 32%, #fff 0 8%, ${S.accent} 34%, #6d160d 100%)`, boxShadow: `${px(5 * U)} ${px(9 * U)} ${px(7 * U)} rgba(40,20,10,.45)` });
+    } else {
+      add(holder, 'div', 'tape', { width: px(150 * U), height: px(42 * U), left: px(-75 * U + (i % 2 ? 40 : -40) * U), top: px(-(h + 16 * U + foot) / 2 - 20 * U), transform: `rotate(${i % 2 ? 5 : -6}deg)` });
+    }
+    return { holder, shade, ...spots[i] };
+  });
+  add(stage, 'div', 'fill', { background: 'radial-gradient(ellipse at 42% 36%, rgba(255,236,196,.20) 0%, rgba(0,0,0,0) 45%, rgba(48,28,12,.50) 100%)' });
+
+  const ending = N > 1 ? Math.min(2.2, 0.3 * L) : 0;
+  const slot = (L - ending) / N;
+  // What the last view has to hold: every print with its turned corners.
+  const edges = spots.map((spot, i) => {
+    const w = sizes[i][0] / 2 + 16 * U, h = (sizes[i][1] + 16 * U + foot) / 2, a = Math.abs(spot.turn) * Math.PI / 180;
+    const dx = w * Math.cos(a) + h * Math.sin(a), dy = h * Math.cos(a) + w * Math.sin(a) + 22 * U;
+    return [spot.x - dx, spot.x + dx, spot.y - dy, spot.y + dy];
+  });
+  const [left, right, top, bottom] = [0, 1, 2, 3].map((n) => Math[n % 2 ? 'max' : 'min'](...edges.map((edge) => edge[n])));
+  const all = Math.min(0.93 * W / (right - left), 0.92 * H / (bottom - top), 1);
+  return (t) => {
+    const body = L - ending;
+    const p = travel(Math.min(t, body - 1e-6), slot, N, 0.5);
+    const i = clamp(Math.floor(p), 0, N - 1), j = Math.min(N - 1, i + 1), f = clamp(p - i);
+    const away = ending ? smooth(part(t, body - 0.25, body + ending * 0.72)) : 0;
+    const hop = Math.sin(Math.PI * f) * (N > 1 ? 0.07 : 0);  // a little lift while it moves
+    const cx = mix(mix(spots[i].x, spots[j].x, f), (left + right) / 2, away), cy = mix(mix(spots[i].y, spots[j].y, f), (top + bottom) / 2, away);
+    const zoom = mix(1.06 - hop + 0.012 * (t / slot - i), all * (1 + 0.012 * (t - L)), away);
+    const turn = mix(-0.35 * mix(spots[i].turn, spots[j].turn, f), 0, away) + Math.sin(t * 0.5) * 0.25;
+    board.style.transform = `scale(${zoom.toFixed(6)}) rotate(${turn.toFixed(5)}deg) translate(${px(-cx)}, ${px(-cy)})`;
+    prints.forEach((one, k) => {
+      const lands = k === 0 ? -0.45 : k * slot - 0.42;
+      const d = part(t, lands, lands + 0.62);
+      const rest = back(d), high = 1 - smooth(d);
+      one.holder.style.visibility = d <= 0 ? 'hidden' : 'visible';
+      one.holder.style.opacity = part(d, 0, 0.22).toFixed(4);
+      one.holder.style.transform = `translate(${px(high * 90 * U)}, ${px(-high * 170 * U)}) rotate(${(one.turn + (1 - rest) * (k % 2 ? 16 : -16)).toFixed(4)}deg) scale(${(1 + 0.42 * high).toFixed(5)})`;
+      one.shade.style.transform = `translate(${px((7 + 60 * high) * U)}, ${px((11 + 105 * high) * U)})`;
+      one.shade.style.filter = `blur(${px((9 + 38 * high) * U)})`;
+      one.shade.style.opacity = mix(0.85, 0.3, high).toFixed(4);
+    });
+    const go = t / slot;
+    const k = clamp(Math.floor(go), 0, N - 1);
+    const until = t < 0 ? lengths[0] * out(part(t, -S.handle, 0)) : k >= N - 1 ? whole : mix(lengths[k], lengths[k + 1], smooth(part(go - k, 0.42, 0.95)));
+    walked.setAttribute('stroke-dashoffset', whole - until);
+  };
+}
+
+// ── film: a strip of slide film that slows down at every picture ────────────
+function film() {
+  const wide = W > H;
+  const behind = backdrop(0.72);
+  const FRAME = (wide ? 0.68 : 0.46) * H, EDGE = 0.105 * FRAME + 26 * U, GAP = 30 * U;
+  function strip(parent, order, height, named = false) {
+    const k = height / FRAME;
+    const root = add(parent, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+    const move = add(root, 'div', '', { width: 0, height: 0 });
+    let x = 0;
+    const centres = [], images = [], said = [];
+    const start = -W;
+    order.forEach((index) => {
+      const photo = S.photos[index];
+      const [w, h] = fit(photo, (wide ? 0.68 : 0.88) * W * k, height);
+      const node = picture(move, photo.src, { left: px(x), top: px(-h / 2), width: px(w), height: px(h), borderRadius: px(7 * U * k) });
+      centres.push(x + w / 2);
+      images.push(node);
+      if (named && photo.caption.length) {
+        const label = add(move, 'div', '', { left: px(x), top: px(h / 2 - 190 * U), width: px(w), height: px(190 * U), borderRadius: px(7 * U), background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.68))' });
+        words(label, photo.caption, 46 * U, { left: 0, width: '100%', bottom: px(20 * U), color: '#fff3dc', textShadow: `0 ${px(2 * U)} ${px(10 * U)} rgba(0,0,0,.7)` }, w - 30 * U);
+        said.push({ label, n: centres.length - 1 });
+      }
+      x += w + GAP * k;
+    });
+    const base = add(move, 'div', '', { left: px(start), top: px(-height / 2 - EDGE * k), width: px(x - 2 * start), height: px(height + 2 * EDGE * k), background: 'linear-gradient(#17110d, #0d0907 50%, #17110d)', boxShadow: `0 ${px(26 * U)} ${px(70 * U)} rgba(0,0,0,.6)` });
+    move.insertBefore(base, move.firstChild);
+    const holeW = 30 * U * k, holeH = 40 * U * k, step = 62 * U * k;
+    [-1, 1].forEach((side) => {
+      add(move, 'div', '', {
+        left: px(start), top: px(side * (height / 2 + EDGE * k * 0.56) - holeH / 2), width: px(x - 2 * start), height: px(holeH),
+        backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${step}" height="${holeH}"><rect x="${(step - holeW) / 2}" width="${holeW}" height="${holeH}" rx="${7 * U * k}" fill="#e9dcc4" fill-opacity=".82"/></svg>`)}")`,
+        backgroundSize: `${px(step)} ${px(holeH)}`,
+      });
+    });
+    order.forEach((index, n) => {
+      const text = add(move, 'div', '', { left: px(centres[n] - 200 * U), width: px(400 * U), top: px(height / 2 + 1 * U), textAlign: 'center', whiteSpace: 'nowrap', color: '#f2a13c', fontSize: px(17 * U * k), lineHeight: 1, letterSpacing: '.12em', opacity: 0.9 });
+      text.textContent = [`${index + 1}A`, S.date].filter(Boolean).join('   ▸   ');
+    });
+    return { root, move, centres, images, said };
+  }
+  // The strip goes on past both ends with the same pictures, so it is never empty.
+  const extra = Math.max(2, Math.min(4, N + 1));
+  const around = (i) => ((i % N) + N) % N;
+  const order = Array.from({ length: N + 2 * extra }, (_, i) => around(i - extra));
+  const far = add(stage, 'div', 'fill', { filter: `blur(${px(7 * U)}) brightness(.55)`, opacity: 0.75 });
+  const second = strip(far, [...order].reverse(), FRAME * 0.42);
+  const main = strip(stage, order, FRAME, true);
+  const leak = add(stage, 'div', 'fill', { mixBlendMode: 'screen' });
+  add(stage, 'div', 'fill', { background: 'radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) 46%, rgba(0,0,0,.55) 100%)' });
+  const slot = L / N;
+  const place = (centres, p) => {
+    const i = clamp(Math.floor(p), 0, centres.length - 2);
+    return mix(centres[i], centres[i + 1], p - i);
+  };
+  return (t) => {
+    const p = travel(t, slot, N, 0.46) - 0.9 * (1 - out(part(t, -S.handle, 0.75)));
+    behind(t, p);
+    const nearest = Math.abs(p - Math.round(p));
+    const calm = 1 - smooth(clamp(nearest * 2));
+    main.root.style.transform = `rotate(${(-2.6 + Math.sin(t * 0.45) * 0.5).toFixed(4)}deg) scale(${mix(0.95, 1.03, calm).toFixed(5)})`;
+    main.move.style.transform = `translateX(${px(-place(main.centres, p + extra))})`;
+    main.images.forEach((image, k) => {
+      image.style.filter = `brightness(${mix(0.42, 1, smooth(clamp(1.15 - Math.abs(p + extra - k)))).toFixed(4)})`;
+    });
+    second.root.style.transform = `translateY(${px(-0.31 * H)}) rotate(5deg)`;
+    second.move.style.transform = `translateX(${px(-place(second.centres, clamp(N + extra - 1 - 0.55 * p, 0, second.centres.length - 1.001)))})`;
+    const glow = 0.85 * (1 - part(t, -0.4, 0.9)) + 0.4 * part(t, L - 0.5, L + 0.4) + 0.08 + 0.05 * Math.sin(t * 2.1);
+    leak.style.background = `radial-gradient(ellipse 60% 120% at ${(8 + 5 * t).toFixed(3)}% 20%, rgba(255,122,36,${(0.75 * glow).toFixed(4)}), rgba(255,60,20,${(0.25 * glow).toFixed(4)}) 46%, rgba(0,0,0,0) 74%)`;
+    main.said.forEach(({ label, n }) => { label.style.opacity = smooth(clamp(1.5 - 3 * Math.abs(p + extra - n))).toFixed(4); });
+  };
+}
+
+// ── postcards: a row of cards turns over from the written side to the photos ─
+function postcards() {
+  const wide = W > H;
+  const gap = 38 * U;
+  const behind = backdrop(0.5);
+  // As many as fill the width, shared out evenly over the rounds.
+  const ratios = S.photos.map((photo) => photo.w / photo.h);
+  const tall = (wide ? 0.8 : 0.56) * H, room = 0.9 * W;
+  const total = ratios.reduce((sum, r) => sum + r * tall + gap, 0);
+  const rounds = clamp(Math.round(total / room + 0.18), 1, N);
+  const groups = Array.from({ length: rounds }, () => []);
+  S.photos.forEach((_, i) => groups[Math.floor((i * rounds) / N)].push(i));
+  const space = add(stage, 'div', 'fill', { perspective: px(1900 * U) });
+  const world = add(space, 'div', '', { left: '50%', top: '50%', width: 0, height: 0, transformStyle: 'preserve-3d' });
+  const cards = [];
+  groups.forEach((group, g) => {
+    const sum = group.reduce((s, i) => s + ratios[i], 0);
+    const h = Math.min(tall, (room - gap * (group.length - 1)) / sum);
+    let x = -(sum * h + gap * (group.length - 1)) / 2;
+    group.forEach((i, place) => {
+      const w = ratios[i] * h;
+      const holder = add(world, 'div', '', { left: 0, top: 0, width: 0, height: 0, transformStyle: 'preserve-3d' });
+      const front = add(holder, 'div', '', { width: 0, height: 0, backfaceVisibility: 'hidden' });
+      const card = print(front, S.photos[i], w - 24 * U, h - 24 * U, { border: 12 * U });
+      card.style.backfaceVisibility = 'hidden';
+      card.style.boxShadow = `0 ${px(24 * U)} ${px(56 * U)} rgba(0,0,0,.5)`;
+      if (S.photos[i].caption.length) {
+        const label = add(card, 'div', '', { left: px(12 * U), right: px(12 * U), bottom: px(12 * U), height: px(150 * U), background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.62))' });
+        words(label, S.photos[i].caption, 34 * U, { left: 0, width: '100%', bottom: px(16 * U), color: '#fff6e4' }, w - 50 * U);
+      }
+      const reverse = g === 0 ? written(holder, i, w, h) : null;
+      cards.push({ holder, front: card, reverse, g, place, x: x + w / 2, y: (place % 2 ? 1 : -1) * 12 * U, turn: (place % 2 ? 1 : -1) * 0.9 });
+      x += w + gap;
+    });
+  });
+
+  /** The side with the stamp, the postmark and the place. */
+  function written(holder, i, w, h) {
+    const side = add(holder, 'div', 'print', { width: px(w), height: px(h), left: px(-w / 2), top: px(-h / 2), backfaceVisibility: 'hidden', transform: 'rotateY(180deg)', background: '#f4ead4', backgroundImage: 'url(paper.jpg)', backgroundSize: `${px(900 * U)} ${px(900 * U)}`, backgroundPosition: `${px(-i * 233 * U)} ${px(-i * 131 * U)}`, boxShadow: `0 ${px(24 * U)} ${px(56 * U)} rgba(0,0,0,.5)` });
+    const unit = Math.min(w, h) / 480;
+    const stampW = 118 * unit, stampH = 146 * unit;
+    const stamp = add(side, 'div', '', { right: px(30 * unit), top: px(30 * unit), width: px(stampW), height: px(stampH), background: '#fffdf6', padding: px(9 * unit), outline: `${px(3 * unit)} dotted #f4ead4`, outlineOffset: px(-2 * unit), boxShadow: `0 ${px(2 * unit)} ${px(5 * unit)} rgba(60,40,20,.35)` });
+    const small = picture(stamp, S.photos[(i + 1) % N].soft, { left: px(9 * unit), top: px(9 * unit), width: px(stampW - 18 * unit), height: px(stampH - 18 * unit), objectFit: 'cover', filter: 'saturate(1.25)' });
+    small.alt = '';
+    const ink = add(side, 'div', '', { right: px(104 * unit), top: px(72 * unit), width: px(132 * unit), height: px(132 * unit), border: `${px(4 * unit)} solid ${S.accent}`, borderRadius: '50%', opacity: 0.72, transform: 'rotate(-14deg)', color: S.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: px(33 * unit) });
+    ink.textContent = S.date || '✶';
+    add(ink, 'div', '', { inset: px(9 * unit), border: `${px(2 * unit)} solid ${S.accent}`, borderRadius: '50%' });
+    if (S.place.length) {
+      words(side, S.place, 74 * unit, { left: px(24 * unit), right: px(24 * unit), top: '46%', color: '#4b3426' }, w - 48 * unit);
+    }
+    for (let row = 0; row < 3; row += 1) {
+      add(side, 'div', '', { left: '14%', width: '72%', top: `${76 + row * 6}%`, height: px(2 * unit), background: 'rgba(92,64,42,.42)' });
+    }
+    return side;
+  }
+
+  const opening = Math.min(1.5, 0.24 * L);
+  const slot = (L - opening) / rounds;
+  const TURN = 0.95, LATER = 0.17;
+  return (t) => {
+    const round = clamp(Math.floor((t - opening) / slot), 0, rounds - 1);
+    behind(t, groups[round][0]);
+    world.style.transform = `translateZ(${px((-120 + 130 * t / L) * U)}) rotateY(${(Math.sin(t * 0.6 - 0.6) * 3.2).toFixed(4)}deg) rotateX(${(Math.sin(t * 0.45) * 1.4).toFixed(4)}deg)`;
+    cards.forEach((card, k) => {
+      const born = opening + card.g * slot - 0.35 + card.place * LATER;
+      const gone = card.g < rounds - 1 ? opening + (card.g + 1) * slot - 0.35 + card.place * LATER : 1e9;
+      const come = smooth(part(t, born, born + TURN)), leave = smooth(part(t, gone, gone + TURN));
+      // 180 is the written side.  Later rounds turn in on the back of the card that leaves.
+      const angle = 180 * (1 - come) - 180 * leave;
+      const lift = Math.sin(Math.PI * (come < 1 ? come : leave)) * 130 * U;
+      const arrive = card.g === 0 ? out(part(t, -S.handle + card.place * 0.09, 0.5 + card.place * 0.09)) : 1;
+      const hidden = (card.g > 0 && come <= 0.5) || leave >= 0.5;
+      card.holder.style.visibility = hidden ? 'hidden' : 'visible';
+      card.holder.style.transform = `translate3d(${px(card.x)}, ${px(card.y + (1 - arrive) * 0.62 * H + Math.sin(t * 0.9 + k * 1.7) * 6 * U)}, ${px(lift)}) rotateZ(${(card.turn + (1 - arrive) * (card.place % 2 ? 7 : -7)).toFixed(4)}deg) rotateY(${angle.toFixed(4)}deg)`;
+    });
+  };
+}
+
+const LOOKS = { gallery, table, film, postcards };
+const draw = LOOKS[S.look]();
+window.seek = async (t) => { pending = null; draw(t); await pending; };
+window.ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all([...document.fonts].map((font) => font.load().catch(() => {})));
+  fitWords();
+  await Promise.all([...document.images].filter((image) => image.src).map((image) => image.decode()));
+  await window.seek(0);
+})();
+</script>
+</body>
+</html>

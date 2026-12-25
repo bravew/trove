@@ -1,6 +1,6 @@
 ---
 name: trove-rough-cut
-description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut, or make a looping photo film for a shop display. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports to DaVinci Resolve, Premiere, CapCut, Remotion or MP4. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), captions and overlays on a finished cut (trove-video-edit), or a scoreboard, hosts and replays for a game (trove-game-broadcast)."
+description: "Turn a folder of raw travel or vlog footage and photos into a reviewed rough cut, or make a looping photo film for a shop display. Reads capture time, place and colour profile from phones, action cameras, drones and photos, finds shaky, covered, dark and left-running ranges, orders the story, and writes a storyboard with exact timecodes that the user can edit in any later session. Photos, a soundtrack, b-roll, map pins and colour are optional. Exports a finished MP4, and on request a DaVinci Resolve, Premiere, CapCut or Remotion project. Use when somebody has many unedited clips and wants a first cut. Not for one operation on a known file (trove-ffmpeg), removing retakes from a talking-head recording (trove-take-cut), captions and overlays on a finished cut (trove-video-edit), or a scoreboard, hosts and replays for a game (trove-game-broadcast)."
 metadata:
   trove-category: designs-media
   trove-category-label: "Designs & media"
@@ -10,8 +10,8 @@ metadata:
 
 # Rough cut
 
-A folder of raw clips and photos goes in. A storyboard, a preview and an
-editable timeline come out. Scripts measure, you decide, and the user approves.
+A folder of raw clips and photos goes in. A storyboard and a preview come
+out, then a finished MP4. Scripts measure, you decide, and the user approves.
 Nothing is cut because of a score alone, and no source file is ever changed,
 moved or deleted.
 
@@ -115,13 +115,12 @@ Then ask only the rows below that apply.
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
 | Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. It is slow and works in 8-bit. For 10-bit footage, name the shots it would touch and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
-| May photos be shown with a slow move, or as a snapshot over the clip they were taken during? | There are photos | Yes |
+| May photos move, share the frame in animated collages, or appear as a snapshot over the clip they were taken during? | There are photos | Yes |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
 | The film never shows these well-known sights. Which should I add, and from where: your own folder, unused shots, Wikimedia Commons, Pexels and Pixabay, or YouTube? | Always for a travel film, and whenever the story lacks a place, season or time of day. Name each missing sight | Search and show candidates. Fetch only what they approve |
 | Show a map between places? Which look: true open map, Google Maps in 3D, cartoon, plain, or none? | A travel film with two or more places, with or without GPS. Name the legs you would show | The true open map (`maplibre`). No map until they say yes |
 | Show pins as exact, a rough area, or hidden? | They want a map or pins. Ask about the first and last stop of each day, which are often a home or hotel | Hide homes and hotels |
 | Do you want colour grading, and separately a film look? | Always, in one line | Both off |
-| Which editor will you finish in? | Before the first export | Preview and storyboard only |
 
 If the user says "just do it", take the recommended options and list each one
 under `assumptions` in the draft, so the storyboard shows them at the top.
@@ -173,7 +172,14 @@ another speed, a closer view, and volume per shot:
 ```sh
 ... derive m007 --freeze 5.4 --hold 2 --job JOB
 ... shot s012 --gain=6 --job JOB
+... shot s014 --sound lead --job JOB   # good natural sound: the music is off here
 ```
+
+**Who is heard** (`references/music.md`, "Music and the camera's own sound"). The
+music is fully off under speech and under `lead` shots, and fades slowly around
+them. Elsewhere the camera's sound is a quiet background. Mark good natural
+sound as `lead`, and turn off talk that has nothing to do with the scene.
+`music_off` in `preview.json` lists each stretch. Listen to every change-over.
 
 ## 4. Change the cut
 
@@ -204,13 +210,28 @@ Run only what the user said yes to. Each step can be left out or undone later.
 Read its reference first, and render the preview again afterwards.
 
 **Photos** (`references/photos.md`). `photos plan` offers a snapshot, a
-slideshow or a full-screen photo for each one, with sheets to open. Put the
-offers you choose in the draft. It marks the sharpest of a burst and drops
-nothing.
+collage, a slideshow or a full-screen photo for each one, with sheets to open.
+Put the offers you choose in the draft. It marks the sharpest of a burst and
+drops nothing. In a wide film, let several upright photos share the frame in an
+animated `collage` instead of showing each one alone. Vary the layouts, and join
+photos with smooth transitions, not hard cuts.
 
 ```sh
 ... photos plan --job JOB
 ... photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
+... photos set --item p008 --layout strip --job JOB
+```
+
+For a travel film with many photos, make **photo clips**. `photos clip` draws
+several photos as one animated scene, renders it as a short video and adds it to
+the media, so it goes into the storyboard like footage. Look at the `--stills`
+sheets of all four looks (`gallery`, `table`, `film`, `postcards`) before
+rendering. It needs Node.js and an installed Chrome, and uses no network. A video
+made with Remotion or HyperFrames goes in with `--clip FILE`.
+
+```sh
+... photos clip --photos m061 m062 m064 --stills --job JOB
+... photos clip --photos m061 m062 m064 --look postcards --place "十八梯 // Eighteen Stairs" --job JOB
 ```
 
 **Photo film or shop display** (`references/photos.md`). Use after analysis,
@@ -296,28 +317,35 @@ experimental. The detector can leave most dead time in the cut.
 
 ## 6. Export
 
-Export from the originals after review. MP4 follows the dominant supported
-codec, at the highest resolution in the user's footage unless they chose
-another size. It re-encodes, so never promise lossless output. Hardware
-decode, scaling and encoding run where supported. Colour, photo motion and
-uneven rates can still cost CPU time. Warn that ungraded log footage stays
-flat. Explain Remotion's licence before offering that export. See
-`references/export-matrix.md`.
+The finished film is one MP4, exported from the originals after review. It
+follows the dominant supported codec, at the highest resolution in the user's
+footage unless they chose another size. It re-encodes, so never promise
+lossless output. Hardware decode, scaling and encoding run where supported.
+Colour, photo motion and uneven rates can still cost CPU time. Warn that
+ungraded log footage stays flat. See `references/export-matrix.md`.
+
+```sh
+... export --to mp4 --job JOB         # full size from the originals, -14 LUFS target
+... check --job JOB
+```
+
+**Editor projects are optional. Make one only when the user asks for it**, and
+only for the editor they name. Do not ask which editor they use, do not offer
+the list, and do not make one beside the MP4 just in case.
 
 ```sh
 ... export --to resolve --job JOB     # .otio, also for Premiere 26 and later
 ... export --to premiere --job JOB    # XML for older versions
 ... export --to capcut --job JOB      # numbered clips and an edit list
 ... export --to remotion --job JOB    # a project to render or extend
-... export --to mp4 --job JOB         # full size from the originals, -14 LUFS target
-... check --job JOB
 ```
 
 By default each export goes in `exports/r012/<target>/`. Tell the user what
 its `loss-report.json` lists, because no editor receives everything. Name
 `grade.md` when colour is on: it says which LUT goes on which clip. Name
 `credits.md` when it exists, and every clip whose rights are not confirmed.
-Premiere opens the original files, so those must stay where they are.
+Premiere opens the original files, so those must stay where they are. Explain
+Remotion's licence before making that project.
 
 For Resolve, check whether the editor can see the export location in Media
 Storage. If the job is outside its reach, use `export --to resolve --job JOB

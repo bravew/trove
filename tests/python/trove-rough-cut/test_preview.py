@@ -181,16 +181,18 @@ def test_sound_starts_with_its_shot(tmp_path, footage):
     run(job)
     sound = np.abs(decode.read_sound(job.directory / "preview.mp4", 0, 2.0)[:, 0])
     onset = np.flatnonzero(sound > 0.02)[0] / 48000
-    assert onset == pytest.approx(30 * 1001 / 30000, abs=0.004)
+    # After a silent shot the sound rises quickly from the cut, never before it.
+    assert 0 <= onset - 30 * 1001 / 30000 < 0.05
 
 
-def test_music_is_lowered_under_the_main_sound(tmp_path, footage):
-    main = [shot("s1", "a", 0, 0, 90), shot("s2", "c", 0, 90, 90, rate=Fraction(24000, 1001))]
-    job, _ = project(tmp_path, footage, main, music=[shot("m1", "mu", 0, 0, 180)])
-    run(job)
+def test_music_is_off_while_the_camera_leads_and_comes_back_after(tmp_path, footage):
+    main = [shot("s1", "a", 0, 0, 60, sound="lead"), shot("s2", "c", 0, 60, 90, rate=Fraction(24000, 1001))]
+    job, _ = project(tmp_path, footage, main, music=[shot("m1", "mu", 0, 0, 150)])
+    result = run(job)
     path = job.directory / "preview.mp4"
-    under, alone = tone_level(decode.read_sound(path, 1, 1), 220), tone_level(decode.read_sound(path, 4, 0.8), 220)
-    assert alone > 2 * under > 0
+    under, alone = tone_level(decode.read_sound(path, 0.4, 1.2), 220), tone_level(decode.read_sound(path, 2.9, 0.6), 220)
+    assert alone > 0.003 and under < alone / 100  # the song is still on its way back
+    assert result["music_off"] == [{"from": 0.0, "to": 2.0, "why": "s1 leads"}]
 
 
 def test_second_run_renders_only_what_changed(tmp_path, footage):

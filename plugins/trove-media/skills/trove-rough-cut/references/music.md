@@ -34,6 +34,67 @@ programme length, and fades out over 1.5 s if the song ends first. A file from
 outside the media folder is listed in `media.json` with its full path and
 marked `"external": true`; `ingest` keeps that line when it runs again.
 
+## Music and the camera's own sound
+
+One of them leads at any moment. Two full sounds together are noise, and a gate
+that lowers the song whenever the camera is loud makes street noise pump the
+song up and down. So `mixplan.py` plans every change-over from the cut, like
+volume keyframes drawn by hand:
+
+| Moment | Camera sound | Music |
+|---|---|---|
+| Somebody speaks, or the shot is set to `lead` | Full | **Off** |
+| Every other shot | 18 dB down, a quiet background | Full |
+| No song is placed | Full | None |
+| The shot is `off` | None | Full |
+
+- The music fades out over 1.2 s and is gone when the words start. It returns
+  over 2 s, and starts 0.8 s before the camera's stretch ends. Without that
+  overlap there is a hole of silence at the cut. It stays off for gaps shorter than 5 s, so it never pops up between
+  two sentences.
+- When there are subtitles, only those lines count as words. Other talk in the
+  background does not stop the music. Without subtitles, the transcript or the
+  voice detector decides.
+- At a cut the two camera sounds cross over in 0.3 s. Beside a muted shot the
+  fade stays inside the audible one.
+
+**Choose the leading shots by ear.** The tool finds speech, not good sound. Set
+a shot to `lead` when its own sound tells the story: a seller's call, a train
+announcement, a street musician, waves, applause. Wind, traffic and a loud
+crowd stay `under`, and talk that has nothing to do with the scene is `off`.
+
+```sh
+... shot s222 s223 --sound lead --job JOB    # the music is off here
+... shot s230 --sound under --job JOB        # stays quiet, even with speech
+... shot s231 --sound off --job JOB          # no camera sound at all
+... shot s222 --sound on --job JOB           # the tool decides again
+```
+
+**Match the levels.** A smooth fade between two unequal sounds still jumps. A
+`level` finding of more than about 8 dB at the edge of a leading stretch means
+the shot needs `--gain`: turn a loud train down, or a quiet voice up, until it is
+within about 4 dB of the song. A few dB more for a voice is fine.
+
+**Check the end.** A song that ends before the film leaves its last shots nearly
+silent. Move the last `--cue` so the song's own ending falls on the last shot, and
+put the jump back into the song inside a stretch where the music is off.
+
+`music_off` in `preview.json` lists every stretch without music and its reason.
+Read it, then listen to each change-over. Prefer a few long stretches of real
+sound to many short ones. Two stretches less than 5 s apart join into one, as
+long as the shots between them have sound that may lead.
+
+The numbers follow common practice:
+[lower music 10 to 15 dB or more under a voice, hold it down between words, and release it slowly](https://voicefinder.io/en/blog/audio-ducking);
+[let one sound dominate at a time and dip the music before the voice starts](https://newdocediting.com/best-audio-design-for-documentary-films/);
+[let a song end by fading into the sound of the place](https://www.nikon.nl/nl_NL/learn-and-explore/magazine/tips-and-tricks/elevate-your-videos-by-mixing-audio-like-a-pro);
+[write level changes as keyframes with fades that can be adjusted](https://larryjordan.com/articles/how-to-auto-duck-audio-in-adobe-premiere-pro-cc/).
+Turning the music fully off, not just down, is this skill's choice for travel
+films.
+
+The MP4 and CapCut exports carry these fades. Resolve and Premiere get the songs
+at full level, and `loss-report.json` lists where to fade them.
+
 ## More than one song
 
 A song that is shorter than the film, or a change of mood, needs a second song.
@@ -140,8 +201,8 @@ not move keeps no `beat` record.
 Each moved item gets `beat: {"n": <index>, "error_frames": <int>}` in
 `timeline.json`, plus `bar` when it landed on beat 1 of a bar. The storyboard
 Beat column shows `beat 7, +0 f` or `bar 3, -1 f`; the error is the cut's frame
-minus the beat's frame. The preview mixes the song under the main sound with
-ducking.
+minus the beat's frame. "Music and the camera's own sound" below says when the
+song is heard.
 
 Running `music --apply` again first puts back the cuts it moved last time, as
 long as nobody has edited them or locked them; edited cuts stay and are

@@ -209,7 +209,8 @@ inserts a `map` item at the start of the destination scene. Approve, trim,
 move or remove it through the storyboard like any other item.
 
 Map clips are rendered silent, so the music carries them. If you render one with
-its own sound, it plays on the main track and music ducks under it.
+its own sound, it plays quietly under the music. `shot ID --sound lead` turns the
+music off for it.
 
 If a pin used by a map clip later changes, `check`, `preview` and `export`
 refuse the stale clip until it is rendered and placed again.

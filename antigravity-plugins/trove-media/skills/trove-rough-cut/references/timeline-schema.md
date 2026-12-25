@@ -136,12 +136,17 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | Type | Media | Meaning |
 |---|---|---|
 | `clip` | video (or audio on an audio track) | a cut from a recording |
-| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot` or `full-screen`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot`, `full-screen` or `collage` (with `panels`, one to five more photo ids, and `layout` `columns`, `cards`, `wall`, `strip` or `magazine`); `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
 | `title` | none | `text` is required; no `media` or `in`; `style` is `plain`, `label`, `big` or `poster`; `" // "` starts a second line |
 
-A `clip` may carry `gain` in dB (-60 to 24) and `mute: true`. A clip made by
+A `clip` may carry `gain` in dB (-60 to 24), `mute: true`, and `sound`: `lead`
+turns the music off for the whole shot, and `under` keeps the shot quiet behind
+the music even when somebody speaks. Without `sound`, speech decides. A media
+entry with `photo_clip` was made by `photos clip`. It names the look, the photos,
+the page it was drawn from and `use`, the range between the spare frames at both
+ends, which a new item takes when In, Out and Length are empty. A clip made by
 `derive` is an ordinary media entry with `origin: "derived"`, and its `derived`
 field names the source, the range and the effect.
 
@@ -165,6 +170,10 @@ positive whole frame count no longer than the shorter neighbouring item.
 A dissolve may carry a `style` from `photos.md`. `features.loop` has `frames`
 and an optional `style`. It joins the last picture to the first without
 changing the duration. `features.uneven_rates` is `motion` or `nearest`.
+`features.title_font` names the fonts titles are drawn with: `cjk` and `latin`
+are font files (absolute, or relative to the job), `latin_weight` picks a
+weight of a variable font, `latin_scale` enlarges English lines and `accent` is
+`#rrggbb`. A draft sets it with a top-level `title_font`.
 The picture determines the end of playback, even if a music bed is longer.
 `broll_ideas` is a list of `scene`, `what`, `why`, `search` and `where` strings.
 An idea is neither an approved clip nor permission to search.

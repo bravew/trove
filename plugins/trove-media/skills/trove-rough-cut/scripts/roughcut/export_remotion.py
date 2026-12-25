@@ -68,7 +68,7 @@ def sound_signature(timeline: dict) -> list:
     tracks = [main_track(timeline), *visible_tracks(timeline, "audio")]
     items = [
         [track.get("role"), i["media"], i.get("in"), i["at"], i["frames"], _dissolve(i),
-         i.get("gain"), bool(i.get("mute"))]
+         i.get("gain"), bool(i.get("mute")), i.get("sound")]
         for track in tracks for i in track.get("items", []) if i.get("media")
     ]
     return [programme_frames(timeline), items]
@@ -84,7 +84,8 @@ def snapshot_signature(timeline: dict, item: dict, under: Optional[tuple[str, in
                 other.get("text"), other.get("move"), other.get("focus"), other.get("treatment"),
                 list(seen.get(other["id"], (0, 0)))]
     return [item.get("media"), item["frames"], item.get("move"), item.get("focus"),
-            list(seen.get(item["id"], (0, 0))), part]
+            list(seen.get(item["id"], (0, 0))), part,
+            *([item.get("panels"), item.get("layout")] if item.get("treatment") == "collage" else [])]
 
 
 # ── media ────────────────────────────────────────────────────────────────────
@@ -169,7 +170,7 @@ def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path) -> dict:
     def one(item: dict) -> tuple[str, str, dict]:
         if item["type"] != "photo":
             return "videos", item["id"], _video_copy(canvas, timeline, item, folder)
-        if item.get("treatment") == "snapshot":
+        if item.get("treatment") in ("snapshot", "collage"):
             return "baked", item["id"], _baked(canvas, timeline, item, folder)
         return "photos", item["id"], _photo_copy(canvas, item, folder)
 
@@ -236,7 +237,7 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
          "detail": "a disabled track has no copy; it stays in timeline.json, and enabling it needs a refresh"}
         for track in timeline.get("tracks", []) if not track.get("enabled", True)
     ]
-    lost.append({"kind": "sound_mixed", "detail": "camera sound, music, ducking and fades are one WAV, so they cannot "
+    lost.append({"kind": "sound_mixed", "detail": "camera sound, music and their fades are one WAV, so they cannot "
                  "be changed separately in the project; a change to the cut needs a refresh"})
     for i in items:
         transition = i.get("transition") or {}
@@ -255,8 +256,8 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
                                "use the MP4 export to keep the loop"})
     lost += [
         {"kind": "photo_baked", "item": i["id"],
-         "detail": "the snapshot is a video clip; a change to it or to the shot behind it needs a refresh"}
-        for i in items if i["type"] == "photo" and i.get("treatment") == "snapshot"
+         "detail": "the snapshot or collage is a video clip; a change to it or to the shot behind it needs a refresh"}
+        for i in items if i["type"] == "photo" and i.get("treatment") in ("snapshot", "collage")
     ]
     if timeline.get("color_hash"):
         lost.append({"kind": "colour", "detail": "the grade is burnt into the copies and photos; change it with "

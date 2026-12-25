@@ -40,7 +40,7 @@ sharpest of each group instead and lists the others under Left out.
 
 | Treatment | When | What the viewer sees | Length to start with |
 |---|---|---|---|
-| `slideshow` | Three or more photos of one place or moment | 3 s each with alternating `push-in` and `push-out` and a `dissolve 0.4` between them | 2 to 4 s each |
+| `slideshow` | Two or more landscape photos of one place or moment | 3 s each with alternating `push-in` and `push-out`, joined by `slide-left 0.6` and `zoom 0.6` in turn | 2 to 4 s each |
 | `snapshot` | A photo taken while a camera was recording | The clip holds, the picture dims, a flash and a print with a white border land on it, then an optional slow move | 2 to 2.5 s |
 | `full-screen` | One strong picture on its own | Fills the frame (portrait on a blurred copy of itself) with a slow move | 4 s |
 
@@ -54,6 +54,100 @@ underneath. `picture.snapshot_backgrounds` finds the main shot under `at`
 behind the print. If no main shot is under it, a blurred copy of the photo is
 used and the MP4 stays silent there. A snapshot ignores `focus`: its move is
 applied to the whole print and background together.
+
+## Several photos at once
+
+A tall phone photo alone leaves most of a 16:9 frame empty, so never show one
+alone when the same moment has others. Three 9:16 photos side by side fill a
+16:9 frame almost exactly. `collage` shows 2 to 6 photos as one moving picture. It is one item: `media` is the first photo
+and `panels` lists the others. `layout` picks the look.
+
+| Layout | What the viewer sees | Good for | Length |
+|---|---|---|---|
+| `columns` | Full-height strips slide in from above and below, then widen one after another while the rest dim | 3 to 5 upright photos | 2 to 3 s each |
+| `cards` | Tilted prints drop onto a blurred backdrop and float | 2 or 3 photos | 5 to 7 s |
+| `wall` | Two rows of landscape prints build up, then the view eases back | 4 to 6 landscape photos, such as a closing look back | 7 to 9 s |
+| `strip` | Whole photos of any shape in one row. The view glides along and slows at each one | Upright and landscape photos together, or 5 and more upright ones | 2 s each, at least 5 s |
+| `magazine` | One upright photo leads at the left and the others build a grid beside it | One upright photo with 1 to 5 landscape ones | 5 to 7 s |
+
+```json
+{"media": "m087", "treatment": "collage", "layout": "columns",
+ "panels": ["m080", "m085", "m084"], "length": "11"}
+```
+
+In the storyboard the Source cell reads `a.jpg + b.jpg + c.jpg`, and a new row
+written that way makes a collage whose layout follows the photos' shapes:
+`cards` for two photos, `wall` for all landscape, `columns` for three or four
+upright ones, `magazine` for a single upright one among landscape ones, else
+`strip`. Change it with `photos set --item p007 --layout strip`. `columns`
+crops the sides of each photo, so look at a frame and check that no face or
+animal is cut off. `strip` and `magazine` show every photo whole.
+
+**Transitions.** Give the collage row `blur 0.6` and the row after it another
+soft one, such as `blur 0.6` or `slide-left 0.6`, so the photos do not start and
+stop with a hard cut. Vary the layouts in one film, and keep a hard cut only for
+a joke or a beat. A collage ignores `move` and `focus`, and an
+editor export receives it as a baked clip.
+
+## Photo clips: a small film made of photos
+
+For a travel film with many photos, `photos clip` draws several photos as one
+animated scene, renders it as a short silent video in `JOB/photo-clips/`, and adds
+it to the media. It then goes into the film like any other clip, with a trim, a
+transition, colour and every export. A photo clip looks richer than a collage,
+because an HTML page draws it with depth, paper, light and moving footage.
+
+| Look | What the viewer sees | Good for | Usual length |
+|---|---|---|---|
+| `gallery` | Framed photos hang at different depths, and the view flies from one to the next | 1 to 3 photos, wide ones too | 2.5 s each |
+| `table` | Prints land on an old map, then the view pulls back over all of them | 4 or 5 photos of one place | 2.1 s each and 2 s more |
+| `film` | A strip of film runs past, and the photo in view lights up | 6 to 12 photos, any shape: a walk from day to night | 1.9 s each |
+| `postcards` | Upright cards turn over and share the frame, with the place and the date | 2 to 6 upright photos | 1.5 s each and 2 s more |
+
+```sh
+... photos clip --photos m061 m062 m064 --stills --job JOB       # a sheet of every look, in seconds
+... photos clip --photos m061 m062 m064 --look postcards --place "十八梯 // Eighteen Stairs" --job JOB
+... photos clip --photos m130 m131 m135 --caption "m130=红马灯笼 // The red horse lantern" --backdrop m042@12 --job JOB
+```
+
+1. Pick the photos: sharp, one moment or one theme, at most 12. Leave out near
+   duplicates, strangers near the lens and unflattering faces.
+2. Run it with `--stills` first and open the sheets. Check faces, captions and the
+   edges of each photo. A sheet takes seconds, and a 4K clip takes several times
+   its own length.
+3. Render the look the photos suit. The size and frame rate are the film's.
+4. Add a storyboard row with the clip as Source and **leave In, Out and Length
+   empty**. That uses the clip without the 0.6 s of spare motion at each end,
+   which is there for the transitions.
+5. Give that row and the row after it a soft transition, such as `blur 0.6`. If
+   colour is on, run `color plan` again.
+
+- Captions follow the film's language rule and its title fonts. Name what can
+  be seen. Do not number the photos.
+- `--backdrop ID@SECONDS` puts blurred moving footage behind the photos. Choose
+  a stretch where nobody walks near the lens. Without it, the photos stand in
+  front of a soft copy of themselves.
+- Use one or two clips in a short film and give each one its own look. Put a clip
+  where the photos were taken, not all of them at the end.
+- The same request gives the same file again without rendering.
+
+**Your own design.** Each clip keeps its page in `JOB/photo-clips/<name>/index.html`.
+Edit a copy, or write a new page, and draw it with `--page FILE --length SECONDS`.
+A page needs `window.ready`, a promise that ends when the pictures have loaded, and
+`window.seek(seconds)`, which draws one moment. It must depend on nothing but that
+time: no CSS animation, no timers and no network.
+
+**Remotion and HyperFrames.** For a design that needs React, Three.js or GSAP, make
+it with the `remotion` or `hyperframes` skill if it is installed. Render a video at
+the film's size and frame rate, then take it in:
+
+```sh
+... photos clip --clip out/slides.mp4 --photos m061 m062 --job JOB
+```
+
+The command needs Node.js and an installed Chrome, Chromium or Edge (`CHROME_PATH`
+names another one). It installs nothing and uses no network. Without them, use a
+`collage`, which ffmpeg and Python draw.
 
 ## Moves and focus
 
@@ -127,8 +221,10 @@ Both write `JOB/photos.json` and contact sheets `sheets/photos-bursts-*.jpg` or
   `offset` measured from the matching main-track shot when that recording is in
   the cut (`over_shot`). `clock` says whether the match used UTC or only wall
   clock; for wall-clock matches, check the photo against the video picture.
-- three or more other photos in one moment (capture times within 10 minutes)
-  become a `slideshow` offer. Spare burst members are left out.
+- two or more other photos in one moment (capture times within 10 minutes)
+  become a `collage` offer when at least one is upright, none is a panorama and
+  the film is wide. More than four are shared out over several collages. Other
+  moments become a `slideshow` offer. Spare burst members are left out.
 - a lone photo becomes `full-screen` with `push-in`, or `pan-right` for a
   panorama (ratio 2.2 or wider).
 

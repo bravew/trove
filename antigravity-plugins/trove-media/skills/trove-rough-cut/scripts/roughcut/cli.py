@@ -13,6 +13,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json
@@ -69,15 +70,19 @@ def cmd_export(args: argparse.Namespace) -> dict:
                 raise RoughCutError(f"cannot prepare Resolve export folder {out_dir}: {exc}") from exc
     if target in ("otio", "resolve", "premiere", "xml"):
         from .color import export_grade
+        from . import mixplan
+        from .common import parse_rate
         from .export_otio import export_file
         from .photos import bake_for_export
+        from .timeline import media_index, timeline_length_frames
         from .titles import bake_titles
 
         # A baked photo already has its colour; a plain still gets a graded copy.
         swaps = {**bake_for_export(job, timeline, media), **bake_titles(job, timeline, media)}
         stills, grade = export_grade(job, timeline, media, out_dir, target, skip=swaps)
+        heard = SimpleNamespace(job=job, job_doc=job_doc, media=media_index(media), rate=parse_rate(timeline["rate"]))
         result = export_file(timeline, _editor_media(job, media, job_doc), job.media_root(job_doc), out_dir, target,
-                             baked={**stills, **swaps})
+                             baked={**stills, **swaps}, music_off=mixplan.report(heard, timeline, 0, timeline_length_frames(timeline)))
         report = {
             "command": "export",
             "target": target,
@@ -174,9 +179,10 @@ def cmd_check(args: argparse.Namespace) -> dict:
                 problems.extend(stale_map_items(timeline, media, places))
             for item in (i for t in timeline["tracks"] for i in t["items"]):
                 if item["type"] in ("clip", "broll", "map", "photo") and media is not None:
-                    path = job.media_path(next(f["path"] for f in media["files"] if f["id"] == item["media"]), job_doc)
-                    if not path.is_file():
-                        problems.append(f"media file for {item['id']} is missing: {path}")
+                    for media_id in (item["media"], *item.get("panels", [])):
+                        path = job.media_path(next(f["path"] for f in media["files"] if f["id"] == media_id), job_doc)
+                        if not path.is_file():
+                            problems.append(f"media file for {item['id']} is missing: {path}")
             last = job.exports_dir / f"r{timeline.get('revision', 0):03d}"
             if last.is_dir():
                 checked.append(display_path(last, job.directory))
@@ -405,10 +411,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--beat-one", type=float, default=None, metavar="SECONDS", help="the first beat of a bar, confirmed by ear")
     p.add_argument("--window", type=int, default=None, help=f"how many frames a cut may move (default {6})")
 
-    p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md")
-    p.add_argument("action", choices=["build", "apply", "check", "restore"])
+    p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md, or choose the title fonts")
+    p.add_argument("action", choices=["build", "apply", "check", "restore", "fonts"])
     p.add_argument("--id", dest="item_id", help="left-out id to restore (restore)")
-    p.add_argument("--from", dest="draft", metavar="FILE", help="draft JSON for the first cut (build)")
+    p.add_argument("--from", dest="draft", metavar="FILE", help="draft JSON for the first cut (build), or title fonts JSON or off (fonts)")
     p.add_argument("--prefer", choices=["length", "out"], help="which one wins when Length and Out disagree")
     p.add_argument("--uneven-rates", choices=["motion", "nearest"], dest="uneven_rates",
                    help="how clips whose frame rate does not divide evenly are converted (default motion)")
@@ -419,7 +425,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("shot", cmd_shot, "change the volume of a shot or a song, or a title's style")
     p.add_argument("items", nargs="+", metavar="ID", help="shot, song or title ids")
     p.add_argument("--gain", metavar="DB", help="louder or quieter in dB, such as --gain=-6; 0 puts it back")
-    p.add_argument("--sound", choices=["on", "off"], help="turn the shot's own sound off, or on again")
+    p.add_argument("--sound", choices=["on", "off", "lead", "under"],
+                   help="off: no sound; lead: the music stops for this shot; under: it stays quiet under the music; "
+                        "on: the words in it decide")
     p.add_argument("--style", choices=["plain", "big", "label", "poster"], help="how a title looks")
 
     p = add("derive", cmd_derive, "make a freeze frame, another speed or a closer view as a new clip")
@@ -506,17 +514,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
-    p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film"], default="plan", nargs="?")
+    p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film", "clip"], default="plan", nargs="?")
     p.add_argument("--best-of-burst", action="store_true", help="keep only the sharpest of near-identical burst photos (film)")
-    p.add_argument("--look", choices=["calm", "cinematic", "display"], default="cinematic", help="which transitions a photo film uses; display suits a shop screen (film)")
+    p.add_argument("--look", metavar="LOOK", help="calm, cinematic or display: the transitions of a photo film (film); gallery, table, film or postcards (clip)")
+    p.add_argument("--photos", nargs="+", metavar="ID", help="the photos in viewing order (clip)")
+    p.add_argument("--caption", action="append", metavar="ID=WORDS", help="words under a photo; '大树 // The big tree' is two lines (clip)")
+    p.add_argument("--place", metavar="WORDS", help="the place written on the postcards (clip)")
+    p.add_argument("--no-date", action="store_true", help="leave the day the photos were taken off the picture (clip)")
+    p.add_argument("--backdrop", metavar="ID@SECONDS", help="moving footage behind the photos, from this moment (clip)")
+    p.add_argument("--stills", action="store_true", help="only a sheet of still pictures, of every look when --look is left out (clip)")
+    p.add_argument("--page", metavar="FILE", help="draw this HTML page instead; it needs window.seek(seconds) (clip)")
+    p.add_argument("--clip", metavar="FILE", help="take in a finished video from another tool (clip)")
     p.add_argument("--pace", choices=["calm", "normal", "quick"], default="normal", help="how long photos stay (film)")
-    p.add_argument("--length", type=float, metavar="SECONDS", help="wanted length of the whole film (film)")
+    p.add_argument("--length", type=float, metavar="SECONDS", help="wanted length of the whole film (film) or of the clip (clip)")
     p.add_argument("--shape", choices=["landscape", "portrait", "square"], help="shape of the screen; the default follows the photos (film)")
     p.add_argument("--loop", action="store_true", help="the last picture turns into the first (film)")
     p.add_argument("--captions", action="store_true", help="show the photos' own descriptions (film)")
     p.add_argument("--replace", action="store_true", help="write a new film draft over the old one (film)")
     p.add_argument("--item", help="item id")
-    p.add_argument("--treatment", help="slideshow, snapshot or full-screen (set)")
+    p.add_argument("--treatment", help="slideshow, snapshot, full-screen or collage (set)")
+    p.add_argument("--layout", help="columns, cards, wall, strip or magazine, for a collage (set)")
     p.add_argument("--move", help="none, push-in, push-out, pan-left, pan-right, pan-up or pan-down (set)")
     p.add_argument("--focus", metavar="X,Y", help="the subject, as shares of the upright photo from its top left, or 'none' (set)")
 

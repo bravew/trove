@@ -1039,13 +1039,13 @@ def download_youtube(item: dict, section: Optional[tuple[Fraction, Fraction]], s
     """One video, or one section of it.  Returns the file and the licence seen now."""
     arguments = [
         "--no-playlist", "--sleep-interval", str(int(PAUSE_SECONDS)), "--max-filesize", str(MAX_BYTES),
-        "--no-simulate", "--dump-json", "--no-mtime", "-S", "res:2160,vcodec:h264", "-f", "bv*/b",
+        "--no-simulate", "--dump-json", "--no-mtime", "-S", "res:2160,vcodec:h264,proto:m3u8", "-f", "bv*/b",
         "-P", str(staging), "-o", "clip.%(ext)s",
     ]
     if section:
         arguments += ["--download-sections", f"*{float(section[0]):.3f}-{float(section[1]):.3f}"]
     result = _yt_dlp([*arguments, "--", item["link"]], timeout=3600.0)
-    files = [p for p in staging.iterdir() if p.is_file()]
+    files = [p for p in staging.iterdir() if p.is_file() and not p.name.startswith("._")]
     videos = [p for p in files if metadata.kind_for_suffix(p.suffix) == "video"]
     if result.returncode != 0 or any(p.suffix in (".part", ".ytdl") for p in files) or len(videos) != 1:
         why = _yt_problem(result) if result.returncode != 0 else "no single complete video file was written"

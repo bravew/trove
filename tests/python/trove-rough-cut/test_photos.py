@@ -290,16 +290,34 @@ def test_likeness_needs_the_same_picture(tmp_path, footage):
     assert photos.likeness(seen["a"], seen["b"]) > 0.92 > 0.5 > photos.likeness(seen["a"], seen["other"])
 
 
-def test_offers_a_snapshot_during_a_clip_and_a_slideshow_for_a_moment(tmp_path, footage):
+def test_offers_a_snapshot_during_a_clip_and_a_shared_picture_for_upright_photos(tmp_path, footage):
     job, _, _ = make_job(tmp_path, footage, [walk()])
     offers = plan(job)["offers"]
     snapshot = next(o for o in offers if o["treatment"] == "snapshot")
     assert snapshot["photo"] == "wide" and snapshot["during"] == "walk" and snapshot["over_shot"] == "s001"
     assert snapshot["spec"]["offset"] == "2.0" and snapshot["spec"]["over"] is True
-    show = next(o for o in offers if o["treatment"] == "slideshow")
+    shared = next(o for o in offers if o["treatment"] == "collage")
     # The blurred spare of the burst is left out of the offer.
-    assert [s["media"] for s in show["specs"]] == ["turned", "tall", "a", "other"]
-    assert [s["move"] for s in show["specs"]][:2] == ["push-in", "push-out"]
+    assert shared["photos"] == ["turned", "tall", "a", "other"]
+    assert shared["spec"]["panels"] == ["tall", "a", "other"] and shared["spec"]["length"] == "8"
+
+
+def test_an_upright_film_or_wide_photos_get_a_slideshow():
+    entries = [e for e in media_doc()["files"] if e["id"] in ("turned", "tall", "a", "other")]
+    sizes = {e["id"]: {"size": e["size"]} for e in entries}
+    upright = photos.suggest(entries, sizes, [], [], {"size": [1080, 1920]})
+    assert [o["treatment"] for o in upright] == ["slideshow", "clip"]
+    wide = photos.suggest(entries, {i: {"size": [640, 480]} for i in sizes}, [], [], None)
+    assert [s["media"] for s in wide[0]["specs"]] == ["turned", "tall", "a", "other"]
+    assert [s["move"] for s in wide[0]["specs"]][:2] == ["push-in", "push-out"]
+    assert [s.get("transition") for s in wide[0]["specs"]] == [None, "slide-left 0.6", "zoom 0.6", "slide-left 0.6"]
+
+
+@pytest.mark.parametrize("count,sizes", [(2, [2]), (4, [4]), (5, [3, 2]), (9, [3, 3, 3]), (10, [4, 3, 3])])
+def test_many_photos_are_shared_out_evenly_and_in_order(count, sizes):
+    parts = photos._shares([{"id": str(n)} for n in range(count)])
+    assert [len(part) for part in parts] == sizes
+    assert [e["id"] for part in parts for e in part] == [str(n) for n in range(count)]
 
 
 # ── baked clips and exports ──────────────────────────────────────────────────

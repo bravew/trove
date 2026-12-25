@@ -22,7 +22,8 @@ from .common import (
     round_frames,
     snap_to_frame,
 )
-from .timeline import GAIN_DB, PHOTO_MOVES, PHOTO_TREATMENTS, TITLE_STYLES, all_ids, main_track, media_index, new_id
+from .formats import upright_size
+from .timeline import COLLAGE_LAYOUTS, GAIN_DB, MAX_PANELS, PHOTO_MOVES, PHOTO_TREATMENTS, TITLE_STYLES, all_ids, main_track, media_index, new_id
 from .transitions import STYLES
 
 PREFIX = {"clip": "s", "photo": "p", "broll": "b", "map": "x", "title": "t"}
@@ -113,6 +114,18 @@ def fit_source(item: dict, entry: Optional[dict], rate: Fraction) -> None:
         item["frames"] = floor_frames(duration - start, rate)
 
 
+def _collage_layout(shown: list[dict]) -> str:
+    """The layout that suits the photos' shapes, when none is named."""
+    wide = sum(width > height for width, height in map(upright_size, shown))
+    if len(shown) == 2:
+        return "cards"
+    if wide == len(shown):
+        return "wall"
+    if wide:  # mixed shapes: show each one whole
+        return "magazine" if len(shown) - wide == 1 else "strip"
+    return "columns" if len(shown) <= 4 else "strip"
+
+
 def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> dict:
     """Build one timeline item from typed values.  ``at`` is set by :func:`relay`."""
     rate = parse_rate(timeline["rate"])
@@ -129,6 +142,11 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["media"] = entry["id"]
     length = typed_seconds(spec["length"], rate) if spec.get("length") not in (None, "") else None
     out = spec.get("out") if spec.get("out") not in (None, "") else None
+    made = (entry or {}).get("photo_clip")
+    if made and out is None and length is None and spec.get("in") in (None, ""):
+        # The spare picture at both ends is there for transitions only.
+        spec = {**spec, "in": str(float(parse_fraction(made["use"][0])))}
+        length = parse_fraction(made["use"][1]) - parse_fraction(made["use"][0])
     if kind in ("photo", "title"):
         item["frames"] = round_frames(length if length is not None else DEFAULT_STILL_S, rate)
     else:
@@ -159,11 +177,25 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
             raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
         if spec.get("focus") is not None:
             item["focus"] = list(spec["focus"])
+        if item["treatment"] == "collage":
+            if not spec.get("panels"):
+                raise ValueError("a collage needs 'panels': the photos beside the first one")
+            item["panels"] = [find_media(media_doc, name)["id"] for name in spec["panels"]]
+            shown = [entry, *(find_media(media_doc, media_id) for media_id in item["panels"])]
+            if any(panel["kind"] != "photo" for panel in shown):
+                raise ValueError("a collage holds photos only")
+            item["layout"] = spec.get("layout") or _collage_layout(shown)
+            if item["layout"] not in COLLAGE_LAYOUTS or len(item["panels"]) > MAX_PANELS:
+                raise ValueError(f"a collage is {' or '.join(COLLAGE_LAYOUTS)} with up to {MAX_PANELS + 1} photos")
     if entry is not None and entry.get("has_audio") and not spec.get("over"):
         if spec.get("gain") not in (None, "", 0):
             item["gain"] = shot_gain(spec["gain"])
         if spec.get("mute"):
             item["mute"] = True
+        if spec.get("sound"):
+            if spec["sound"] not in ("lead", "under"):
+                raise ValueError("a shot's sound is lead or under; leave it out to let the words decide")
+            item["sound"] = spec["sound"]
     transition = parse_transition(spec.get("transition"), rate)
     if transition:
         item["transition"] = transition

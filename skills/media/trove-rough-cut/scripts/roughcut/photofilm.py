@@ -159,6 +159,8 @@ def _move(entry: dict, measured: dict, turn: int, style: Optional[str]) -> str:
 
 def plan(job: Job, *, look: str, pace: str, length: Optional[float], loop: bool, captions: bool, shape: Optional[str], replace: bool, best_of_burst: bool = False) -> dict:
     """Write ``film-draft.json`` for all photos of the job."""
+    if look not in LOOKS:
+        raise RoughCutError(f"--look {look}: a photo film is {', '.join(LOOKS)}")
     if length is not None and (not isfinite(length) or length <= 0):
         raise RoughCutError("give a positive length in seconds")
     path = job.directory / DRAFT

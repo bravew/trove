@@ -181,7 +181,8 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
         "Programme": format_timecode(item["at"], rate),
         "Length": f"{float(length):.1f} s",
         "What": what,
-        "Source": names.get(item.get("media"), "Title" if item["type"] == "title" else item.get("media", "")),
+        "Source": " + ".join(names.get(m, m) for m in (item["media"], *item.get("panels", [])))
+        if item.get("media") else "Title",
         "In": "",
         "Out": "",
         "Transition": "",
@@ -215,9 +216,18 @@ def _rows(timeline: dict) -> list[tuple[Optional[str], dict, Optional[dict]]]:
     return rows
 
 
+def sound_text(item: dict) -> str:
+    """``off``, or who leads and by how much the volume is changed."""
+    if item.get("mute"):
+        return "off"
+    role = {"lead": "leads", "under": "under the music"}.get(item.get("sound") or "")
+    level = f"{item['gain']:+g} dB" if item.get("gain") else ""
+    return " ".join(filter(None, (role, level))) or "+0 dB"
+
+
 def _sound_line(shots: list[dict]) -> str:
     """Shots whose own sound is changed, for reading only; the shot command sets them."""
-    parts = [f"{i['id']} {'off' if i.get('mute') else format(i['gain'], '+g') + ' dB'}" for i in shots if i.get("mute") or i.get("gain")]
+    parts = [f"{i['id']} {sound_text(i)}" for i in shots if i.get("mute") or i.get("gain") or i.get("sound")]
     return "Sound: " + ", ".join(parts) if parts else ""
 
 
@@ -667,6 +677,9 @@ def _new_spec(row: dict) -> dict:
     what = row["What"]
     over = re.match(r"over\b(?:\s+(?!from\b)\S+)?(?:\s+from\s+([\d.:]+)\s*s?)?\s*:?\s*(.*)$", what, re.IGNORECASE)
     title = re.fullmatch(r"title", row["Source"], re.IGNORECASE)
+    # "a.jpg + b.jpg" is one picture of several photos.
+    sources = [name.strip() for name in row["Source"].split(" + ")]
+    several = {"media": sources[0], "panels": sources[1:], "treatment": "collage"} if len(sources) > 1 else {}
     return {
         "type": "title" if title else None, "media": None if title else row["Source"],
         "in": row["In"], "out": row["Out"], "length": row["Length"],
@@ -674,6 +687,7 @@ def _new_spec(row: dict) -> dict:
         "transition": row["Transition"], "notes": row["Notes"],
         # The user typed this row, so it needs no further approval.
         "status": "approved", "locked": _KEEP.get(row["Keep"].lower()) == "locked",
+        **several,
     }
 
 
@@ -1061,6 +1075,8 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
             problems.append(f"loop: {exc}")
     if draft.get("uneven_rates"):
         timeline["features"]["uneven_rates"] = draft["uneven_rates"]
+    if draft.get("title_font"):
+        timeline["features"]["title_font"] = dict(draft["title_font"])
     timeline["assumptions"] = list(draft.get("assumptions", []))
     moving = any(entry["kind"] == "video" and not spec.get("over") for spec, entry in chosen)
     timeline["reasons"] = format_reasons(draft, moving, previous)
@@ -1312,16 +1328,41 @@ def run_shot_command(args: argparse.Namespace) -> dict:
                 item.pop("gain", None)
                 if gain:
                     item["gain"] = gain
-                if args.sound == "off":
-                    item["mute"] = True
-                elif args.sound == "on":
+                if args.sound is not None:
                     item.pop("mute", None)
-                changes.append(f"{item_id}: sound {'off' if item.get('mute') else format(gain, '+g') + ' dB'}")
+                    item.pop("sound", None)
+                    if args.sound == "off":
+                        item["mute"] = True
+                    elif args.sound != "on":
+                        item["sound"] = args.sound
+                changes.append(f"{item_id}: sound {sound_text(item)}")
         except ValueError as exc:
             raise RoughCutError(f"{item_id}: {exc}") from exc
     timeline["requests"] = waiting.requests if waiting else timeline.get("requests", [])
     commit(job, timeline, media_doc, places)
     return {"command": "shot", "ok": True, "revision": timeline["revision"], "changes": changes}
+
+
+def _set_fonts(job: Job, args: argparse.Namespace) -> dict:
+    """Choose the title fonts of an existing cut, or go back to the system's."""
+    from .picture import title_font
+
+    if not args.draft:
+        raise RoughCutError("fonts needs --from FILE with the title_font settings, or --from off")
+    chosen = None if args.draft == "off" else read_json(Path(args.draft))
+    if chosen is not None and not (isinstance(chosen, dict) and chosen):
+        raise RoughCutError("the fonts file holds one JSON object: cjk, latin, latin_weight, latin_scale, accent")
+    waiting = require_applied(job)
+    media_doc, places = load_media(job.media_file), _load_places(job)
+    timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+    timeline.setdefault("features", {}).pop("title_font", None)
+    if chosen:
+        timeline["features"]["title_font"] = chosen
+        title_font(job, timeline["features"])  # a missing file stops here, before anything is written
+    timeline["requests"] = waiting.requests if waiting else timeline.get("requests", [])
+    commit(job, timeline, media_doc, places)
+    change = "title fonts set" if chosen else "title fonts back to the system's"
+    return {"command": "storyboard", "action": "fonts", "ok": True, "revision": timeline["revision"], "changes": [change]}
 
 
 def run_storyboard_command(args: argparse.Namespace) -> dict:
@@ -1332,6 +1373,8 @@ def run_storyboard_command(args: argparse.Namespace) -> dict:
         raise RoughCutError("there is no storyboard.md yet; run 'storyboard build'")
     if args.action in ("apply", "check"):
         return _apply(job, args, write=args.action == "apply")
+    if args.action == "fonts":
+        return _set_fonts(job, args)
     if not args.item_id:
         raise RoughCutError("restore needs --id, for example --id r031")
     waiting = require_applied(job)
