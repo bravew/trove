@@ -274,6 +274,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.25.1] - 2026-12-25
+
+### What's Changed
+* feat(media): plan rough-cut music around camera sound and animate photos by @bravew in https://github.com/bravew/trove/pull/148
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.25...v2026.12.25.1
+
 ## [2026.12.25] - 2026-12-25
 
 ### What's Changed

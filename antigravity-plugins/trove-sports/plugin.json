@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-sports",
-  "version": "2026.12.25",
+  "version": "2026.12.25.1",
   "description": "Sports video: TV-style game broadcasts with live-show hosts, replays and scoreboards, plus evidence-based play breakdowns",
   "logo": "assets/logo.svg"
 }
