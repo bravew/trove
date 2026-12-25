@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-media",
-  "version": "2026.12.24",
+  "version": "2026.12.25",
   "description": "Media skills: video and audio editing, transcoding, delivery checks, and production workflows",
   "logo": "assets/logo.svg"
 }

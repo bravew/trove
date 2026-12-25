@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "trove-security",
-  "version": "2026.12.24",
+  "version": "2026.12.25",
   "description": "Security review and vulnerability scanning",
   "logo": "assets/logo.svg"
 }

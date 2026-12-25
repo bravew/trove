@@ -274,6 +274,15 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.25] - 2026-12-25
+
+### What's Changed
+* feat(media): add trove-rough-cut for travel and multi-camera rough cuts by @bravew in https://github.com/bravew/trove/pull/146
+* fix(ci): install media test dependencies before release tests by @bravew in https://github.com/bravew/trove/pull/147
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.24...v2026.12.25
+
 ## [2026.12.24] - 2026-12-24
 
 ### What's Changed
