@@ -57,6 +57,9 @@ characters. Then ask the user which engine to use. Do not pick silently.
    video is commercial before using it.
 3. **Offline** (`--offline` / `--engine offline`): built-in Canvas2D globe and relief. For air-gapped
    machines and tests.
+4. **Cartoon** (`--style cartoon`): an illustrated map with trees, clouds, bouncing pins and a small
+   drawing at each stop. It is drawn on this machine, never uses a key, and suits family and comic
+   films. It is not to scale. `--engine google` or `maplibre` with it is an error.
 
 If they choose Google and no key is configured:
 
@@ -129,6 +132,12 @@ script for bilingual labels.
   airline logo, `flights[]`, total distance, and trip duration; fields are in
   `references/languages-hud.md`).
 
+- **Cartoon map:** give each stop a `landmark`: `city`, `house`, `gate`, `pagoda`, `museum`,
+  `tower`, `bridge`, `station`, `airport`, `food`, `tea`, `shopping`, `panda`, `mountain`,
+  `beach`, `park` or `lights`. Every stop needs `lat` and `lng`. Draw a river people would
+  look for with `"cartoon": { "rivers": [{ "points": [[lat, lng], ...] }] }`, and start and end
+  it outside the picture so it does not stop in a field.
+
 ```json
 {
   "title": "San Francisco to Kyoto",
@@ -161,16 +170,21 @@ Read the reference that matches what you are changing:
 ## Stage 2: resolve the route
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT"
+node "${CLAUDE_SKILL_DIR}/scripts/route.mjs" --trip "$PROJECT/trip.json" --out "$PROJECT" --engine maplibre
 ```
+
+Compare a rail line with the stations the traveller names. When the router chose
+another line, add towns on the right one as `"waypoints": [{"lat":…,"lng":…}]` on
+that leg and run it again.
 
 This writes `route.json` and `index.html`. The engine is not stored in
 `route.json`: pass the Gate 1 choice as `--engine google|maplibre|offline` to
-`preview.mjs`, `qa.mjs`, and `render.mjs` every time (`route.mjs` takes
-`--offline` only). Without `--engine`, a configured Google key wins.
+`route.mjs`, `preview.mjs`, `qa.mjs`, and `render.mjs` every time. `route.mjs` looks
+up roads and railways, so with `--engine maplibre` or `offline` it never contacts
+Google, even when a key is saved. Without `--engine`, a configured Google key wins.
 Other flags: `--view auto|globe|terrain`,
-`--style 3d-terrain|classic-terrain|satellite|dark`,
-`--theme cinematic-dark|editorial-light|minimal-pill`, `--no-hud`,
+`--style 3d-terrain|classic-terrain|satellite|dark|cartoon`,
+`--theme cinematic-dark|editorial-light|minimal-pill|cartoon`, `--no-hud`,
 `--bilingual`, `--units auto|metric|imperial`, `--lang`, `--region`.
 
 Optional: `node "${CLAUDE_SKILL_DIR}/scripts/preview.mjs" --dir "$PROJECT"` opens an

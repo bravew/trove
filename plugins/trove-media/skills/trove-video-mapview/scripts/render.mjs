@@ -338,7 +338,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark] [--theme cinematic-dark|editorial-light|minimal-pill] [--no-hud] [--offline] [--audio <file> | --no-audio]  (SFX track is built and muxed by default)'
+      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--theme cinematic-dark|editorial-light|minimal-pill|cartoon] [--no-hud] [--offline] [--audio <file> | --no-audio]  (SFX track is built and muxed by default)'
     );
     process.exit(1);
   }

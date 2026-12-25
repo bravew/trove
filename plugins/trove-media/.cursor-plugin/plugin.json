@@ -15,6 +15,7 @@
     "./.agents/skills/trove-voice-dub",
     "./.agents/skills/trove-food-video",
     "./.agents/skills/trove-layer-behind-subject",
+    "./.agents/skills/trove-rough-cut",
     "./.agents/skills/trove-cinetic-studio"
   ],
   "logo": "assets/logo.svg"

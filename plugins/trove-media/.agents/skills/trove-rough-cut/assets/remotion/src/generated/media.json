@@ -1,0 +1,10 @@
+{
+  "rate": "30000/1001",
+  "size": [1920, 1080],
+  "frame": [1920, 1080],
+  "colour": null,
+  "videos": {},
+  "photos": {},
+  "baked": {},
+  "sound": {"file": "audio/mix.wav", "signature": []}
+}

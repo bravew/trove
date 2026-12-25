@@ -107,6 +107,7 @@ function buildPreviewHtml(route, { offline, engine, style, theme, hud }) {
         <option value="cinematic-dark" ${initialTheme === 'cinematic-dark' ? 'selected' : ''}>cinematic-dark</option>
         <option value="editorial-light" ${initialTheme === 'editorial-light' ? 'selected' : ''}>editorial-light</option>
         <option value="minimal-pill" ${initialTheme === 'minimal-pill' ? 'selected' : ''}>minimal-pill</option>
+        <option value="cartoon" ${initialTheme === 'cartoon' ? 'selected' : ''}>cartoon</option>
       </select>
       <span class="mono" id="engineLabel">${fmt.outputWidth}x${fmt.outputHeight} (${fmt.aspect})</span>
       <span class="mono">←/→ ±1s · ,/. 1 frame · 1-9 jump leg</span>

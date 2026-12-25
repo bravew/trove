@@ -26,9 +26,12 @@ changed the cut defaults; the Trove front states both requirements.
 **Trove redistributes upstream code, not only adapted prose.** The selection
 carries upstream's `scripts/` Python engine (42 tools plus shared modules),
 `references/`, and `templates/`, byte-for-byte apart from four recorded
-`replace-literal` transforms. `references/LICENSE.md` carries the upstream MIT
-notice, and `THIRD_PARTY.md` and `upstream.yaml` record the pinned revision, so
-the notice obligation travels with every host bundle.
+`replace-literal` transforms and `upstream-patches/trove-ffmpeg/local.patch`.
+The patch adds opt-in 10-bit HEVC and ProRes output to `color.py` for LUTs,
+HDR-to-SDR conversion, and primary correction. `references/LICENSE.md`
+carries the upstream MIT notice, and `THIRD_PARTY.md` and `upstream.yaml`
+record the pinned revision, so the notice obligation travels with every host
+bundle.
 
 Upstream's own `SKILL.md` exceeds the Trove body budget, so it is byte-synced to
 `references/runtime-spec.md` and a Trove-authored `SKILL.md.tmpl` front (kept
@@ -299,6 +302,38 @@ none of it. Versions are the pinned ones in `scripts/requirements.txt`,
   with PyTorch (BSD-3-Clause).
 
 Package licenses do not grant rights to the user's footage, fonts or media.
+
+## Rough cut packages
+
+`trove-rough-cut` bundles no third-party code, model or data. On first use
+`uv` installs the packages in its lock file on the user's machine:
+
+- OpenTimelineIO 0.18.1 and `otio-fcp-adapter` 1.0.0 (Apache-2.0). They write
+  the `.otio` and Premiere XML exports.
+- `pillow-heif` (BSD-3-Clause in source). Its ready-made packages also contain
+  libheif and libde265 (LGPL-3.0) and x265 (GPL-2.0), so those packages are
+  under GPL-2.0 as a whole. Trove does not redistribute them.
+- `pysilero-vad` 3.4.1 with its Silero voice detection model (MIT). It is not
+  installed on Intel Macs or on Windows for ARM.
+- NumPy (BSD-3-Clause and others) and Pillow (MIT-CMU).
+
+Place names come from the [GeoNames](https://www.geonames.org) `cities500`
+file (CC BY 4.0). It is downloaded once to a cache folder, and GeoNames is
+credited in `credits.md` when a name from it is used.
+
+FFmpeg and the optional yt-dlp (Unlicense) are the user's own installations.
+
+Package licenses do not grant rights to the user's footage, music, stock clips
+or map imagery.
+
+The optional Remotion project installs its own dependencies. See the
+[Remotion License](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md)
+before rendering. Individuals, nonprofits and for-profit teams of up to three
+people can use the free terms. Larger companies need a Company License beyond
+evaluation. The template uses React and React DOM 19.2.3 under MIT and
+TypeScript 5.9.3 under Apache-2.0. Dependencies include Mediabunny under
+MPL-2.0 and caniuse-lite under CC BY 4.0. Remotion can download a headless
+Chromium browser. None of these packages are vendored in Trove.
 
 ## Gemini DemoLab
 

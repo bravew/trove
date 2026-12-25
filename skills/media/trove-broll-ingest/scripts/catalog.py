@@ -23,7 +23,9 @@ def main():
     parser.add_argument("--end", type=float, required=True)
     parser.add_argument("--category", required=True)
     parser.add_argument("--description", required=True)
-    parser.add_argument("--transfer", required=True, choices=["rec709", "slog3", "other"])
+    parser.add_argument("--transfer", required=True, choices=["rec709", "slog3", "log", "other"],
+                        help="the assessed transfer of the raw, which can differ from its stream tag")
+    parser.add_argument("--transfer-tag", help="the raw's probed transfer tag, if known (e.g. bt709)")
     parser.add_argument("--tags", default="", help="comma-separated")
     parser.add_argument("--lut", default=None)
     parser.add_argument("--stabilized", action="store_true")
@@ -65,6 +67,8 @@ def main():
         "transfer": args.transfer,
         "stabilized": args.stabilized,
     }
+    if args.transfer_tag:
+        entry["transfer_tag"] = args.transfer_tag
     if args.lut:
         entry["lut"] = args.lut
     if args.rating:

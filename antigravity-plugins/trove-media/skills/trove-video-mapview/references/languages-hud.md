@@ -11,7 +11,8 @@
 - **`cinematic-dark` *(default)*:** Deep glassmorphic slate cards (`rgba(9,15,29,0.78)`), cyan/rose progress gradient.
 - **`editorial-light`:** Crisp light frosted cards (`rgba(248,250,252,0.90)`) with dark slate typography.
 - **`minimal-pill`:** Compact rounded title and progress pills with subtitle hidden.
-- **`--no-hud` (`hud: false`):** Hides `.hud-overlay` completely for clean map-only 4K editor plates.
+- **`cartoon`:** Cream title card with a thick brown border. The default with `--style cartoon`; the mode pill and progress card are hidden.
+- **`--no-hud` (`hud: false`):** Hides `.hud-overlay` completely for clean map-only 4K editor plates. The stop names and distances on the map are drawn larger, because nothing else names the places. This applies to the MapLibre engine.
 
 ## 4. Outro Summary & Airport FIDS Split-Flap Dashboard (`outroSummary`)
 Configure `trip.outroSummary` to reveal a summary overlay during the ending overview hold. It renders independently of `--no-hud` so clean-feed map animations can still conclude with a route summary or departure/arrival board:
