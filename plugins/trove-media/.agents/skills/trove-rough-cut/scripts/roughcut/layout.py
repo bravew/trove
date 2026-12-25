@@ -169,7 +169,7 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["transition"] = transition
     # Web b-roll and maps wait for the user's yes.  Their own footage does not.
     # Web b-roll stays proposed wherever it is placed, until the user keeps it.
-    from_web = entry is not None and (entry.get("broll") or {}).get("source") in ("pexels", "pixabay", "youtube")
+    from_web = entry is not None and (entry.get("broll") or {}).get("source") in ("pexels", "pixabay", "commons", "youtube")
     item["status"] = spec.get("status") or ("proposed" if kind in ("broll", "map") or from_web else "approved")
     if spec.get("locked"):
         item["locked"] = True

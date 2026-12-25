@@ -161,6 +161,12 @@ def timecode_rate(measured: Fraction, video: Fraction) -> Fraction:
     return video if nominal_fps(measured) == nominal_fps(video) else measured
 
 
+def clock_text(seconds: Fraction) -> str:
+    whole = int(seconds + Fraction(1, 2))
+    hours, rest = divmod(whole, 3600)
+    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
+
+
 def frames_to_seconds(frames: int, rate: Fraction) -> Fraction:
     return Fraction(frames) / rate
 

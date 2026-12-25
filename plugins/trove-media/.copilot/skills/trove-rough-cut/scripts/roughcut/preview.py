@@ -16,7 +16,7 @@ import numpy as np
 
 from . import decode, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
-from .formats import Delivery, Space, film_format, rate_report
+from .formats import Delivery, Space, film_format, format_summary, rate_report
 from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, without_texts
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
@@ -346,6 +346,7 @@ def run_preview_command(args) -> dict:
         notes.append(f"shown but not approved yet: {', '.join(proposed)}")
     report = {
         "command": "preview", "ok": True, "output": out.name, "revision": timeline.get("revision", 0),
+        "film": format_summary(timeline, media),
         "frames": result["frames"], "seconds": round(float(frames_to_seconds(last - first, rate)), 3), "size": list(size),
         "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
         "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
@@ -377,6 +378,6 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         path.unlink(missing_ok=True)
     return {
         "command": "export", "target": "mp4", "revision": report["revision"], "frames": result["frames"], "size": list(size),
-        "format": film.summary(), "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
+        "film": format_summary(timeline, media), "format": film.summary(), "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
         "lost": len(lost), "notes": [entry["detail"] for entry in lost],
     }

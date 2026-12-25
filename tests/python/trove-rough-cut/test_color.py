@@ -558,6 +558,19 @@ def test_maps_titles_and_logos_stay_ungraded_unless_asked(job, built):
     assert grader.spec(items["t001"], None) is None
 
 
+def test_a_deleted_map_that_is_only_left_out_does_not_stop_the_plan(job):
+    media = read_json(job.media_file)
+    media["files"].append({**next(e for e in media["files"] if e["id"] == "m_map"),
+                           "id": "m_old_map", "path": "old map.mp4", "origin": "map"})
+    write_json(job.media_file, media)
+    document = timeline(job)
+    document.setdefault("rejected", []).append(
+        {"id": "x009", "media": "m_old_map", "in": "0/1", "out": "1/1", "reason": "The map clip was made before its pin changed"})
+    write_json(job.timeline_file, document)
+    run_color(job, "plan")
+    assert all("m_old_map" not in group["media"] for group in color_doc(job)["groups"])
+
+
 # ── approval sheet ───────────────────────────────────────────────────────────
 
 def test_approval_sheet_reports_the_four_steps_and_checks(job, built):

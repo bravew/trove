@@ -18,15 +18,18 @@ map all the same, with the places you confirmed from signs and speech:
 
 > The film goes from the harbour to the market town by train. Shall I show that
 > on a map?
-> A. Cartoon map (recommended here, the film is a family comedy): drawn on this
->    computer, with a small picture at each stop.
+> A. True map with 3D hills (recommended): the train follows the real railway.
+>    Free, no key. The stops go to open map services (OpenFreeMap, OSRM, BRouter).
 > B. Real Google Maps in 3D: sends the stops to Google, needs a key, and keeps
 >    Google's logo on screen.
-> C. Plain globe and relief, drawn on this computer.
-> D. No map.
+> C. Cartoon map: a drawing made on this computer, with a small picture at each
+>    stop. Places are not where they really are.
+> D. Plain globe and relief, drawn on this computer.
+> E. No map.
 
-Recommend the look that suits the story, name the legs, and say what each choice
-sends out. One map for each real change of place is enough.
+Recommend the true map when viewers should learn where the film went. Offer the
+cartoon as decoration, and say that it is not accurate. Name the legs, and say what
+each choice sends out. One map for each real change of place is enough.
 
 If the user says "just do it", map pins stay off: that shortcut never shows
 exact locations.
@@ -133,9 +136,33 @@ Travel modes:
   `pins set pXXX --airport LAT,LNG`. The flight starts and ends at those
   airports while the scene pin stays at the stop's own position.
 
+## The true map
+
+`--engine maplibre` draws OpenStreetMap data over real terrain. The car follows
+roads and the train follows the railway, both as 3D models with a camera that
+travels with them. It renders at 4K when the film is larger than 1080p.
+
+**Check the line.** The router picks the shortest railway, which may not be the
+one the train used. Compare it with stations seen in the footage. To correct it,
+add towns the train passed to `trip.json` and run the printed commands again. A
+later `map plan` keeps them:
+
+```json
+"legs": [{ "from": "p001", "to": "p002", "mode": "train",
+           "waypoints": [{ "lat": 45.61, "lng": -73.12 }] }]
+```
+
+The clip has no panel with the route and distance, because the film has its own
+titles. Set `"hud": true` in `trip.json` to show it.
+
+Waypoints are sent to the routing service like the stops, so never put a hidden
+place there. Put the map credits from `map credits` in the video description,
+because this map shows none on screen. For a Google map, see the
+`trove-video-mapview` skill; its key stays in the system keychain.
+
 ## The cartoon map
 
-`--style cartoon` draws an illustrated map with trees, clouds, name ribbons and
+`--style cartoon` draws a picture, not an accurate map. It has trees, clouds, name ribbons and
 bouncing pins. It uses no key and no network, and renders at 4K when the film is
 larger than 1080p. Set the drawing with `pins set p001 --landmark food`. The
 choices are city, house, gate, pagoda, museum, tower, bridge, station, airport,
@@ -149,7 +176,7 @@ A well-known river helps people find the place. Add it to `trip.json` after
 "cartoon": { "rivers": [{ "points": [[45.6, -73.9], [45.4, -73.6], [45.3, -73.2]] }] }
 ```
 
-Start and end the river outside the picture. The map is not to scale.
+Start and end the river outside the picture.
 
 ## Offline first; online needs a yes
 
@@ -169,7 +196,7 @@ CC BY-NC-SA 4.0: warn the user it is for non-commercial use only.
 and prints the renderer commands to run in order:
 
 ```sh
-node <trove-video-mapview>/scripts/route.mjs --trip .../trip.json --out ... --offline
+node <trove-video-mapview>/scripts/route.mjs --trip .../trip.json --out ... --offline   # or --engine maplibre
 node <trove-video-mapview>/scripts/render.mjs --dir ... --engine offline --res 1080p --out .../map.mp4
 node <trove-video-mapview>/scripts/qa.mjs --dir ... --video .../map.mp4 --engine offline --res 1080p --out .../qa
 ```

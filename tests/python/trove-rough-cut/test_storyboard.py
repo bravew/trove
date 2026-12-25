@@ -126,6 +126,21 @@ def test_an_unchanged_storyboard_changes_nothing(job):
     assert (job.timeline_file.read_bytes(), job.storyboard_file.read_bytes(), job.places_file.read_bytes()) == before
 
 
+def test_a_photo_from_the_web_waits_for_a_yes_like_other_b_roll(job):
+    media = json.loads(job.media_file.read_text())
+    entry = next(e for e in media["files"] if e["path"] == "skyline.jpg")
+    entry.update(path=str(job.directory / "broll" / "skyline.jpg"), broll={"source": "commons"})
+    job.media_file.write_text(json.dumps(media))
+    draft = job.directory / "draft.json"
+    draft.write_text(draft.read_text().replace('"skyline.jpg"', f'"{entry["id"]}"'))
+    run(job, "build", "--from", str(draft))
+    photo = next(i for t in timeline(job)["tracks"] for i in t["items"] if i["type"] == "photo")
+    assert photo["status"] == "proposed" and f"| {photo['id']} | proposed |" in row(job, photo["id"])
+    edit(job, photo["id"], Keep="yes")
+    assert f"{photo['id']} is approved" in run(job, "apply")["changes"]
+    assert item(job, photo["id"])["status"] == "approved"
+
+
 def test_a_formatter_that_realigns_the_table_makes_no_edit(job):
     text = job.storyboard_file.read_text()
     text = re.sub(r" \| ", "   |  ", text).replace("|---|", "| :--- |")

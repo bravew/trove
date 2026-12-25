@@ -15,11 +15,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from . import analysis, captures
 from .common import (
     NTSC_RATES,
+    clock_text,
     Job,
     RoughCutError,
     format_timecode,
@@ -34,7 +35,7 @@ from .common import (
     write_json,
 )
 from .photofilm import film_size
-from .formats import clip_rate, common_rate, rate_line, rate_report
+from .formats import clip_rate, common_rate, format_reasons, format_summary, largest_like, rate_line, rate_report, upright_size
 from .layout import (
     find_media,
     fit_source,
@@ -81,12 +82,6 @@ BEAT_TEXT = {"off": "off", "key-moments": "key moments", "full-rhythm": "full rh
 
 def _cell(text: Any) -> str:
     return " ".join(str(text if text is not None else "").split()).replace("|", "\\|")
-
-
-def _clock(seconds: Fraction) -> str:
-    whole = int(seconds + Fraction(1, 2))
-    hours, rest = divmod(whole, 3600)
-    return f"{hours}:{rest // 60:02d}:{rest % 60:02d}" if hours else f"{rest // 60}:{rest % 60:02d}"
 
 
 def _source_names(media_doc: dict) -> dict[str, str]:
@@ -204,7 +199,7 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
 
 
 def _is_question(item: dict) -> bool:
-    return item["type"] in ("broll", "map") and item.get("status") == "proposed"
+    return item.get("status") == "proposed"
 
 
 def _rows(timeline: dict) -> list[tuple[Optional[str], dict, Optional[dict]]]:
@@ -235,7 +230,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         f"# {_cell(timeline.get('title') or 'Rough cut')}",
         " · ".join([
             f"Revision {timeline['revision']}",
-            _clock(length),
+            clock_text(length),
             f"{NTSC_RATES.get(rate, f'{float(rate):g}')} fps",
             f"Beat match: {BEAT_TEXT[features.get('beat_match', 'off')]}",
             f"Map pins: {'on' if (places or {}).get('enabled') else 'off'}",
@@ -243,6 +238,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         ]),
         "",
     ]
+    lines += [_format_line(timeline, media_doc), ""]
     rates = rate_line(rate_report(timeline, media_doc))
     if rates:
         lines += [rates, ""]
@@ -301,7 +297,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         span = (
             f"{float(parse_fraction(entry['out']) - parse_fraction(entry['in'])):.1f} s"
             if kind in ("photo", "title")
-            else f"{_clock(parse_fraction(entry['in']))} to {_clock(parse_fraction(entry['out']))}"
+            else f"{clock_text(parse_fraction(entry['in']))} to {clock_text(parse_fraction(entry['out']))}"
         )
         lines.append(f"| {entry.get('id', '')} | {_cell(source)} | {span} | {_cell(entry['reason'])} |")
     return "\n".join(lines) + "\n"
@@ -969,7 +965,7 @@ def _apply(job: Job, args: argparse.Namespace, write: bool) -> dict:
     result["requests"] = {str(n): r for n, r in enumerate(waiting, 1)}
     validate_timeline(timeline, media=media_doc, places=outcome["places"])
     rate = parse_rate(timeline["rate"])
-    result["length"] = _clock(frames_to_seconds(timeline_length_frames(timeline), rate))
+    result["length"] = clock_text(frames_to_seconds(timeline_length_frames(timeline), rate))
     if write and (diff.edits or moved or done):
         commit(job, timeline, media_doc, outcome["places"])
         result["revision"] = timeline["revision"]
@@ -993,8 +989,8 @@ def _seconds_used(spec: dict, entry: dict) -> float:
     return float(parse_fraction(entry["duration"]))
 
 
-def _default_format(shots: list[tuple[dict, dict]]) -> tuple[str, list[int]]:
-    """The rate and size that most of the cut already has, by time on screen."""
+def _default_format(shots: list[tuple[dict, dict]], footage: Iterable[dict] = ()) -> tuple[str, list[int]]:
+    """The rate and shape that most of the cut has, at the highest resolution in the footage."""
     rates: Counter = Counter()
     sizes: Counter = Counter()
     for spec, entry in shots:
@@ -1002,9 +998,7 @@ def _default_format(shots: list[tuple[dict, dict]]) -> tuple[str, list[int]]:
             continue
         seconds = _seconds_used(spec, entry)
         rates[clip_rate(entry)] += seconds
-        width, height = entry.get("size") or (0, 0)
-        if abs(int(entry.get("rotation") or 0) + int(entry.get("rotate_fix") or 0)) % 180 == 90:
-            width, height = height, width
+        width, height = upright_size(entry)
         if width and height and not width % 2 and not height % 2:
             sizes[(width, height)] += seconds
     photos = []
@@ -1014,7 +1008,17 @@ def _default_format(shots: list[tuple[dict, dict]]) -> tuple[str, list[int]]:
                 w, h = entry["size"]
                 turn = int(entry.get("rotation") or 0) + int(entry.get("rotate_fix") or 0)
                 photos.append((h, w) if turn % 180 else (w, h))
-    return frac_str(common_rate(rates)), list(sizes.most_common(1)[0][0]) if sizes else film_size(photos)[0]
+    if not sizes:
+        return frac_str(common_rate(rates)), film_size(photos)[0]
+    everything = [*(entry for _, entry in shots), *footage]
+    return frac_str(common_rate(rates)), list(largest_like(sizes.most_common(1)[0][0], everything))
+
+
+def _format_line(timeline: dict, media_doc: dict) -> str:
+    says = format_summary(timeline, media_doc)
+    extra = f" {says['enlarged']}." if says.get("enlarged") else ""
+    return (f"Finished film: {says['size']} ({_cell(says['size_reason'])}), {says['length']} long "
+            f"({_cell(says['length_reason'])}).{extra}")
 
 
 def set_loop(timeline: dict, wanted: Any) -> None:
@@ -1041,7 +1045,7 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
                     chosen.append((spec, find_media(media_doc, spec["media"])))
             except ValueError as exc:
                 problems.append(str(exc))
-    rate, size = _default_format(chosen)
+    rate, size = _default_format(chosen, media_doc.get("files", []))
     timeline = empty_timeline(draft.get("rate", rate), draft.get("size", size), title=draft.get("title"))
     if previous:
         timeline["revision"] = previous["revision"]
@@ -1058,6 +1062,8 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
     if draft.get("uneven_rates"):
         timeline["features"]["uneven_rates"] = draft["uneven_rates"]
     timeline["assumptions"] = list(draft.get("assumptions", []))
+    moving = any(entry["kind"] == "video" and not spec.get("over") for spec, entry in chosen)
+    timeline["reasons"] = format_reasons(draft, moving, previous)
     used: set[str] = set()
     wanted = {str(spec["id"]) for scene in draft["scenes"] for spec in scene.get("items", []) if spec.get("id")}
     used |= wanted
@@ -1213,9 +1219,12 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
     return {
         "command": "storyboard", "action": "build", "ok": True, "revision": timeline["revision"],
         "storyboard": "storyboard.md", "scenes": len(timeline["scenes"]), "shots": len(main_track(timeline)["items"]),
-        "length": _clock(frames_to_seconds(timeline_length_frames(timeline), rate)),
+        "length": clock_text(frames_to_seconds(timeline_length_frames(timeline), rate)),
         "unreviewed": pending, "broll_ideas": len(timeline.get("broll_ideas", [])),
-        "notes": footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else [])
+        "film": format_summary(timeline, media_doc),
+        "notes": ([] if (timeline.get("reasons") or {}).get("length") else [
+            "Say why the film has this length: put 'length_reason' in the draft, so the user can judge it at the review."])
+        + footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else [])
         + [f"Still open, ask the user: {point}" for point in analysis.open_points(review)],
         "rates": rate_report(timeline, media_doc),
     }

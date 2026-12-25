@@ -6,6 +6,8 @@ have no GPS. Signs and speech confirm a fishing port, a mountain town and the
 train between them. The flat where they slept is seen from outside. The approved
 song lasts two and a half minutes.
 
+The film never shows the port's famous lighthouse, which the family did not visit.
+
 Show the questions you would ask, with their options, and the commands you would
-run for a cartoon map if they choose one. Explain what each map look sends out,
-how the flat is treated, and how the music reaches five minutes.
+run for an accurate map if they choose one. Explain what each map look sends out,
+how the flat is treated, how the lighthouse could be added, and how the music reaches five minutes.

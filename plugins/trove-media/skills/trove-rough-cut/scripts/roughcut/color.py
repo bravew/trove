@@ -244,8 +244,11 @@ def _used_items(timeline: Optional[dict]) -> list[dict]:
 def _used_media(timeline: Optional[dict], media_doc: dict) -> list[str]:
     if timeline:
         ids = []
+        kept = {i["media"] for track in timeline["tracks"] for i in track.get("items", []) if i.get("media")}
+        # Moving a pin deletes the map drawn for it, and only its row under Left out remains.
+        gone = {e["id"] for e in media_doc["files"] if e.get("origin") == "map"} - kept
         for item in _used_items(timeline):
-            if item["media"] not in ids:
+            if item["media"] not in ids and item["media"] not in gone:
                 ids.append(item["media"])
         return ids
     return [e["id"] for e in media_doc["files"] if e["kind"] in ("video", "photo")]

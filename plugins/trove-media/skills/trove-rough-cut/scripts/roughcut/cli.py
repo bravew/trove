@@ -149,6 +149,7 @@ def cmd_check(args: argparse.Namespace) -> dict:
             checked.append("places.json")
         except SchemaError as exc:
             problems.extend(exc.errors)
+    timeline = None
     if job.timeline_file.is_file():
         try:
             timeline = _load_timeline(job, media, places)
@@ -181,6 +182,7 @@ def cmd_check(args: argparse.Namespace) -> dict:
             problems.extend(errors)
             if not errors:
                 checked.append(path.name)
+    from .formats import format_summary
     from .ledger import verify_files
     from .subtitles import FILE as subtitles_name, validate_doc
 
@@ -193,6 +195,7 @@ def cmd_check(args: argparse.Namespace) -> dict:
     return {
         "command": "check",
         "ok": not problems,
+        **({"film": format_summary(timeline, media)} if timeline and media else {}),
         "checked": checked,
         "problems": problems,
     }
@@ -432,7 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("broll", cmd_broll, "source b-roll with clear rights")
     p.add_argument("action", choices=["search", "fetch", "add", "score", "list"])
     p.add_argument("query", nargs="*", help="subject words, a pasted link, a result id or a file")
-    p.add_argument("--source", choices=["folder", "unused", "pexels", "pixabay", "youtube"], default=None)
+    p.add_argument("--source", choices=["folder", "unused", "pexels", "pixabay", "commons", "youtube"], default=None)
     p.add_argument("--folder", help="the user's b-roll folder or trove-broll-ingest library")
     p.add_argument("--scene", help="take place, season and time of day from this scene")
     p.add_argument("--place", help="take them from this place id")

@@ -12,8 +12,8 @@ from fractions import Fraction
 from typing import Iterable, Optional
 
 from . import decode
-from .common import NTSC_RATES, frames_to_seconds, parse_rate
-from .timeline import main_track, media_index, visible_tracks
+from .common import NTSC_RATES, clock_text, frames_to_seconds, parse_rate
+from .timeline import main_track, media_index, timeline_length_frames, visible_tracks
 
 STANDARD_RATES = tuple(Fraction(n, d) for n, d in (
     (24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48, 1), (50, 1), (60000, 1001), (60, 1),
@@ -176,6 +176,59 @@ class Delivery:
 # rate they are given, so the film gets more bits than the camera used.
 BITRATE_MARGIN = 1.5
 DEFAULT_BITS_PER_PIXEL = 0.2
+
+
+def upright_size(entry: dict) -> tuple[int, int]:
+    """Width and height as the viewer sees them."""
+    width, height = entry.get("size") or (0, 0)
+    turned = abs(int(entry.get("rotation") or 0) + int(entry.get("rotate_fix") or 0)) % 180 == 90
+    return (height, width) if turned else (width, height)
+
+
+def largest_like(shape: tuple[int, int], entries: Iterable[dict]) -> tuple[int, int]:
+    """The largest frame in the user's own video that has this shape."""
+    best = shape
+    for entry in entries:
+        if entry.get("kind") != "video" or entry.get("broll") or entry.get("origin"):
+            continue
+        width, height = upright_size(entry)
+        if not width or not height or width % 2 or height % 2:
+            continue
+        if abs(width * shape[1] / (height * shape[0]) - 1) < 0.01 and width * height > best[0] * best[1]:
+            best = (width, height)
+    return best
+
+
+def format_reasons(draft: dict, moving: bool, previous: Optional[dict]) -> dict[str, str]:
+    """Why the film has this size and this length, for the user to read at the review."""
+    if draft.get("size"):
+        size = draft.get("size_reason") or "set in the draft"
+    else:
+        size = "the highest resolution in your footage" if moving else "the largest size at which the photos stay sharp"
+    length = draft.get("length_reason") or ((previous or {}).get("reasons") or {}).get("length")
+    return {key: " ".join(str(text).split())[:300] for key, text in (("size", size), ("length", length)) if text}
+
+
+def format_summary(timeline: dict, media_doc: dict) -> dict:
+    """Size, rate and length of the finished film, each with its reason."""
+    rate = parse_rate(timeline["rate"])
+    width, height = timeline["size"]
+    entries = media_index(media_doc)
+    clips = [i for i in main_track(timeline)["items"] if i["type"] == "clip" and i.get("media") in entries]
+    small = 0
+    for item in clips:
+        w, h = upright_size(entries[item["media"]])
+        small += bool(w and h) and min(width / w, height / h) > 1.01
+    reasons = timeline.get("reasons") or {}
+    out = {
+        "size": f"{width} × {height}", "size_reason": reasons.get("size", "set when the cut was first built"),
+        "rate": f"{NTSC_RATES.get(rate, f'{float(rate):g}')} fps",
+        "length": clock_text(frames_to_seconds(timeline_length_frames(timeline), rate)),
+        "length_reason": reasons.get("length", "not written down yet"),
+    }
+    if small:
+        out["enlarged"] = f"{small} of {len(clips)} clips are smaller than the film and are enlarged"
+    return out
 
 
 def _most(votes: Counter, fallback):

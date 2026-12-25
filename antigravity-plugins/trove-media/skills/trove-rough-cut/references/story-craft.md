@@ -79,6 +79,9 @@ missed train and the rain jokes" is an option. "Cinematic" is not.
   one subject. Name the clips behind each.
 - Say what a choice costs: "vertical crops the wide shots".
 - Ask about people before naming a relationship, and offer "keep it unsaid".
+- Keep people's names out of titles, subtitles and file names unless the user asks
+  for them. A name they give you to explain who is who is not a request to show it.
+  If they do want names, show a still of each person with the name before you render.
 - List private or unkind moments you found, such as somebody asleep, a child, a
   stranger's face or a joke at someone's expense, and ask which to leave out.
 - Offer openings taken from real moments, and say what each would show.
@@ -164,6 +167,24 @@ restless.
 | Photo | 2.5 to 4 s |
 | Title | About 0.3 s a word, at least 2 s |
 
+### The whole film
+
+If the user named a length, keep to it. If not, judge one and say why. Do not
+fall back on a round number.
+
+1. List the moments that earn their place: the turn in the story, a real line,
+   a view nobody should miss. Drop repeats of the same idea.
+2. Add up what each needs from the table above. That sum is the honest length.
+3. Check it against the goal. A film for strangers must keep moving, so cut the
+   weakest third first. A family record can breathe. A vertical short is
+   usually under 60 seconds. A shop display needs one calm loop.
+4. If a scene has only one good shot, shorten it or join it to another. Never
+   stretch thin material to reach a length.
+
+Write the result as `length_reason` in the draft, in one plain sentence such as
+"14 strong moments in 5 places, kept brisk for YouTube". It appears in the
+storyboard and in the results of `preview`, `check` and `export --to mp4`.
+
 A person needs about two seconds to understand a new wide view. Speed comes
 from shorter middles, not from removing every pause.
 
@@ -185,7 +206,8 @@ seconds or `H:MM:SS.mmm`. The script snaps them to frames.
 ```json
 {
   "title": "Montreal, October 2026",
-  "assumptions": ["YouTube, 16:9", "length follows the footage"],
+  "assumptions": ["YouTube, 16:9"],
+  "length_reason": "14 strong moments in 5 places, kept brisk for YouTube",
   "scenes": [
     {
       "title": "Old Port at sunset",

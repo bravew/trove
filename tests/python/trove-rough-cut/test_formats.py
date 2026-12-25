@@ -119,6 +119,34 @@ def test_the_cut_takes_the_rate_and_size_with_most_time_on_screen():
     assert storyboard._default_format([({"in": "0", "out": "3"}, upright)]) == ("30/1", [2160, 3840])
 
 
+def test_the_film_has_the_highest_resolution_of_its_shape_in_the_users_own_footage():
+    def clip(name, size, **more):
+        return {"id": name, "kind": "video", "rate": "30/1", "duration": "60/1", "size": size, **more}
+
+    hd = clip("a", [1920, 1080])
+    shots = [({"in": "0", "out": "50"}, hd), ({"in": "0", "out": "2"}, clip("b", [2704, 1520]))]
+    assert storyboard._default_format(shots)[1] == [2704, 1520]
+    unused = clip("c", [3840, 2160])
+    assert storyboard._default_format(shots, [hd, unused])[1] == [3840, 2160]
+    others = [clip("d", [7680, 4320], broll={"source": "pexels"}), clip("e", [7680, 4320], origin="map"),
+              clip("f", [4320, 7680]), clip("g", [6000, 4500])]
+    assert storyboard._default_format(shots, others)[1] == [2704, 1520]
+    assert storyboard._default_format(shots, [clip("h", [2160, 3840], rotation=90)])[1] == [3840, 2160]
+
+
+def test_the_review_says_why_the_film_has_its_size_and_length():
+    media = {"files": [{"id": "a", "kind": "video", "size": [1920, 1080]}, {"id": "b", "kind": "video", "size": [3840, 2160]}]}
+    items = [{"id": f"c{n}", "type": "clip", "media": m, "at": n * 1800, "frames": 1800} for n, m in enumerate("ab")]
+    timeline = {"rate": "30/1", "size": [3840, 2160], "tracks": [{"id": "V1", "kind": "video", "role": "main", "items": items}]}
+    timeline["reasons"] = formats.format_reasons({"length_reason": "nine good\nmoments"}, True, None)
+    says = formats.format_summary(timeline, media)
+    assert (says["size"], says["size_reason"]) == ("3840 × 2160", "the highest resolution in your footage")
+    assert (says["length"], says["length_reason"], says["rate"]) == ("2:00", "nine good moments", "30 fps")
+    assert says["enlarged"].startswith("1 of 2 clips")
+    rebuilt = formats.format_reasons({"size": [1920, 1080]}, True, timeline)
+    assert rebuilt == {"size": "set in the draft", "length": "nine good moments"}
+
+
 def test_the_chosen_rate_leaves_the_least_uneven_footage():
     pal = Fraction(25)
     assert formats.common_rate({NTSC30: 4.8, NTSC60: 5.0, pal: 5.0}) == NTSC30  # 60 divides into 30; no clear majority

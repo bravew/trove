@@ -1,6 +1,9 @@
 # Finding and recording b-roll
 
-B-roll fills a place, season or time of day that the footage lacks. A b-roll
+B-roll fills a place, season or time of day that the footage lacks. For a travel
+film, list the famous sights of each place the film visits, mark the ones the
+footage never shows, and offer them in the interview. Say plainly in the
+question when the travellers did not visit a sight. A b-roll
 clip never leads the story and is always shown to the user as `proposed` when
 it came from the web.
 
@@ -14,10 +17,15 @@ it came from the web.
 2. **Unused good shots of this job.** Ranges not in the cut, not left out and
    outside the scan flags. Only videos with a scan in `signals/` are offered.
    They are already in the job: place `media` from `in` to `out` s.
-3. **Pexels and Pixabay**, then **YouTube only when the user asks**
-   (`--source youtube` or a pasted link). Never search YouTube on your own
-   initiative. Web results come without frames here: the user opens the
-   link before approving.
+3. **Pexels and Pixabay** for clips, then **Wikimedia Commons** for famous places.
+   Commons needs no key. It has few clips and many large photos. A pasted link to
+   one Commons file works with `broll fetch --url LINK`.
+4. **YouTube only when the user asks** (`--source youtube` or a pasted link).
+   Never search YouTube on your own initiative.
+
+Web results come without frames here, and the user opens the link before
+approving. A Commons result has a `preview` address of a small picture: look at
+it, and leave out any that do not show the place.
 
 `broll search SUBJECT` without `--source` searches folder, unused shots and
 stock. Each local candidate gets four pictures on a sheet in `sheets/`.
@@ -53,7 +61,14 @@ that look like any of those, before anything is sent. Check with `--dry-run`.
   Searches and downloads count against 200 requests an hour and 20,000 a month.
 - **Pixabay.** Searches are cached for 24 hours outside the job. Never make
   bulk or systematic downloads: fetch only the one clip the user approved.
-- Both licences as returned by the services are treated as confirmed. An
+- **Wikimedia Commons.** Each file has its own licence, read from its page. CC0 and
+  CC BY are the simplest. CC BY-SA is marked share-alike: the finished film may
+  have to carry the same licence, so offer another file first. The search uses only
+  the place and subject, because every word has to match. A busy service answers
+  with one plain message; wait a few minutes.
+- **Photos.** A fetched photo is placed as a photo, with `length` and a `move` such
+  as `push-in`, and keeps its full resolution.
+- Both Pexels and Pixabay licences as returned by the services are treated as confirmed. An
   explicit non-commercial or no-derivatives licence is marked unconfirmed or
   rejected.
 

@@ -418,6 +418,27 @@ def test_online_engines_need_approval_and_satellite_warns(tmp_path):
     assert any("EOxCloudless" in t for t in texts) and any("non-commercial" in t for t in texts)
     assert "--offline" not in online["commands"][0] and "--style satellite" in online["commands"][0]
     assert "--engine maplibre" in online["commands"][1] and "--style satellite" in online["commands"][1]
+    # The routing step keeps to the chosen service too, so a saved Google key is never used.
+    assert "--engine maplibre" in online["commands"][0]
+
+
+def test_towns_added_to_correct_a_line_stay_and_never_reveal_a_hidden_stop(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "train", "--engine", "maplibre", "--online-approved")
+    trip_file = job.directory / run(job, *leg)["trip"]
+    trip = read_json(trip_file)
+    trip["legs"][0]["waypoints"] = [{"lat": 38.8, "lng": -9.1}]
+    write_json(trip_file, trip)
+    run(job, *leg)
+    assert read_json(trip_file)["legs"][0]["waypoints"] == [{"lat": 38.8, "lng": -9.1}]
+
+    hidden = next(p for p in read_json(job.places_file)["places"] if p["id"] == "p003")
+    run(job, "pins", "hide", "p003")
+    trip["legs"][0]["waypoints"] = [{"lat": hidden["lat"], "lng": hidden["lng"]}]
+    write_json(trip_file, trip)
+    with pytest.raises(RoughCutError, match="hidden stop"):
+        run(job, *leg)
 
 
 # ── map place, storyboard and staleness ──────────────────────────────────────
@@ -778,6 +799,7 @@ def test_the_cartoon_map_is_drawn_here_at_the_wanted_length(tmp_path):
     run(job, "pins", "on")
     listing = run(job, "map", "plan")
     assert "cartoon" in listing["question"] and "sends the stops to Google" in listing["question"]
+    assert "Recommend maplibre" in listing["question"] and "not where they really are" in listing["question"]
     assert "question" not in run(job, "map", "plan", "--style", "cartoon")
     run(job, "pins", "set", "p001", "--landmark", "bridge", "--local-name", "Cais Norte")
     leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "train", "--style", "cartoon")
@@ -805,6 +827,8 @@ def test_the_cartoon_map_is_drawn_here_at_the_wanted_length(tmp_path):
     with pytest.raises(RoughCutError, match="--seconds"):
         run(job, *leg, "--seconds", "1")
     assert maps._map_resolution({"size": [3840, 2160]}, "cartoon") == "4k"
+    assert maps._map_resolution({"size": [3840, 2160]}, "3d-terrain") == "4k"
+    assert maps._map_resolution({"size": [1920, 1080]}, "3d-terrain") == "1080p"
     assert maps._map_resolution({"size": [3840, 2160]}, None) == "1080p"
 
 

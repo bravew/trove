@@ -1,7 +1,8 @@
 """Find b-roll, record its rights, and add it to the job.
 
 Sources, in order: the user's folder or a ``trove-broll-ingest`` library,
-unused good shots of this job, Pexels and Pixabay, and YouTube only when asked.
+unused good shots of this job, Pexels, Pixabay and Wikimedia Commons, and
+YouTube only when asked.
 
 Three rules hold the module together:
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import math
 import os
@@ -58,16 +60,22 @@ from .scan import load_flags
 from .sheets import Strip, clock_label, picture_source, to_image, viewing_filters, write_sheets
 from .timeline import load_media, validate_media_doc
 
-STOCK = ("pexels", "pixabay")
+STOCK = ("pexels", "pixabay", "commons")
 ONLINE = (*STOCK, "youtube")
-NAMES = {"pexels": "Pexels", "pixabay": "Pixabay", "youtube": "YouTube"}
+NAMES = {"pexels": "Pexels", "pixabay": "Pixabay", "commons": "Wikimedia Commons", "youtube": "YouTube"}
 KEY_VARIABLES = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
 KEY_PAGES = {"pexels": "https://www.pexels.com/api/", "pixabay": "https://pixabay.com/api/docs/"}
 LICENCES = {
     "pexels": ("Pexels License", "https://www.pexels.com/license/"),
     "pixabay": ("Pixabay Content License", "https://pixabay.com/service/license-summary/"),
 }
-FILE_HOSTS = {"pexels": ("pexels.com", "vimeo.com", "vimeocdn.com"), "pixabay": ("pixabay.com",)}
+FILE_HOSTS = {"pexels": ("pexels.com", "vimeo.com", "vimeocdn.com"), "pixabay": ("pixabay.com",),
+              "commons": ("upload.wikimedia.org",)}
+API_HOSTS = {"pexels": ("pexels.com",), "pixabay": ("pixabay.com",), "commons": ("commons.wikimedia.org",)}
+# What Commons may hand over, and the ending each one is saved with.
+COMMONS_FILES = {"video/webm": ".webm", "video/ogg": ".ogv", "application/ogg": ".ogv", "video/mp4": ".mp4",
+                 "image/jpeg": ".jpg", "image/png": ".png"}
+MIN_PHOTO_SIDE = 1920
 YOUTUBE_HOSTS = ("youtube.com", "youtu.be")
 YOUTUBE_TERMS = "https://www.youtube.com/t/terms"
 # YouTube's own Creative Commons filter, passed through by yt-dlp.  Not tried live.
@@ -290,7 +298,7 @@ def missing_key(service: str) -> str:
 def _web_error(service: str, exc: Exception) -> str:
     """A message that never repeats the address, which can carry the key."""
     if isinstance(exc, urllib.error.HTTPError):
-        if exc.code in (400, 401, 403):
+        if exc.code in (400, 401, 403) and service in KEY_VARIABLES:
             return f"{NAMES[service]} refused the request (HTTP {exc.code}). Check {KEY_VARIABLES[service]}."
         if exc.code == 429:
             return f"{NAMES[service]} says there were too many requests. Try again later."
@@ -314,10 +322,17 @@ def api_search(service: str, query: str, limit: int) -> tuple[dict, str]:
             return stored["data"], stored["fetched_at"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    key = api_key(service)
+    key = api_key(service) if service in KEY_VARIABLES else ""
     if key is None:
         raise RoughCutError(missing_key(service))
-    if service == "pexels":
+    if service == "commons":
+        url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+            "action": "query", "format": "json",
+            # One named file, or a search for words.
+            **({"titles": query} if query.startswith("File:") else
+               {"generator": "search", "gsrsearch": query, "gsrnamespace": 6, "gsrlimit": count}),
+            "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1280})
+    elif service == "pexels":
         url = "https://api.pexels.com/v1/videos/search?" + urllib.parse.urlencode({"query": query, "per_page": count})
     else:
         url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
@@ -326,11 +341,14 @@ def api_search(service: str, query: str, limit: int) -> tuple[dict, str]:
     if service == "pexels":
         request.add_unredirected_header("Authorization", key)
     try:
-        with _open(request, (f"{service}.com",)) as response:
+        with _open(request, API_HOSTS[service]) as response:
             body = response.read(8 * 1024 * 1024)
-        data = json.loads(body.decode("utf-8", "replace").replace(key, ""))
+        text = body.decode("utf-8", "replace")
+        data = json.loads(text.replace(key, "") if key else text)
         if not isinstance(data, dict):
             raise ValueError("not an object")
+        if service == "commons" and "error" in data:  # a refusal arrives as a normal answer
+            raise RoughCutError("Wikimedia Commons is too busy to search right now. Try again in a few minutes.")
     except RoughCutError:
         raise
     except ValueError:
@@ -391,6 +409,52 @@ def stock_results(service: str, data: dict, checked_at: str) -> tuple[list[dict]
     return results, skipped
 
 
+def _plain(markup: Any, limit: int = ledger.TEXT_LIMIT) -> str:
+    return ledger.clean(html.unescape(re.sub(r"<[^>]*>", " ", str(markup or ""))), limit)
+
+
+def commons_results(data: dict, checked_at: str) -> tuple[list[dict], int]:
+    """Clips and large photos from Wikimedia Commons, each with the licence its page states."""
+    pages = (data.get("query") or {}).get("pages")
+    pages = [p for p in pages.values() if isinstance(p, dict)] if isinstance(pages, dict) else []
+    results, skipped = [], 0
+    for page in sorted(pages, key=lambda p: p.get("index") or 0):
+        info = (page.get("imageinfo") or [{}])[0]
+        kind = str(info.get("mime"))
+        link = ledger.safe_url(info.get("descriptionurl"), API_HOSTS["commons"])
+        url = ledger.safe_url(info.get("url"), FILE_HOSTS["commons"])
+        size = [int(_number(info.get(side)) or 0) for side in ("width", "height")]
+        photo = kind.startswith("image/")
+        if (kind not in COMMONS_FILES or not link or not url or not str(page.get("pageid", "")).isdigit()
+                or not all(size) or (photo and max(size) < MIN_PHOTO_SIDE)):
+            skipped += 1
+            continue
+        about = info.get("extmetadata") if isinstance(info.get("extmetadata"), dict) else {}
+
+        def field(name: str) -> str:
+            return _plain((about.get(name) or {}).get("value"))
+
+        licence = ledger.licence_record(field("LicenseShortName"), url=ledger.safe_url(field("LicenseUrl")),
+                                        checked_at=checked_at)
+        if licence["status"] == "confirmed" and re.search(r"\bsa\b|share.?alike", licence["name"], re.IGNORECASE):
+            licence["note"] = "share-alike: the finished film may have to carry the same licence"
+        results.append({
+            "id": f"commons-{page['pageid']}", "source": "commons", "source_id": str(page["pageid"]), "link": link,
+            "kind": "photo" if photo else "video", "title": ledger.clean(str(page.get("title", "")).split(":", 1)[-1]),
+            "creator": field("Artist")[:80], "description": field("ImageDescription"), "made": field("DateTimeOriginal")[:40],
+            "duration": _number(info.get("duration")), "size": size, "download": url, "suffix": COMMONS_FILES[kind],
+            "preview": ledger.safe_url(info.get("thumburl"), ("wikimedia.org",)), "licence": licence,
+        })
+    return results, skipped
+
+
+def commons_title(link: str) -> Optional[str]:
+    """The file a pasted Wikimedia Commons address names, or None for any other address."""
+    url = ledger.safe_url(link.strip(), API_HOSTS["commons"])
+    name = urllib.parse.unquote(urllib.parse.urlsplit(url).path).removeprefix("/wiki/") if url else ""
+    return name.replace("_", " ") if name.startswith("File:") and "|" not in name else None
+
+
 # ── YouTube through yt-dlp ───────────────────────────────────────────────────
 
 def youtube_id(link: str) -> str:
@@ -407,7 +471,7 @@ def youtube_id(link: str) -> str:
             found = path[1] if len(path) > 1 and path[0] in ("shorts", "live", "embed") else ""
         if re.fullmatch(r"[A-Za-z0-9_-]{6,20}", found):
             return found
-    raise RoughCutError("that is not a link to one YouTube video (https://www.youtube.com/watch?v=...)")
+    raise RoughCutError("that is not a link to one YouTube video (https://www.youtube.com/watch?v=...) or Wikimedia Commons file")
 
 
 def _youtube_url(video_id: str) -> str:
@@ -704,21 +768,26 @@ def register(job: Job, job_doc: dict, media_doc: dict, path: Path, asset: dict, 
     No capture time, position or embedded tags are kept: they belong to somebody
     else's day and would move scenes and map pins.
     """
+    photo = metadata.kind_for_suffix(path.suffix) == "photo"
     try:
-        info = metadata.probe_video(path)
+        info = metadata.probe_photo(path) if photo else metadata.probe_video(path)
     except Exception:  # noqa: BLE001
-        raise RoughCutError(f"{path.name} is not a video that ffprobe can read") from None
-    if float(info["duration"]) <= 0:
+        raise RoughCutError(f"{path.name} is not a {'photo' if photo else 'video'} that can be read") from None
+    if not photo and float(info["duration"]) <= 0:
         raise RoughCutError(f"{path.name} has no picture to use")
     used = {e["id"] for e in media_doc["files"]}
     media_id = asset.get("media") or _new_media_id(used)
     entry = {
-        "id": media_id, "path": str(path.resolve()), "kind": "video", "device": "broll",
+        "id": media_id, "path": str(path.resolve()), "kind": "photo" if photo else "video", "device": "broll",
         "broll": {"asset": asset["id"], "source": asset["source"]},
         "bytes": path.stat().st_size, "fingerprint": _fingerprint(path), "mtime": _iso_mtime(path),
+        "size": info["size"], "rotation": info["rotation"],
+    }
+    entry |= {
+        "color": {"profile": "normal", "tag": None, "evidence": ["still photo"], "source": "metadata", "confidence": "medium"},
+    } if photo else {
         "duration": frac_str(info["duration"]), "rate": frac_str(info["rate"]),
-        "variable_rate": bool(info["variable_rate"]), "size": info["size"], "rotation": info["rotation"],
-        "has_audio": info["has_audio"], "color": colour or detect_profile(info, path), "timecode": info["timecode"],
+        "variable_rate": bool(info["variable_rate"]), "has_audio": info["has_audio"], "color": colour or detect_profile(info, path), "timecode": info["timecode"],
     }
     media_doc["files"] = [e for e in media_doc["files"] if e["id"] != media_id] + [entry]
     errors = validate_media_doc(media_doc)
@@ -732,7 +801,10 @@ def register(job: Job, job_doc: dict, media_doc: dict, path: Path, asset: dict, 
     return media_id
 
 
-def placing_help(media_id: str, seconds: float) -> str:
+def placing_help(media_id: str, seconds: Optional[float]) -> str:
+    if seconds is None:
+        return (f"Place it as a photo with a slow move: in a draft, {{\"media\": \"{media_id}\", \"length\": \"3\", "
+                "\"move\": \"push-in\"}. It stays 'proposed' until the user keeps it.")
     length = f"{min(3.0, seconds):.1f}"
     return (f"Place it as a broll item: in a draft, {{\"media\": \"{media_id}\", \"in\": \"0\", \"length\": \"{length}\", "
             "\"over\": true, \"offset\": \"1\"} after the shot it covers; or in storyboard.md, a new row under that shot "
@@ -740,9 +812,9 @@ def placing_help(media_id: str, seconds: float) -> str:
 
 
 def _added(job: Job, asset: dict, **extra: Any) -> dict:
-    seconds = 0.0
+    seconds: Optional[float] = None
     for entry in load_media(job.media_file)["files"]:
-        if entry["id"] == asset["media"]:
+        if entry["id"] == asset["media"] and entry.get("duration"):
             seconds = float(parse_fraction(entry["duration"]))
     return {"command": "broll", "ok": True, "asset": asset["id"], "media": asset["media"], "file": asset["file"],
             "licence": asset["licence"]["name"], "rights": asset["licence"]["status"],
@@ -753,7 +825,7 @@ def _added(job: Job, asset: dict, **extra: Any) -> dict:
 
 def _view(item: dict) -> dict:
     """What is printed: no download address, and the match spelled out."""
-    shown = {k: v for k, v in item.items() if k not in ("download", "source_id", "colour", "score", "rating")}
+    shown = {k: v for k, v in item.items() if k not in ("download", "suffix", "source_id", "colour", "score", "rating")}
     if "licence" in item:
         shown["licence"] = f"{item['licence']['name']} ({item['licence']['status']})"
     shown["match"] = describe_match(item.get("match"))
@@ -780,6 +852,25 @@ def _remember(state: dict, results: list[dict]) -> None:
         state["results"][item["id"]] = item
 
 
+def _pasted(job: Job, state: dict, link: str) -> dict:
+    """The one result a pasted Commons or YouTube address stands for."""
+    title = commons_title(link)
+    if title:
+        found, _ = commons_results(*api_search("commons", title, 3))
+        if not found:
+            raise RoughCutError("that Wikimedia Commons page has no clip or photo large enough to use")
+    else:
+        video_id = youtube_id(link)
+        if f"youtube-{video_id}" in state["results"]:
+            return state["results"][f"youtube-{video_id}"]
+        found, _ = youtube_lookup(_youtube_url(video_id), 1)
+        if not found:
+            raise RoughCutError("yt-dlp gave no details for that link")
+    _remember(state, found)
+    _save_state(job, state)
+    return state["results"][found[0]["id"]]
+
+
 def _rank(results: list[dict]) -> list[dict]:
     """Creative Commons first on YouTube; anything the frames contradicted goes last."""
     return sorted(results, key=lambda r: (
@@ -794,13 +885,9 @@ def search(job: Job, job_doc: dict, args: Any) -> dict:
     state = _state(job)
     pasted = args.url or (subject if re.fullmatch(r"https?://\S+", subject) else None)
     if pasted:
-        found, _ = youtube_lookup(_youtube_url(youtube_id(pasted)), 1)
-        if not found:
-            raise RoughCutError("yt-dlp gave no details for that link")
-        _remember(state, found)
-        _save_state(job, state)
+        found = _pasted(job, state, pasted)
         return {"command": "broll", "action": "search", "ok": True, "notice": UNTRUSTED,
-                "results": [_view(r) for r in found], "next": f"broll fetch {found[0]['id']} shows what approval covers"}
+                "results": [_view(found)], "next": f"broll fetch {found['id']} shows what approval covers"}
 
     context = search_context(args, media_doc, timeline, places)
     query = compose_query(context["place"], context["season"], context["time"], subject)
@@ -841,11 +928,20 @@ def search(job: Job, job_doc: dict, args: Any) -> dict:
             elif not query:
                 raise RoughCutError("no search words; give a subject or --place-name")
             elif source in STOCK:
-                data, checked = api_search(source, query, args.limit)
-                found, skipped = stock_results(source, data, checked)
+                if source == "commons":
+                    # Pages there describe a place, not a season or an hour, and every word has to match.
+                    group["words"] = compose_query(context["place"], None, None, subject)
+                    found, skipped = [], 0
+                    for kind in ("video", "bitmap"):  # moving pictures first, then photos
+                        data, checked = api_search(source, f"filetype:{kind} {group['words']}", args.limit)
+                        more, missed = commons_results(data, checked)
+                        found, skipped = found + more, skipped + missed
+                else:
+                    data, checked = api_search(source, query, args.limit)
+                    found, skipped = stock_results(source, data, checked)
                 found = found[: args.limit]
                 if skipped:
-                    group["notes"] = [f"{skipped} result(s) lacked an id, a page or a video file and were skipped"]
+                    group["notes"] = [f"{skipped} result(s) lacked an id, a page or a usable file and were skipped"]
                 if source == "pexels" and found:
                     group["show"] = "Videos provided by Pexels: https://www.pexels.com"
             else:
@@ -916,7 +1012,8 @@ def download_stock(item: dict, staging: Path) -> Path:
     url = ledger.safe_url(item.get("download"), FILE_HOSTS[service])
     if not url:
         raise RoughCutError("that result has no usable file address; search again")
-    partial = staging / "clip.mp4.part"
+    suffix = item.get("suffix") or ".mp4"
+    partial = staging / f"clip{suffix}.part"
     request = urllib.request.Request(url, headers={"User-Agent": "trove-rough-cut"})
     try:
         with _open(request, FILE_HOSTS[service], timeout=60.0) as response, partial.open("wb") as handle:
@@ -933,7 +1030,7 @@ def download_stock(item: dict, staging: Path) -> Path:
         raise RoughCutError(f"the download was interrupted: {_web_error(service, exc)} Nothing was kept.") from None
     if not received or (expected and received != expected):
         raise RoughCutError("the download was interrupted before the whole file arrived. Nothing was kept.")
-    final = staging / "clip.mp4"
+    final = staging / f"clip{suffix}"
     partial.replace(final)
     return final
 
@@ -970,15 +1067,10 @@ def fetch(job: Job, job_doc: dict, args: Any) -> dict:
     named = args.query[0] if args.query else None
     pasted = args.url or (named if named and named.startswith("http") else None)
     if pasted:
-        video_id = youtube_id(pasted)
-        named = f"youtube-{video_id}"
-        if named not in state["results"]:
-            found, _ = youtube_lookup(_youtube_url(video_id), 1)
-            _remember(state, found)
-            _save_state(job, state)
+        named = _pasted(job, state, pasted)["id"]
     item = state["results"].get(named or "")
     if item is None:
-        raise RoughCutError("name a result id from 'broll search', or pass a YouTube link with --url")
+        raise RoughCutError("name a result id from 'broll search', or pass a Wikimedia Commons or YouTube link with --url")
     if item["source"] in ("folder", "library"):
         raise RoughCutError(f"{item['id']} is a local file; use 'broll add {item['id']}'")
     if item["source"] == "unused":
@@ -1005,6 +1097,10 @@ def fetch(job: Job, job_doc: dict, args: Any) -> dict:
             "licence": item["licence"]["name"], "rights": item["licence"]["status"],
             "part": args.section or "the whole clip",
         }
+        if item["licence"].get("note"):
+            ask["licence_note"] = item["licence"]["note"]
+        if item.get("preview"):
+            ask["preview"] = item["preview"]
         if item["source"] == "youtube":
             ask["terms"] = f"YouTube's terms restrict downloads without permission: {YOUTUBE_TERMS}"
         return {

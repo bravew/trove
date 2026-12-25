@@ -123,6 +123,28 @@ class FakeResponse:
         return part
 
 
+def commons_page(number: int, name: str, mime: str, size: tuple[int, int], licence: str) -> dict:
+    file = name.replace(" ", "_")
+    return {
+        "pageid": number, "title": f"File:{name}", "index": number,
+        "imageinfo": [{
+            "mime": mime, "width": size[0], "height": size[1], "duration": 9.5 if mime.startswith("video") else 0,
+            "url": f"https://upload.wikimedia.org/wikipedia/commons/a/ab/{file}",
+            "thumburl": f"https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/{file}/960px-{file}",
+            "descriptionurl": f"https://commons.wikimedia.org/wiki/File:{file}",
+            "extmetadata": {"LicenseShortName": {"value": licence},
+                            "LicenseUrl": {"value": "https://creativecommons.org/licenses/by/4.0"},
+                            "Artist": {"value": '<a href="//commons.wikimedia.org/wiki/User:Ada">Ada &amp; Co</a>'},
+                            "ImageDescription": {"value": "<p>The old harbour</p>"}},
+        }],
+    }
+
+
+def commons_answer(*pages: dict) -> dict:
+    pages = pages or (commons_page(1, "Harbour.jpg", "image/jpeg", (4000, 3000), "CC BY 4.0"),)
+    return {"query": {"pages": {str(p["pageid"]): p for p in pages}}}
+
+
 def pexels_hit(number: int = 11) -> dict:
     return {
         "id": number, "url": f"https://www.pexels.com/video/harbour-{number}/", "duration": 18,
@@ -275,6 +297,9 @@ def test_search_looks_in_the_right_order_and_youtube_only_when_asked(workspace, 
         if "api.pexels.com" in url:
             calls.append("pexels")
             return FakeResponse(json.dumps({"videos": [pexels_hit()]}).encode())
+        if "commons.wikimedia.org" in url:
+            calls.append("commons")
+            return FakeResponse(json.dumps(commons_answer()).encode())
         calls.append("pixabay")
         return FakeResponse(json.dumps({"hits": [pixabay_hit()]}).encode())
 
@@ -282,8 +307,8 @@ def test_search_looks_in_the_right_order_and_youtube_only_when_asked(workspace, 
     monkeypatch.setenv("PEXELS_API_KEY", "pk-test-value")
     monkeypatch.setenv("PIXABAY_API_KEY", "px-test-value")
     out = run_broll(job, "search", "harbour", "--folder", str(workspace["extra"]))
-    assert [g["source"] for g in out["sources"]] == ["folder", "unused", "pexels", "pixabay"]
-    assert calls == ["pexels", "pixabay"]
+    assert [g["source"] for g in out["sources"]] == ["folder", "unused", "pexels", "pixabay", "commons"]
+    assert calls == ["pexels", "pixabay", "commons", "commons"]  # clips first, then photos
     assert fake_yt["calls"]() == []
     assert out["sheets"]  # pictures of the local candidates were made
 
@@ -634,6 +659,80 @@ def test_hostile_titles_never_reach_requests_and_are_escaped(workspace, fake_yt)
     for line in credits.splitlines():
         assert not line.startswith("## Requests")
     assert "Rights not confirmed" in credits
+
+
+def test_commons_offers_clips_and_large_photos_with_their_licences():
+    found, skipped = broll.commons_results(commons_answer(
+        commons_page(1, "Ferry.webm", "video/webm", (1920, 1080), "CC BY 3.0"),
+        commons_page(2, "Harbour.jpg", "image/jpeg", (4000, 3000), "CC BY-SA 4.0"),
+        commons_page(3, "Tiny.jpg", "image/jpeg", (800, 600), "CC BY 4.0"),
+        commons_page(4, "Scan.tiff", "image/tiff", (5000, 4000), "CC BY 4.0"),
+    ), "2026-12-24T00:00:00Z")
+    assert [(r["id"], r["kind"], r["suffix"]) for r in found] == [
+        ("commons-1", "video", ".webm"), ("commons-2", "photo", ".jpg")]
+    assert skipped == 2
+    assert found[0]["creator"] == "Ada & Co"
+    assert found[0]["preview"].startswith("https://thumb.wikimedia.org/")
+    assert all(r["licence"]["status"] == "confirmed" for r in found)
+    assert "note" not in found[0]["licence"]
+    assert "share-alike" in found[1]["licence"]["note"]
+
+
+def test_commons_needs_no_key_and_says_when_it_is_busy(workspace, monkeypatch):
+    job = workspace["job"]
+    monkeypatch.setattr(broll, "_open", lambda *a, **k: FakeResponse(
+        json.dumps({"error": {"code": "cirrussearch-too-busy-error"}}).encode()))
+    with pytest.raises(RoughCutError, match="too busy") as caught:
+        run_broll(job, "search", "harbour", "--source", "commons")
+    assert "API_KEY" not in str(caught.value)
+    # The refusal was not kept as an answer.
+    monkeypatch.setattr(broll, "_open", lambda *a, **k: FakeResponse(json.dumps(commons_answer()).encode()))
+    out = run_broll(job, "search", "harbour", "--source", "commons")
+    assert "commons-1" in json.dumps(out)
+
+
+def test_a_commons_photo_becomes_a_photo_in_the_cut(workspace, monkeypatch):
+    from PIL import Image
+    job = workspace["job"]
+    picture = workspace["root"] / "harbour.jpg"
+    Image.new("RGB", (2400, 1600), "teal").save(picture)
+
+    def fake_open(request, hosts, timeout=30.0):
+        if "commons.wikimedia.org" in request.full_url:
+            return FakeResponse(json.dumps(commons_answer()).encode())
+        assert hosts == ("upload.wikimedia.org",)
+        return FakeResponse(picture.read_bytes())
+
+    monkeypatch.setattr(broll, "_open", fake_open)
+    run_broll(job, "search", "harbour", "--source", "commons")
+    asked = run_broll(job, "fetch", "commons-1")
+    assert asked["downloaded"] is False and "CC BY 4.0" in json.dumps(asked)
+    assert not [e for e in load_media(job.media_file)["files"] if e.get("broll")]
+    run_broll(job, "fetch", "commons-1", "--approve", asked["next"].split("--approve ")[1])
+    entry = next(e for e in load_media(job.media_file)["files"] if e.get("broll"))
+    assert entry["kind"] == "photo" and entry["size"] == [2400, 1600]
+    assert entry["path"].endswith(".jpg") and "duration" not in entry
+    assert "gps" not in entry and "captured" not in entry
+
+
+def test_a_pasted_commons_link_names_one_file(workspace, monkeypatch):
+    link = "https://commons.wikimedia.org/wiki/File:Old_Harbour_%282%29.jpg?uselang=fr"
+    assert broll.commons_title(link) == "File:Old Harbour (2).jpg"
+    for other in ("https://commons.wikimedia.org/wiki/Category:Harbours", "http://commons.wikimedia.org/wiki/File:A.jpg",
+                  "https://commons.wikimedia.org.example/wiki/File:A.jpg", "https://commons.wikimedia.org/wiki/File:A.jpg|File:B.jpg"):
+        assert broll.commons_title(other) is None
+    asked = []
+
+    def fake_open(request, hosts, timeout=30.0):
+        asked.append(request.full_url)
+        return FakeResponse(json.dumps(commons_answer()).encode())
+
+    monkeypatch.setattr(broll, "_open", fake_open)
+    out = run_broll(workspace["job"], "fetch", "--url", link)
+    assert out["downloaded"] is False and out["approval_needed"]["clip"] == "commons-1"
+    assert len(asked) == 1 and "titles=File%3AOld+Harbour" in asked[0] and "gsrsearch" not in asked[0]
+    with pytest.raises(RoughCutError, match="not a link to one YouTube video .* or Wikimedia Commons file"):
+        run_broll(workspace["job"], "fetch", "--url", "https://example.com/harbour.jpg")
 
 
 def test_broll_goes_in_the_jobs_folder_or_one_the_user_names(workspace):

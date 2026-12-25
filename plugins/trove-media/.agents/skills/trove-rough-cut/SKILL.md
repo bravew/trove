@@ -111,14 +111,14 @@ Then ask only the rows below that apply.
 
 | Question | When | Default |
 |---|---|---|
-| Length and shape | Always, with the audience | YouTube, 16:9. Length follows the kept material |
+| Length and shape | Always, with the audience | YouTube, 16:9, at the highest resolution in the footage. Offer a length you judged from the material, story, audience and goal, with the reason (`references/story-craft.md`) |
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
 | Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation. It is slow and works in 8-bit. For 10-bit footage, name the shots it would touch and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
 | May photos be shown with a slow move, or as a snapshot over the clip they were taken during? | There are photos | Yes |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
-| Where may b-roll come from: your own folder, unused shots, Pexels and Pixabay, or YouTube? | The story lacks a place, season or time of day | Unused shots and a folder the user named |
-| Show a map between places? Which look: cartoon, real Google Maps, plain, or none? | A travel film with two or more places, with or without GPS. Name the legs you would show | Recommend a look that suits the story. No map until they say yes |
+| The film never shows these well-known sights. Which should I add, and from where: your own folder, unused shots, Wikimedia Commons, Pexels and Pixabay, or YouTube? | Always for a travel film, and whenever the story lacks a place, season or time of day. Name each missing sight | Search and show candidates. Fetch only what they approve |
+| Show a map between places? Which look: true open map, Google Maps in 3D, cartoon, plain, or none? | A travel film with two or more places, with or without GPS. Name the legs you would show | The true open map (`maplibre`). No map until they say yes |
 | Show pins as exact, a rough area, or hidden? | They want a map or pins. Ask about the first and last stop of each day, which are often a home or hotel | Hide homes and hotels |
 | Do you want colour grading, and separately a film look? | Always, in one line | Both off |
 | Which editor will you finish in? | Before the first export | Preview and storyboard only |
@@ -242,8 +242,9 @@ starts 12 seconds into the song. Songs that touch fade into each other.
 
 **B-roll** (`references/broll-sourcing.md`). Open the sheet for each local
 result, then record what you see with `broll score`. "Unknown" is never a
-match. Web results have no frames here, so the user opens the link. Search
-YouTube only when the user asks for it. Fetch one clip at a time, after the
+match. Wikimedia Commons needs no key and has many photos of famous places, which
+become shots with a slow move. Look at each `preview`, then show the user the
+candidates with licence and link. Search YouTube only when the user asks for it. Fetch one clip at a time, after the
 user has seen its licence and link and approved it. "Just do it" is not
 approval.
 
@@ -255,9 +256,10 @@ approval.
 
 **Map pins** (`references/map-pins.md`). `pins on` shows stops in the
 storyboard; `pins off` removes them and any map clip, and keeps the readings.
-`map plan` prints the render commands. `--style cartoon` and the plain offline
-map send nothing. Google and MapLibre get the stops, so pass `--online-approved`
-only after the user agrees to that named service. For footage without GPS, add
+`map plan` prints the render commands. For a real route use `--engine maplibre`:
+the vehicle follows the real road or railway. The cartoon is a drawing, not an
+accurate map. Google and MapLibre get the stops, so pass `--online-approved` only
+after the user agrees to that named service. The cartoon and offline maps send nothing. For footage without GPS, add
 the confirmed places with `pins add`.
 
 ```sh
@@ -265,7 +267,7 @@ the confirmed places with `pins add`.
 ... pins on --job JOB
 ... pins set p001 --visibility area --job JOB
 ... pins add --name "Old Harbour" --lat LAT --lng LNG --landmark bridge --scenes sc002 --job JOB
-... map plan --from-place p001 --to-place p002 --mode car --style cartoon --job JOB
+... map plan --from-place p001 --to-place p002 --mode car --engine maplibre --online-approved --job JOB
 ... map place --clip MAP.mp4 --job JOB
 ```
 
@@ -295,7 +297,8 @@ experimental. The detector can leave most dead time in the cut.
 ## 6. Export
 
 Export from the originals after review. MP4 follows the dominant supported
-codec and frame size. It re-encodes, so never promise lossless output. Hardware
+codec, at the highest resolution in the user's footage unless they chose
+another size. It re-encodes, so never promise lossless output. Hardware
 decode, scaling and encoding run where supported. Colour, photo motion and
 uneven rates can still cost CPU time. Warn that ungraded log footage stays
 flat. Explain Remotion's licence before offering that export. See
@@ -316,6 +319,10 @@ its `loss-report.json` lists, because no editor receives everything. Name
 `credits.md` when it exists, and every clip whose rights are not confirmed.
 Resolve and Premiere open the original files, so those must stay where they
 are. `references/export-matrix.md` compares the targets.
+
+At the final review, state the film's resolution, frame rate and length, and why
+each was chosen. `preview`, `check` and `export --to mp4` return them as `film`.
+Name any clips that were enlarged, and offer another size or length.
 
 Before calling the cut finished, watch the preview or say plainly that nobody
 has. Offer `trove-video-review` for an independent check.

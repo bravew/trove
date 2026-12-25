@@ -59,10 +59,11 @@ LANDMARKS = (
     "shopping", "panda", "mountain", "beach", "park", "lights",
 )
 MAP_LOOK_QUESTION = (
-    "Which map should the film use? cartoon: a drawn map with little pictures, made on this computer. "
-    "offline: a plain globe and relief, made on this computer. google: the real Google map in 3D; it sends the "
-    "stops to Google and keeps its logo on screen. maplibre: a real street map; it also sends the stops out. "
-    "Or no map."
+    "Which map should the film use? maplibre: a true map from OpenStreetMap with 3D hills, where a 3D car or train "
+    "follows the real road or railway; free, no key, but it sends the stops to open map services. google: the real "
+    "Google map in 3D; it needs a key, sends the stops to Google and keeps its logo on screen. cartoon: a drawing "
+    "with little pictures, made on this computer; the places are not where they really are. offline: a plain globe "
+    "and relief, made on this computer. Or no map. Recommend maplibre when viewers should see the real route."
 )
 CARTOON_SECONDS = 6.5
 MIN_MAP_SECONDS = 3.0
@@ -751,8 +752,8 @@ def _leg_timing(args: Any, style: Optional[str]) -> dict[str, float]:
 
 
 def _map_resolution(timeline: dict, style: Optional[str]) -> str:
-    """A drawn map stays sharp at any size; the others keep the quicker one."""
-    return "4k" if style == "cartoon" and max(timeline.get("size") or [0]) > 1920 else "1080p"
+    """4K for a larger film. Without a style it is the plain relief, which gains nothing, or paid Google frames."""
+    return "4k" if style and max(timeline.get("size") or [0]) > 1920 else "1080p"
 
 
 def _render_commands(
@@ -763,6 +764,9 @@ def _render_commands(
     engine_args = ["--engine", engine]
     if engine == "offline":
         route_args.append("--offline")
+    else:
+        # The routing step looks up roads too, so it must respect the service the user chose.
+        route_args += engine_args
     if style:
         route_args += ["--style", style]
         engine_args += ["--style", style]
@@ -880,7 +884,8 @@ def _project_of_entry(job: Job, entry: dict) -> Optional[Path]:
 
 
 def _check_trip_privacy(trip: dict, pins: list[dict]) -> None:
-    for stop in trip.get("stops", []):
+    waypoints = [w for leg in trip.get("legs", []) for w in leg.get("waypoints") or [] if isinstance(w, dict)]
+    for stop in [*trip.get("stops", []), *waypoints]:
         lat, lng = stop.get("lat"), stop.get("lng")
         if not isinstance(lat, (int, float)) or not isinstance(lng, (int, float)):
             continue
@@ -992,11 +997,18 @@ def run_map_command(args: Any) -> dict:
         project = job.maps_dir / f"{from_id}-{to_id}-{mode}"
         project.mkdir(parents=True, exist_ok=True)
         trip_file = project / "trip.json"
+        # Changes made by hand stay: towns the real line passes through, the panel, and drawn rivers.
+        earlier = read_json(trip_file) if trip_file.is_file() else {}
+        waypoints = ((earlier.get("legs") or [{}])[0] or {}).get("waypoints")
+        if isinstance(waypoints, list) and waypoints:
+            trip["legs"][0]["waypoints"] = waypoints
+            _check_trip_privacy(trip, pins)
+        # The film has its own titles, so the route panel stays off unless trip.json asks for it.
+        trip["hud"] = earlier.get("hud") is True
         if style == "cartoon":
-            trip.update(mapStyle="cartoon", hud=False)
-            earlier = read_json(trip_file) if trip_file.is_file() else {}
+            trip["mapStyle"] = "cartoon"
             if isinstance(earlier.get("cartoon"), dict):
-                trip["cartoon"] = earlier["cartoon"]  # rivers drawn by hand stay
+                trip["cartoon"] = earlier["cartoon"]
         write_json(trip_file, trip)
         plan = {
             "schema": 1, "from": from_id, "to": to_id, "mode": mode, "engine": engine,

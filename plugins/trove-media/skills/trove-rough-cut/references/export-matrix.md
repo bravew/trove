@@ -32,9 +32,12 @@ itself, and the export allows for that.
 ## Review copy and master
 
 Use `preview` for changes. It caches segments and limits the long side to
-1280 pixels. `export --to mp4` goes back to the originals. It uses the most
-common frame size by time, the dominant H.264 or HEVC codec, and 10-bit when
-needed and supported. Unknown codecs and 10-bit H.264 use HEVC. The encoder
+1280 pixels. `export --to mp4` goes back to the originals. The film
+has the shape that most of the cut has, at the highest resolution of that shape
+anywhere in the user's own footage, including clips left out of the cut.
+Downloaded clips and maps do not count. `size` in the draft overrides it. The
+file uses the dominant H.264 or HEVC codec, and 10-bit when needed and
+supported. Unknown codecs and 10-bit H.264 use HEVC. The encoder
 aims above the source bitrate per pixel when that rate is known. Actual
 bitrate varies. This is a new encode, not stream copy. Check the loss report
 for changes to bit depth, HDR, chroma or transfer. Use original-linked exports
