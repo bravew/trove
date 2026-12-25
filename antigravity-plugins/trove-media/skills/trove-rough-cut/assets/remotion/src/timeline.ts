@@ -12,8 +12,11 @@ export type Item = {
   treatment?: string;
   move?: string;
   focus?: [number, number] | null;
+  panels?: string[];
+  layout?: string;
   gain?: number;
   mute?: boolean;
+  sound?: 'lead' | 'under';
   transition?: {kind: string; frames?: number; style?: string} | null;
 };
 export type Track = {id: string; kind: string; role?: string; enabled?: boolean; items?: Item[]};
@@ -157,7 +160,7 @@ export const soundSignature = (timeline: Timeline): unknown[] => {
   const items = tracks.flatMap((track) =>
     (track.items ?? [])
       .filter((i) => i.media)
-      .map((i) => [track.role ?? null, i.media, i.in ?? null, i.at, i.frames, dissolveFrames(i), i.gain ?? null, Boolean(i.mute)]),
+      .map((i) => [track.role ?? null, i.media, i.in ?? null, i.at, i.frames, dissolveFrames(i), i.gain ?? null, Boolean(i.mute), i.sound ?? null]),
   );
   return [programmeFrames(timeline), items];
 };
@@ -196,5 +199,6 @@ export const snapshotSignature = (timeline: Timeline, item: Item): unknown[] => 
           seen.get(u.id) ?? [0, 0],
         ]
       : null,
+    ...(item.treatment === 'collage' ? [item.panels ?? null, item.layout ?? null] : []),
   ];
 };

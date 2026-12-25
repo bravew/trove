@@ -80,7 +80,9 @@ def test_sound_is_in_the_clips_and_the_music_is_apart(package):
     assert tone_level(first, 440) > 0.01 and tone_level(first, 220) < 0.001
     music, _ = decode.read_wav(folder / "music.wav")
     music = music.reshape(-1, 2)
-    assert tone_level(music[:48000], 220) > 0.01 and tone_level(music[:48000], 440) < 0.001
+    # Somebody speaks in the first shot, so the song is off there.  It comes back, and soon fades out with the film.
+    song = music[round(3.3 * 48000):round(4.1 * 48000)]
+    assert tone_level(song, 220) > 0.004 and tone_level(song, 440) < 0.0004 and tone_level(music[:48000], 220) < 0.0004
     assert len(music) == round(150 * 1001 / 30000 * 48000) and abs(music[-1]).max() < 0.001
     assert not (folder / "sounds.wav").exists()
 

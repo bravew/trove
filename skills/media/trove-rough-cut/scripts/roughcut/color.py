@@ -248,8 +248,9 @@ def _used_media(timeline: Optional[dict], media_doc: dict) -> list[str]:
         # Moving a pin deletes the map drawn for it, and only its row under Left out remains.
         gone = {e["id"] for e in media_doc["files"] if e.get("origin") == "map"} - kept
         for item in _used_items(timeline):
-            if item["media"] not in ids and item["media"] not in gone:
-                ids.append(item["media"])
+            for media_id in (item["media"], *(item.get("panels") or (item.get("item") or {}).get("panels") or [])):
+                if media_id not in ids and media_id not in gone:
+                    ids.append(media_id)
         return ids
     return [e["id"] for e in media_doc["files"] if e["kind"] in ("video", "photo")]
 

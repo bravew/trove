@@ -15,10 +15,10 @@ from typing import Optional
 
 import numpy as np
 
-from . import decode, soundtrack, speech
+from . import decode, mixplan, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .formats import Delivery, Space, film_format, format_summary, rate_report
-from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, without_texts
+from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, title_font, without_texts
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
 from .subtitles import with_subtitles
@@ -30,7 +30,7 @@ FLASH_FRAMES = 6
 MUSIC_FADE_S = 1.5
 LOUDNESS_LUFS = -14
 PEAK_DBTP = -1.5  # room for what the AAC encoder adds; the file stays under -1 dBTP
-MUSIC_DB, ALONE_DB = -14, -3  # the music under other sound, and on its own
+MUSIC_DB, ALONE_DB = -9, -3  # the music between stretches of camera sound, and in a film without any
 
 
 def engine(script: str, args: list[str], what: str) -> dict:
@@ -204,7 +204,8 @@ def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]
                 space: Space = Space(), film: bool = False) -> Canvas:
     canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
                     beneath=snapshot_backgrounds(timeline), seen=reach(timeline), space=space, film=film,
-                    uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"))
+                    uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"),
+                    title_font=title_font(job, timeline.get("features") or {}))
     from .color import attach_grade
 
     attach_grade(canvas, timeline)
@@ -222,8 +223,13 @@ def _progress(done: int, total: int) -> None:
         print(f"rendered {done} of {total} segments", file=sys.stderr, flush=True)
 
 
+def music_db(peak: float) -> float:
+    """The music's volume, given the loudest camera sound: without any there is nothing to balance it with."""
+    return MUSIC_DB if peak > 0.003 else ALONE_DB
+
+
 def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work: Path, made: list[Path]) -> tuple[Path, float]:
-    """``picture`` with the main sound under it and the music ducked below that.
+    """``picture`` with the main sound and the music, both already at their planned volume.
 
     Returns ``(file, peak of the main sound)`` and adds its files to ``made``.
     """
@@ -240,10 +246,7 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
         music, lowered = soundtrack.headroom(music)
         decode.write_wav(bed, music)
         args += ["--music", str(bed), "--music-fade-out", str(MUSIC_FADE_S)]
-        # With no other sound there is nothing to stay under.
-        heard = peak > 0.003
-        args += ["--duck"] if heard else []
-        args += ["--music-volume", f"{(MUSIC_DB if heard else ALONE_DB) + lowered:.2f}"]
+        args += ["--music-volume", f"{music_db(peak) + lowered:.2f}"]
     engine("audio.py", [*args, "-o", str(mixed)], "mixing the sound")
     return mixed, peak
 
@@ -306,7 +309,9 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
             path.unlink(missing_ok=True)
         if not any(work.iterdir()):
             work.rmdir()
-    return {"segments": segments, "files": files, "reused": reused, "sound": main, "frames": count,
+    # Level jumps are judged on what is heard, not on the camera alone.
+    heard = main if music is None else main + music * 10 ** (music_db(peak) / 20)
+    return {"segments": segments, "files": files, "reused": reused, "sound": heard, "frames": count,
             "loudness": loud}
 
 
@@ -378,6 +383,7 @@ def run_preview_command(args) -> dict:
         "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
         "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
         "rates": rate_report(timeline, media),
+        "music_off": mixplan.report(canvas, timeline, first, last),
     }
     write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
     return report

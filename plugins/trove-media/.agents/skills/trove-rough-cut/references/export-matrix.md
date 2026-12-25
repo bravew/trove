@@ -1,5 +1,8 @@
 # Exports and what each one keeps
 
+The usual result is `mp4`. Every other target is a project for another program:
+make it only when the user asks for it by name.
+
 Every export goes to `JOB/exports/r<revision>/<target>/` with a
 `loss-report.json`. Read the report and tell the user what was lost before they
 open the file. `credits.md` is added when the cut uses b-roll, maps or place

@@ -15,12 +15,14 @@ import sys
 import tempfile
 from fractions import Fraction
 from pathlib import Path
+from typing import Optional
 
 from PIL import Image
 
 from .common import Job, RoughCutError, parse_rate
+from .fonts import title_font_stamp
 from .photos import BAKED_DIR, dissolve_handles
-from .picture import TITLE_RENDERER, Segment, draw_title, frame_count, render_segment, title_layer, title_state
+from .picture import TITLE_RENDERER, Segment, draw_title, frame_count, render_segment, title_font, title_layer, title_state
 from .preview import film_canvas, output_size
 from .subtitles import with_subtitles
 from .timeline import iter_items, main_track
@@ -56,15 +58,17 @@ def _write(frames: list[tuple[Image.Image, int]], size: tuple[int, int], rate: F
     return " | ".join(text[-3:]) or f"{encoder} did not write {wanted} frames"
 
 
-def _over_picture(item: dict, size: tuple[int, int], rate: Fraction, raised: bool, folder: Path) -> Path:
+def _over_picture(item: dict, size: tuple[int, int], rate: Fraction, raised: bool, folder: Path,
+                  fonts: Optional[dict] = None) -> Path:
     """A transparent clip of one title with its entrance and exit."""
     style = item.get("style", "plain")
-    key = json.dumps([CLIP_VERSION, TITLE_RENDERER, item["text"], style, item["frames"], size, str(rate), raised])
+    key = json.dumps([CLIP_VERSION, TITLE_RENDERER, item["text"], style, item["frames"], size, str(rate), raised,
+                      *([title_font_stamp(fonts)] if fonts else [])])
     out = folder / f"{item['id']}-{hashlib.sha256(key.encode()).hexdigest()[:24]}.mov"
     if out.is_file():
         return out
     folder.mkdir(parents=True, exist_ok=True)
-    art = draw_title(item["text"], size, over=True, style=style, raised=raised)
+    art = draw_title(item["text"], size, over=True, style=style, raised=raised, fonts=fonts)
     runs: list[list] = []
     for frame in range(item["frames"]):
         state = title_state(item, frame, rate)
@@ -109,6 +113,6 @@ def bake_titles(job: Job, timeline: dict, media: dict) -> dict[str, dict]:
             made[item["id"]] = {"path": str(path), "head": head, "frames": head + item["frames"] + tail, "alpha": False}
         else:
             raised = any(line["at"] < end and start < line["at"] + line["frames"] for line in lines)
-            path = _over_picture(item, size, rate, raised, folder)
+            path = _over_picture(item, size, rate, raised, folder, title_font(job, timeline.get("features") or {}))
             made[item["id"]] = {"path": str(path), "head": 0, "frames": item["frames"], "alpha": True}
     return made

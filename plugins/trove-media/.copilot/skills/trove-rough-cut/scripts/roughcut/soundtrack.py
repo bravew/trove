@@ -1,7 +1,8 @@
 """Build the programme's sound from the tracks, exact to the sample.
 
 The main shots keep their own sound under b-roll.  B-roll is silent.  Music
-goes to a bed of its own, and trove-ffmpeg lowers it under the main sound.
+goes to a bed of its own.  ``mixplan`` decides where the camera's sound leads and
+the music is off, and where the music leads.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import decode
+from . import decode, mixplan
 from .common import frames_to_seconds, parse_fraction
 from .picture import Canvas
 from .timeline import main_track, visible_tracks
@@ -20,6 +21,8 @@ EDGE = 240  # 5 ms, enough to stop a click
 CEILING = 0.97
 LIMIT_BLOCK = 48  # 1 ms
 LIMIT_REACH = 30  # the limiter turns down and up over this many blocks
+JOIN_S = 0.3  # two shots' sounds cross over this long at a cut
+SONG_IN_S = 1.0  # a song that starts partway through fades in
 MUSIC_FADE_S = 1.5  # a song that ends before the picture fades out instead of stopping
 
 
@@ -51,8 +54,13 @@ def continues(previous: Optional[dict], item: dict, rate: Fraction) -> bool:
     return abs(end - parse_fraction(item.get("in") or "0/1")) < Fraction(1, 2) / rate
 
 
-def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[np.ndarray]:
+def _lay(canvas: Canvas, items: list[dict], total: int, first: int, soft: bool = False) -> Optional[np.ndarray]:
     """One track's sound on a silent bed.  Dissolves cross-fade, cuts get a 5 ms edge.
+
+    With ``soft`` a cut crosses over too: each sound reaches a little past its
+    picture, into the footage that was cut away, so a new street does not start
+    with a bump.  Next to a silent or muted shot the fade stays inside its own
+    shot, so nothing that was cut away is heard there.
 
     A ``mute`` shot is picture only: a game cut takes its sound from one camera
     on a track of its own.
@@ -75,9 +83,30 @@ def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[
             touching = incoming and outgoing and outgoing["at"] + outgoing["frames"] == incoming["at"]
             return transition.get("frames", 0) if touching and transition.get("kind") == "dissolve" else 0
 
+        def same(other: Optional[dict]) -> bool:
+            return bool(other) and (other.get("gain") or 0) == (item.get("gain") or 0)
+
+        def meets(earlier: Optional[dict], later: Optional[dict], other: Optional[dict]) -> bool:
+            """True when the shot on the other side of this cut is heard too."""
+            source = canvas.media.get((other or {}).get("media") or "")
+            return bool(source) and has_sound(canvas, source) and earlier["at"] + earlier["frames"] == later["at"]
+
+        def crossing(other: dict) -> int:
+            """Even frames of cross-over at a cut that is not a dissolve."""
+            return min(max(2, round(JOIN_S * rate / 2) * 2), min(item["frames"], other["frames"]) // 2 * 2)
+
+        flows_in, flows_out = continues(before, item, rate), continues(item, after, rate) if after else False
         fade_in, fade_out = dissolve(item, before), dissolve(after, item)
-        start = item["at"] - fade_in // 2
-        end = item["at"] + item["frames"] + (fade_out - fade_out // 2)
+        alone = min(max(1, round(JOIN_S * rate / 2)), item["frames"] // 2) if soft else 0  # a fade inside the shot
+        early, late = fade_in // 2, fade_out - fade_out // 2
+        if soft and not fade_in and not (flows_in and same(before)) and item["at"] > 0:
+            fade_in = crossing(before) if meets(before, item, before) else alone
+            early = fade_in // 2 if meets(before, item, before) else 0
+        if soft and not fade_out and not (flows_out and same(after)):
+            fade_out = crossing(after) if meets(item, after, after) else alone
+            late = fade_out - fade_out // 2 if meets(item, after, after) else 0
+        start = item["at"] - early
+        end = item["at"] + item["frames"] + late
         left, right = sample(start - first, rate), sample(end - first, rate)
         if right <= 0 or left >= total:
             continue
@@ -89,13 +118,12 @@ def _lay(canvas: Canvas, items: list[dict], total: int, first: int) -> Optional[
         sound = np.concatenate([np.zeros((silent, 2), np.float32), sound])[:length].copy()
         if item.get("gain"):
             sound *= 10 ** (item["gain"] / 20)
-        def same(other: Optional[dict]) -> bool:
-            return bool(other) and (other.get("gain") or 0) == (item.get("gain") or 0)
-
-        for frames, joined, head in ((fade_in, same(before) and continues(before, item, rate), True), (fade_out, same(after) and continues(item, after, rate), False)):
+        for frames, joined, flows, head in ((fade_in, same(before) and flows_in, flows_in, True), (fade_out, same(after) and flows_out, flows_out, False)):
             if frames:
                 count = min(length, sample(frames, rate))
-                ramp = np.sin(np.linspace(0, np.pi / 2, count, dtype=np.float32))[:, None]
+                ramp = np.linspace(0, 1, count, dtype=np.float32)[:, None]
+                # One unbroken sound at two volumes adds up by itself; two different sounds need equal power.
+                ramp = ramp if flows else np.sin(ramp * np.pi / 2)
             elif not joined:
                 count = min(length // 2, EDGE)
                 ramp = np.linspace(0, 1, count, dtype=np.float32)[:, None]
@@ -118,25 +146,37 @@ def headroom(bed: np.ndarray) -> tuple[np.ndarray, float]:
 
 
 def _fade_music(bed: np.ndarray, items: list[dict], first: int, total: int, rate: Fraction) -> None:
-    """Fade a song that ends before the picture, so it does not stop dead."""
-    if not items:
-        return
-    end = sample(max(i["at"] + i["frames"] for i in items) - first, rate)
-    if end >= total:
-        return  # the mix fades the bed at the end of the programme
-    count = min(end, round(MUSIC_FADE_S * RATE))
-    if count > 0:
-        bed[end - count:end] *= np.linspace(1, 0, count, dtype=np.float32)[:, None]
+    """Fade a song that stops before the picture, and one that starts partway through, so neither jumps."""
+    order = sorted(items, key=lambda i: i["at"])
+    for index, item in enumerate(order):
+        before = order[index - 1] if index else None
+        after = order[index + 1] if index + 1 < len(order) else None
+        if parse_fraction(item.get("in") or "0/1") > 0 and not (before and before["at"] + before["frames"] >= item["at"]):
+            _slope(bed, sample(item["at"] - first, rate), round(SONG_IN_S * RATE), rising=True)
+        end = sample(item["at"] + item["frames"] - first, rate)
+        # At the end of the programme the mix itself fades the bed.
+        if end < total and not (after and after["at"] <= item["at"] + item["frames"]):
+            _slope(bed, end - round(MUSIC_FADE_S * RATE), round(MUSIC_FADE_S * RATE), rising=False)
 
 
-def build(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[np.ndarray, Optional[np.ndarray]]:
-    """``(main sound, music bed or None)`` for programme frames ``[first, last)``."""
+def _slope(bed: np.ndarray, start: int, count: int, *, rising: bool) -> None:
+    low, high = max(0, start), min(len(bed), start + count)
+    if low < high:
+        shape = (np.arange(low, high) - start) / count
+        bed[low:high] *= (shape if rising else 1 - shape).astype(np.float32)[:, None]
+
+
+def build(canvas: Canvas, timeline: dict, first: int, last: int, whole: Optional[dict] = None) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    """``(main sound, music bed or None)`` for programme frames ``[first, last)``, each at its planned volume.
+
+    ``whole`` is the full timeline when ``timeline`` holds only some of its tracks.
+    """
     total = sample(last - first, canvas.rate)
     main = np.zeros((total, 2), dtype=np.float32)
     music = None
-    tracks = [main_track(timeline)] + visible_tracks(timeline, "audio")
-    for track in tracks:
-        bed = _lay(canvas, track.get("items", []), total, first)
+    shots = main_track(timeline)
+    for track in [shots] + visible_tracks(timeline, "audio"):
+        bed = _lay(canvas, track.get("items", []), total, first, soft=track is shots)
         if bed is None:
             continue
         if track.get("role") == "music":
@@ -144,6 +184,10 @@ def build(canvas: Canvas, timeline: dict, first: int, last: int) -> tuple[np.nda
             music = bed if music is None else music + bed
         else:
             main += bed
+    planned = mixplan.gains(canvas, whole or timeline, first, total, RATE) if music is not None and (whole or main.any()) else None
+    if planned:
+        main *= planned[0][:, None]
+        music *= planned[1][:, None]
     return main, music
 
 
