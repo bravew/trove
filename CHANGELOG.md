@@ -279,6 +279,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.26] - 2026-12-26
+
+### What's Changed
+* refactor(media)!: rename trove-rough-cut to trove-auto-cut by @bravew in https://github.com/bravew/trove/pull/149
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.25.1...v2026.12.26
+
 ## [2026.12.25.1] - 2026-12-25
 
 ### What's Changed
