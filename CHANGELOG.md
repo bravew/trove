@@ -8,6 +8,11 @@ release process.
 
 ### Behavior changes — read before upgrading
 
+- **`trove-rough-cut` is now `trove-auto-cut`.** Call it by the new name; the old
+  one is gone. The `roughcut` command, the `TROVE_ROUGHCUT_*` variables and
+  `-roughcut` job folders are unchanged, so existing jobs still open. The download
+  cache moved to `~/.cache/trove-auto-cut`; the old `~/.cache/trove-rough-cut`
+  folder is no longer read.
 - **`trove-ffmpeg` now requires FFmpeg 6.1+ and Python 3.10+.** It moved from
   upstream 2.5.1 to 3.2.3. The 3.0 release changed the cut defaults, so a cut
   that previously re-encoded may now stream-copy unless you ask for a
@@ -136,7 +141,7 @@ release process.
 
 ### Added
 
-- `trove-rough-cut` in `trove-media`. It turns a folder of raw travel footage
+- `trove-auto-cut` in `trove-media`. It turns a folder of raw travel footage
   and photos into a reviewed first cut. It reads capture time, place and colour
   profile from the files, finds covered, dark, shaky and left-running ranges,
   and writes a storyboard with exact timecodes that can be edited in any later

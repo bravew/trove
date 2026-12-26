@@ -47,7 +47,7 @@ skills:
   - path: ./skills/trove-layer-behind-subject
     platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
-  - path: ./skills/trove-rough-cut
+  - path: ./skills/trove-auto-cut
     platforms: [claude, cursor, codex, agents, antigravity, gemini, opencode, copilot]
     category: designs-media
   - path: ./skills/trove-cinetic-studio
