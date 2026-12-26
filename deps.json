@@ -11,6 +11,13 @@
       "trove-architect",
       "trove-worktree"
     ],
+    "trove-auto-cut": [
+      "trove-broll-ingest",
+      "trove-cinetic-studio",
+      "trove-ffmpeg",
+      "trove-video-mapview",
+      "trove-video-review"
+    ],
     "trove-autoplan": [
       "trove-release-notes",
       "trove-spec",
@@ -117,13 +124,6 @@
       "trove-secret-scan",
       "trove-security-review"
     ],
-    "trove-rough-cut": [
-      "trove-broll-ingest",
-      "trove-cinetic-studio",
-      "trove-ffmpeg",
-      "trove-video-mapview",
-      "trove-video-review"
-    ],
     "trove-secret-scan": [],
     "trove-security-review": [
       "trove-secret-scan"
@@ -203,10 +203,10 @@
       "trove-plan"
     ],
     "trove-broll-ingest": [
-      "trove-rough-cut"
+      "trove-auto-cut"
     ],
     "trove-cinetic-studio": [
-      "trove-rough-cut"
+      "trove-auto-cut"
     ],
     "trove-commit": [
       "trove-ship"
@@ -219,13 +219,13 @@
       "trove-why"
     ],
     "trove-ffmpeg": [
+      "trove-auto-cut",
       "trove-beat-sync",
       "trove-broll-ingest",
       "trove-food-video",
       "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
-      "trove-rough-cut",
       "trove-take-cut",
       "trove-video-edit",
       "trove-video-mapview",
@@ -310,15 +310,15 @@
       "trove-tdd"
     ],
     "trove-video-mapview": [
-      "trove-rough-cut"
+      "trove-auto-cut"
     ],
     "trove-video-review": [
+      "trove-auto-cut",
       "trove-food-video",
       "trove-game-broadcast",
       "trove-layer-behind-subject",
       "trove-play-breakdown",
       "trove-product-video",
-      "trove-rough-cut",
       "trove-video-edit",
       "trove-video-mapview",
       "trove-voice-dub"

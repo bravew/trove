@@ -303,9 +303,9 @@ none of it. Versions are the pinned ones in `scripts/requirements.txt`,
 
 Package licenses do not grant rights to the user's footage, fonts or media.
 
-## Rough cut packages
+## Auto cut packages
 
-`trove-rough-cut` bundles no third-party code, model or data. On first use
+`trove-auto-cut` bundles no third-party code, model or data. On first use
 `uv` installs the packages in its lock file on the user's machine:
 
 - OpenTimelineIO 0.18.1 and `otio-fcp-adapter` 1.0.0 (Apache-2.0). They write
