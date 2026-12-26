@@ -37,7 +37,7 @@ from .layout import find_media
 from .picture import load_photo, title_font
 from .timeline import load_media, load_timeline, new_id, validate_media
 
-RENDERER = 1  # raise it when the same request would give another picture
+RENDERER = 2  # raise it when the same request would give another picture
 CLIPS_DIR = "photo-clips"
 LOOKS = ("gallery", "table", "film", "postcards")
 # Seconds a photo needs in each look, and the seconds around them.

@@ -293,9 +293,9 @@ function table() {
     const p = travel(Math.min(t, body - 1e-6), slot, N, 0.5);
     const i = clamp(Math.floor(p), 0, N - 1), j = Math.min(N - 1, i + 1), f = clamp(p - i);
     const away = ending ? smooth(part(t, body - 0.25, body + ending * 0.72)) : 0;
-    const hop = Math.sin(Math.PI * f) * (N > 1 ? 0.07 : 0);  // a little lift while it moves
     const cx = mix(mix(spots[i].x, spots[j].x, f), (left + right) / 2, away), cy = mix(mix(spots[i].y, spots[j].y, f), (top + bottom) / 2, away);
-    const zoom = mix(1.06 - hop + 0.012 * (t / slot - i), all * (1 + 0.012 * (t - L)), away);
+    // The view travels at one size; it only pulls back once, to show every print at the end.
+    const zoom = mix(1.06, all * (1 + 0.012 * (t - L)), away);
     const turn = mix(-0.35 * mix(spots[i].turn, spots[j].turn, f), 0, away) + Math.sin(t * 0.5) * 0.25;
     board.style.transform = `scale(${zoom.toFixed(6)}) rotate(${turn.toFixed(5)}deg) translate(${px(-cx)}, ${px(-cy)})`;
     prints.forEach((one, k) => {
@@ -374,9 +374,8 @@ function film() {
   return (t) => {
     const p = travel(t, slot, N, 0.46) - 0.9 * (1 - out(part(t, -S.handle, 0.75)));
     behind(t, p);
-    const nearest = Math.abs(p - Math.round(p));
-    const calm = 1 - smooth(clamp(nearest * 2));
-    main.root.style.transform = `rotate(${(-2.6 + Math.sin(t * 0.45) * 0.5).toFixed(4)}deg) scale(${mix(0.95, 1.03, calm).toFixed(5)})`;
+    // One size and one angle: a strip that grows at every stop and rocks is tiring to watch.
+    main.root.style.transform = 'rotate(-2.6deg)';
     main.move.style.transform = `translateX(${px(-place(main.centres, p + extra))})`;
     main.images.forEach((image, k) => {
       image.style.filter = `brightness(${mix(0.42, 1, smooth(clamp(1.15 - Math.abs(p + extra - k)))).toFixed(4)})`;
