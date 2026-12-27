@@ -22,6 +22,13 @@ Resolve and MP4 exports read the same file.
 - Title text and photo moves need no refresh. A small trim shows in Studio at
   once, but the sound was mixed for the old cut, so refresh before rendering.
   New shots, longer trims and colour changes need the refresh too.
+- A gallery with a curated theme is drawn here from upright, graded copies of
+  its photos, by `src/album.js`. The MP4 uses the same file, but a change you
+  make to it here reaches only this project. Changing the gallery's photos,
+  length, theme or their order among the galleries needs a refresh. Galleries
+  with your own page or an older scene, and collages, are video clips.
+- A project exported before albums could be edited keeps its old code, so a
+  refresh makes its galleries video clips. Export into a new folder instead.
 - A snapshot freezes the shot before it, so editing that shot (even a title
   card's text) needs a refresh.
 - Styled transitions are drawn as plain cross fades and a loop is not drawn.
@@ -39,7 +46,8 @@ skill; set `ROUGHCUT_SCRIPTS` to the skill's `scripts` folder if it has moved.
 ## Components
 
 `src/components/` has one file each for clips, map clips, photos with moves,
-titles and dissolves. The photo maths is in `src/photo.ts`, and the frame rules
+galleries, titles and dissolves. The gallery layouts and motion are in
+`src/album.js`, the photo maths is in `src/photo.ts`, and the frame rules
 (which shot shows on which frame) are in `src/timeline.ts`.
 
 ## Special-effect shots

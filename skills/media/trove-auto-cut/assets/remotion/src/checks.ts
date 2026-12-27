@@ -1,10 +1,12 @@
 // Is the prepared media still right for the timeline.json of this moment?
+import type {AlbumScene} from './album.js';
 import {flatten, fraction, itemsById, snapshotSignature, soundSignature} from './timeline.ts';
 import type {Item, Timeline} from './timeline.ts';
 
 export type VideoCopy = {media: string; file: string; start: string; frames: number};
 export type PhotoCopy = {media: string; file: string; size: [number, number]};
 export type BakedCopy = {file: string; head: number; frames: number; signature: unknown[]};
+export type AlbumCopy = {scene: AlbumScene; signature: unknown[]};
 export type Manifest = {
   rate: string | number;
   size: [number, number];
@@ -13,6 +15,7 @@ export type Manifest = {
   videos: Record<string, VideoCopy>;
   photos: Record<string, PhotoCopy>;
   baked: Record<string, BakedCopy>;
+  albums?: Record<string, AlbumCopy>;
   sound: {file: string; signature: unknown[]};
 };
 
@@ -67,6 +70,16 @@ export const movieOf = (
   return {file, first};
 };
 
+// The scene of a gallery that album.js draws, why it cannot be used, or null for any other item.
+export const albumOf = (timeline: Timeline, manifest: Manifest, item: Item): {scene: AlbumScene} | {problem: string} | null => {
+  const album = item.treatment === 'gallery' ? manifest.albums?.[item.id] : undefined;
+  if (!album) return null;
+  if (JSON.stringify(album.signature) !== JSON.stringify(snapshotSignature(timeline, item))) {
+    return {problem: `${item.id}: the gallery is out of date`};
+  }
+  return {scene: album.scene};
+};
+
 export const problems = (timeline: Timeline, manifest: Manifest, {sound = true} = {}): string[] => {
   const found: string[] = [];
   if (fraction(timeline.rate) !== fraction(manifest.rate)) found.push('the frame rate changed');
@@ -75,7 +88,10 @@ export const problems = (timeline: Timeline, manifest: Manifest, {sound = true} 
   const items = itemsById(timeline);
   for (const [id, need] of needs(timeline)) {
     const item = items.get(id)!;
-    if (isMovie(item)) {
+    const album = albumOf(timeline, manifest, item);
+    if (album) {
+      if ('problem' in album) found.push(album.problem);
+    } else if (isMovie(item)) {
       const movie = movieOf(timeline, manifest, item, need);
       if ('problem' in movie) found.push(movie.problem);
     } else if (item.type === 'photo' && manifest.photos[id]?.media !== item.media) {

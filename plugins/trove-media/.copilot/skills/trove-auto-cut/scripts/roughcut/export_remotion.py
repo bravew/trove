@@ -5,6 +5,8 @@ The project holds no timeline of its own: it imports the job's
 made again by a refresh: constant-rate H.264 copies of the ranges used, upright
 photos, the mixed sound and the snapshot clips.  ``assets/remotion`` holds the
 code; its ``src/timeline.ts`` and ``src/photo.ts`` port the preview's rules.
+A curated gallery stays editable: its photos are copied and ``src/album.js``,
+which the MP4 capture page also uses, draws them.  Other galleries are clips.
 """
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from PIL import Image, ImageOps
 from . import decode, soundtrack
 from .common import Job, RoughCutError, ensure_within, frac_str, frames_to_seconds, parse_fraction, parse_rate, read_json, utc_now, write_json
 from .labels import styled_titles
-from .photoclip import gallery_notes, gallery_turn
+from .photoclip import _gallery, _write_ground, _write_pictures, can_draw, gallery_notes, gallery_turn
 from .picture import WORKERS, Canvas, Segment, flatten, held_frames, load_photo, reach, render_segment, snapshot_backgrounds
 from .preview import FULL_LONG_SIDE, make_canvas, mix_sound, output_size
 from .timeline import GROUPS, items_by_id, main_track, timeline_length_frames, visible_tracks
@@ -125,6 +127,11 @@ def _baked(canvas: Canvas, timeline: dict, item: dict, folder: Path) -> dict:
     }
 
 
+def _upright(canvas: Canvas, item: dict, entry: dict, path: Path) -> Image.Image:
+    photo = canvas.photo_grade(item, entry, path) if canvas.photo_grade is not None else None
+    return photo if photo is not None else load_photo(path, int(entry.get("rotate_fix") or 0))
+
+
 def _photo_copy(canvas: Canvas, item: dict, folder: Path) -> dict:
     """The photo upright, in sRGB and graded, no larger than a move needs."""
     entry = canvas.media[item["media"]]
@@ -134,8 +141,7 @@ def _photo_copy(canvas: Canvas, item: dict, folder: Path) -> dict:
     limit = 2 * max(canvas.size)
     key = hashlib.sha256(json.dumps(
         [str(path), stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix"), look, limit], default=str).encode()).hexdigest()[:16]
-    photo = canvas.photo_grade(item, entry, path) if canvas.photo_grade is not None else None
-    photo = photo if photo is not None else load_photo(path, int(entry.get("rotate_fix") or 0))
+    photo = _upright(canvas, item, entry, path)
     out = folder / f"{item['id']}-{key}.jpg"
     if not out.is_file():
         small = ImageOps.contain(photo, (limit, limit), Image.Resampling.LANCZOS) if max(photo.size) > limit else photo
@@ -144,6 +150,40 @@ def _photo_copy(canvas: Canvas, item: dict, folder: Path) -> dict:
         partial.replace(out)
     # The layout uses the photo's own shape, which a smaller copy rounds.
     return {"media": entry["id"], "file": f"media/{out.name}", "size": list(photo.size)}
+
+
+def _albums(canvas: Canvas, items: list[dict]) -> dict[str, dict]:
+    """The galleries that ``album.js`` can draw.  A user's own page and the older scenes stay clips."""
+    found = {item["id"]: _gallery(canvas, item)[2] for item in items if item.get("treatment") == "gallery"}
+    return {item_id: made for item_id, made in found.items() if made["scene"].get("album")}
+
+
+def _draws_albums(project: Path) -> bool:
+    """A refresh keeps the code an earlier export wrote, which may know nothing of albums."""
+    needed = {"album.js": "albumScene", "checks.ts": "albumOf", "Layer.tsx": "albumOf(", "Shot.tsx": "albumOf("}
+    return all((project / "src" / name).is_file() and word in (project / "src" / name).read_text("utf-8")
+               for name, word in needed.items())
+
+
+def _album_copy(canvas: Canvas, timeline: dict, item: dict, made: dict, folder: Path) -> dict:
+    """The scene album.js draws, with the photos and background picture sized as for the MP4."""
+    with tempfile.TemporaryDirectory(dir=folder) as temporary:
+        work = Path(temporary)
+
+        def keep(name: str) -> str:
+            kept = f"{item['id']}-{hashlib.sha256((work / name).read_bytes()).hexdigest()[:16]}.jpg"
+            (work / name).replace(folder / kept)
+            return f"media/{kept}"
+
+        pictures = ((entry["id"], _upright(canvas, item, entry, path)) for entry, path in made["photos"])
+        photos = [{"id": row["id"], "src": keep(row["src"]), "w": row["w"], "h": row["h"], "caption": []}
+                  for row in _write_pictures(pictures, work, made["size"])]
+        background = dict(made["scene"]["background"])
+        _write_ground(work, made["ground"], made["image"], made["size"])
+        if (work / "bg.jpg").is_file():
+            background["src"] = keep("bg.jpg")
+    return {"scene": {**made["scene"], "background": background, "photos": photos},
+            "signature": snapshot_signature(timeline, item, None)}
 
 
 def _sound(canvas: Canvas, timeline: dict, total: int, out: Path) -> None:
@@ -167,18 +207,20 @@ def _sound(canvas: Canvas, timeline: dict, total: int, out: Path) -> None:
         partial.replace(out)
 
 
-def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path) -> dict:
+def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path, albums: dict[str, dict]) -> dict:
     folder = public / "media"
     folder.mkdir(parents=True, exist_ok=True)
     items = [item for track in visible_tracks(timeline, "video") for item in track.get("items", []) if item.get("media")]
     def one(item: dict) -> tuple[str, str, dict]:
+        if item["id"] in albums:
+            return "albums", item["id"], _album_copy(canvas, timeline, item, albums[item["id"]], folder)
         if item["type"] != "photo":
             return "videos", item["id"], _video_copy(canvas, timeline, item, folder)
         if item.get("treatment") in ("snapshot", *GROUPS):
             return "baked", item["id"], _baked(canvas, timeline, item, folder)
         return "photos", item["id"], _photo_copy(canvas, item, folder)
 
-    made: dict = {"videos": {}, "photos": {}, "baked": {}}
+    made: dict = {"videos": {}, "photos": {}, "baked": {}, "albums": {}}
     with ThreadPoolExecutor(WORKERS) as pool:
         for done, (kind, item_id, copy) in enumerate(pool.map(one, items), 1):
             made[kind][item_id] = copy
@@ -191,6 +233,10 @@ def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path) -> dict:
 
 def _files(manifest: dict) -> set[str]:
     names = {copy["file"] for kind in ("videos", "photos", "baked") for copy in manifest.get(kind, {}).values()}
+    for album in manifest.get("albums", {}).values():
+        scene = album["scene"]
+        names |= {photo["src"] for photo in scene["photos"]}
+        names |= {scene["background"]["src"]} if scene["background"].get("src") else set()
     if not all(re.fullmatch(r"media/[a-zA-Z0-9_-]+-(?:[0-9a-f]{16}\.jpg|[0-9a-f]{24}\.mp4)", name) for name in names):
         raise RoughCutError("invalid generated media name in Remotion manifest")
     return names
@@ -234,7 +280,7 @@ def _copy_code(out_dir: Path) -> list[str]:
     return kept
 
 
-def _loss_report(canvas: Canvas, timeline: dict) -> dict:
+def _loss_report(canvas: Canvas, timeline: dict, albums: dict[str, dict]) -> dict:
     items = [i for track in visible_tracks(timeline, "video") for i in track.get("items", [])]
     lost = [
         {"kind": "disabled_track", "track": track["id"],
@@ -262,7 +308,7 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
     lost += [
         {"kind": "photo_baked", "item": i["id"],
          "detail": "the snapshot, collage or gallery is a video clip; a change to it or to the shot behind it needs a refresh"}
-        for i in items if i["type"] == "photo" and i.get("treatment") in ("snapshot", *GROUPS)
+        for i in items if i["type"] == "photo" and i.get("treatment") in ("snapshot", *GROUPS) and i["id"] not in albums
     ]
     if timeline.get("color_hash"):
         lost.append({"kind": "colour", "detail": "the grade is burnt into the copies and photos; change it with "
@@ -278,7 +324,11 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
     ]
     if list(canvas.size) != list(timeline["size"]):
         lost.append({"kind": "resolution", "detail": "project media is scaled for editing; export the original-size MP4 separately"})
-    notes += canvas.notes + held_frames(canvas, flatten(timeline)) + gallery_notes(canvas.items.values(), canvas.rate)
+    if albums:
+        notes.append(f"these galleries are drawn in the project from their photos and can be edited in src/album.js: {', '.join(sorted(albums))}")
+    # Without Chrome the preview shows collages, but the project still draws its albums.
+    noted = [item for item in canvas.items.values() if can_draw() or item["id"] not in albums]
+    notes += canvas.notes + held_frames(canvas, flatten(timeline)) + gallery_notes(noted, canvas.rate)
     return {"target": "remotion", "revision": timeline.get("revision", 0), "lost": lost, "notes": notes}
 
 
@@ -301,9 +351,13 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
         ensure_within(out_dir, out_dir / subdir)
     _open_project(job, out_dir)
     kept = _copy_code(out_dir)
+    albums = _albums(canvas, items)
+    older = sorted(albums) if albums and not _draws_albums(out_dir) else []
+    if older:
+        albums = {}
     manifest_file = out_dir / MANIFEST
     old = _files(read_json(manifest_file)) if manifest_file.is_file() else set()
-    made = _prepare(canvas, timeline, total, out_dir / "public")
+    made = _prepare(canvas, timeline, total, out_dir / "public", albums)
     manifest_file.parent.mkdir(parents=True, exist_ok=True)
     write_json(manifest_file, {
         "_note": "Written by roughcut; do not edit. Run 'npm run refresh'.",
@@ -319,7 +373,10 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     for name in old - _files(made):
         (out_dir / "public" / name).unlink(missing_ok=True)
     (out_dir / "LICENCE-NOTE.md").write_text(f"# Remotion licence\n\n{LICENCE}\n", encoding="utf-8")
-    report = _loss_report(canvas, timeline)
+    report = _loss_report(canvas, timeline, albums)
+    if older:
+        report["notes"].append(f"{', '.join(older)}: made as video clips, because this project's code is older than editable albums; "
+                               "export into a new folder to get them")
     if kept:
         report["notes"].append(f"these files differ from the skill's template and were kept: {', '.join(kept)}")
     write_json(out_dir / "loss-report.json", report)

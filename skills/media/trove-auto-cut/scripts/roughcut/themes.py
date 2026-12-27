@@ -18,7 +18,9 @@ from PIL import Image
 SCENES = ("gallery", "table", "film", "postcards", "mosaic", "stack", "wall")
 BACKGROUNDS = ("auto", "paper", "linen", "cork", "solid", "gradient", "blur", "footage", "image")
 FRAMES = ("print", "polaroid", "gilt", "none")
-MOTIONS = ("calm", "travel", "lively")
+FAMILIES = ("fade", "lift", "unveil", "illuminate", "slide", "reduced")
+MOTIONS = ("calm", "travel", "lively", *FAMILIES)
+PRESENTATIONS = ("hero-first", "detail-each", "assemble", "detail-off")
 PACES = {"calm": 1.15, "normal": 1.0, "quick": 0.85}
 TEXTURES = ("paper", "linen", "cork")
 COLOURS = {"paper": ["#e9dcc2"], "linen": ["#d9d2c5"], "cork": ["#b98a55"], "solid": ["#1d1b19"], "gradient": ["#2a2f45", "#0e0f16"]}
@@ -38,7 +40,42 @@ THEMES: dict[str, dict] = {
 # scene is used in turn except the running film strip, which is there when asked for.
 DEFAULT = "album"
 OFF = "off"  # saved instead of a theme: photos of one moment are not put together
-KEYS = ("theme", "scenes", "background", "frame", "motion", "template")
+# Layout, paper and motion choices are independent. Names of old presets remain valid.
+def _collection(layouts: str, grounds: str, motions: str, mount: str, ink: str) -> dict:
+    return {"layouts": layouts.split(), "grounds": grounds.split(), "motions": motions.split(), "mount": mount, "ink": ink}
+
+
+CURATED = {
+    "editorial": _collection("lead columns split", "#f6f3ec #deded7", "unveil slide", "folio", "#9e3427"),
+    "museum": _collection("triptych rows lead", "#242325 #343029", "illuminate fade", "gallery", "#dec292"),
+    "minimal": _collection("split rows columns", "#f9f9f7 #e5ebec", "fade lift", "bare", "#434b50"),
+    "mosaic": _collection("rows columns lead", "#16191c #363b42", "unveil fade", "tile", "#ff966b"),
+    "album": _collection("spread lead rows", "#e6d8bb #d2c1b2", "lift fade", "corner", "#7f4832"),
+    "linen": _collection("rows spread triptych", "#ded7c7 #cad3cd", "fade lift", "mat", "#535f52"),
+    "polaroid": _collection("scatter triptych split", "#223347 #3b4140", "lift slide", "instant", "#e89168"),
+    "scrapbook": _collection("scatter spread lead", "#dfc29e #decac5", "unveil lift", "tape", "#ae4e32"),
+    "atlas": _collection("lead spread columns", "#d2e0d8 #e1d8bd", "slide unveil", "chart", "#196765"),
+    "postmark": _collection("split scatter spread", "#ecdbc5 #d7dee6", "unveil fade", "postal", "#b34036"),
+    "field-notes": _collection("columns lead rows", "#eee9d4 #e9e6d9", "lift unveil", "journal", "#385344"),
+    "contact-print": _collection("rows triptych columns", "#1b1816 #301d19", "illuminate fade", "negative", "#ffad55"),
+    "cinema": _collection("split lead rows", "#101421 #281f2b", "fade unveil", "scope", "#c0c9ed"),
+    "lightbox": _collection("columns rows triptych", "#253143 #253838", "illuminate lift", "slide", "#acf1f6"),
+    "washi": _collection("columns split spread", "#f2ebda #dad9cd", "unveil fade", "rice", "#b63029"),
+    "noir": _collection("lead triptych split", "#09090b #1d1921", "illuminate slide", "brass", "#cba86a"),
+}
+for _name in CURATED:
+    THEMES.setdefault(_name, {"scenes": ["mosaic", "wall"], "background": "auto", "frame": "print", "motion": "calm"})
+
+
+def selection(value: dict) -> dict:
+    """Upgrade a new choice, never a previously saved preset by name alone."""
+    if value.get("theme") in CURATED and not value.get("edition") and not value.get("scenes") and not value.get("template"):
+        if (value.get("motion") or {}).get("preset") not in ("travel", "lively"):
+            return {**value, "edition": 2}
+    return value
+
+
+KEYS = ("edition", "variant", "ground", "presentation", "theme", "scenes", "background", "frame", "motion", "template")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
@@ -51,6 +88,13 @@ def validate(value: Any) -> list[str]:
     errors = [f"has an unknown key '{key}'" for key in value if key not in KEYS]
     if value.get("theme") is not None and value["theme"] not in THEMES:
         errors.append(f"theme must be one of {', '.join(THEMES)}")
+    for key, count in (("variant", 3), ("ground", 2)):
+        if key in value and (type(value[key]) is not int or not 0 <= value[key] < count):
+            errors.append(f"{key} must be an integer from 0 to {count - 1}")
+    if "edition" in value and value["edition"] != 2:
+        errors.append("unsupported gallery edition")
+    if "presentation" in value and value["presentation"] not in PRESENTATIONS:
+        errors.append(f"presentation must be one of {', '.join(PRESENTATIONS)}")
     scenes = value.get("scenes")
     if scenes is not None and not (isinstance(scenes, list) and all(scene in SCENES for scene in scenes)):
         errors.append(f"scenes must be a list of {', '.join(SCENES)}")
@@ -101,6 +145,15 @@ def resolve(saved: Optional[dict], chosen: Optional[dict] = None) -> dict:
             result[key].update({k: v for k, v in (layer.get(key) or {}).items() if v})
         if layer.get("template"):
             result["template"] = layer["template"]
+    selected = {**saved, **chosen}
+    if (selected.get("edition") == 2 and name in CURATED and not selected.get("scenes")
+            and not result["template"] and result["motion"]["preset"] not in ("travel", "lively")):
+        result["album"] = {"theme": name, **CURATED[name], "presentation": selected.get("presentation", "hero-first"),
+                           "variant": selected.get("variant"), "ground": selected.get("ground", 0)}
+        if not selected.get("background"):
+            result["background"] = {"kind": "auto", "colors": []}
+        if not selected.get("frame"):
+            result["frame"]["style"] = "curated"
     kind = result["background"]["kind"]
     result["background"]["colors"] = result["background"]["colors"] or list(COLOURS.get(kind, []))
     return result

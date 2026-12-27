@@ -167,7 +167,8 @@ decides.
 | Cuts, order, titles, photo moves, dissolves | Read straight from the job's `timeline.json` |
 | Clips, b-roll, maps | Constant-rate H.264 copies of the ranges used, up to 1920 on the long side, with up to 1 s spare each side |
 | Photos | Upright sRGB copies; the moves are code |
-| Snapshot photos | A baked video clip |
+| Curated galleries | Editable local photos and frame-driven `src/album.js` in new projects |
+| Snapshots, collages, legacy galleries and custom pages | A baked video clip |
 | Sound | The preview mix as one WAV, not loudness-normalised |
 | Colour | Burnt into the copies and photos |
 | Markers, other angles | Not shown; they stay in `timeline.json` |

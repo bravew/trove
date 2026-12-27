@@ -55,6 +55,8 @@ STILLS = 8
 ACCENT = "#d8341f"
 _SKILL = Path(__file__).resolve().parents[2]
 STAGE = _SKILL / "assets" / CLIPS_DIR / "stage.html"
+ALBUM_PAGE = STAGE.with_name("album.html")
+ALBUM_JS = _SKILL / "assets" / "remotion" / "src" / "album.js"
 CAPTURE = Path(__file__).resolve().parents[1] / "capture.mjs"
 
 
@@ -126,6 +128,12 @@ def chosen_settings(args: Any) -> dict:
         "frame": {"style": args.frame} if args.frame else {}, "motion": motion, "template": args.template,
     }
     chosen = {key: value for key, value in chosen.items() if value}
+    for key in ("variant", "ground"):
+        if getattr(args, key, None) is not None:
+            chosen[key] = getattr(args, key) - 1
+    if getattr(args, "presentation", None):
+        chosen["presentation"] = args.presentation
+    chosen = themes.selection(chosen)
     errors = themes.validate(chosen)
     if errors:
         raise RoughCutError("; ".join(errors))
@@ -223,13 +231,21 @@ def _scene(kind: str, settings: dict, size: tuple[int, int], rate: Fraction, sho
            *, date: str = "", place: Iterable[str] = ()) -> dict:
     """What the page is told, apart from the pictures."""
     accent = (font or {}).get("accent") or ACCENT
+    album = settings.get("album") if kind == "album-page" else None
     return {
+        **({"album": {**album, "variant": album["variant"] or 0}} if album else {}),
         "look": kind, "width": size[0], "height": size[1], "fps": float(rate), "length": float(frames_to_seconds(shown, rate)),
         "handle": float(frames_to_seconds(handle, rate)), "accent": accent if re.fullmatch(r"#[0-9a-fA-F]{3,8}", accent) else ACCENT,
         "date": date, "place": list(place),
         "background": {"kind": settings["background"]["kind"], "colors": settings["background"]["colors"]},
         "frame": settings["frame"]["style"], "motion": settings["motion"]["preset"], "pace": settings["motion"]["pace"],
     }
+
+
+def _page_stamp(scene: dict, template: Optional[Path]):
+    if scene.get("album"):
+        return [sha256_file(ALBUM_JS), sha256_file(ALBUM_PAGE)]
+    return sha256_file(template or STAGE)
 
 
 def _picture_stamp(image: Optional[Path]) -> Optional[list]:
@@ -240,7 +256,8 @@ def _write_scene(work: Path, scene: dict, pictures: Iterable[tuple[str, Image.Im
                  image: Optional[Path], template: Optional[Path], font: Optional[dict]) -> None:
     """The page and every file it opens."""
     rows = _write_pictures(pictures, work, size)
-    paper().save(work / "paper.jpg", quality=93)
+    if not scene.get("album"):
+        paper().save(work / "paper.jpg", quality=93)
     scene["ink"] = _write_ground(work, ground, image, size)
     if scene["ink"] is None:
         scene["ink"] = "dark" if scene["look"] == "table" and ground["kind"] == "auto" else "light"
@@ -288,7 +305,11 @@ def _write_page(folder: Path, scene: dict, font: Optional[dict], stage: Optional
             faces.append(f"@font-face {{ font-family: Title{name.capitalize()}; src: url({name}{source.suffix.lower()}); }}")
     # The words are data: "</" cannot end the script, and the page only ever sets them as text.
     text = json.dumps(scene, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    page = (stage or STAGE).read_text(encoding="utf-8").replace("/*FONTS*/", "\n".join(faces)).replace("/*SCENE*/null", text)
+    if scene.get("album"):
+        page = ALBUM_PAGE.read_text(encoding="utf-8").replace("/*ALBUM*/", ALBUM_JS.read_text(encoding="utf-8"))
+    else:
+        page = (stage or STAGE).read_text(encoding="utf-8")
+    page = page.replace("/*FONTS*/", "\n".join(faces)).replace("/*SCENE*/null", text)
     (folder / "index.html").write_text(page, encoding="utf-8")
     write_json(folder / "scene.json", scene)
     return folder / "index.html"
@@ -479,13 +500,26 @@ def _clip(job: Job, args: Any, media_doc: dict, size: tuple[int, int], rate: Fra
         raise RoughCutError("give --template on its own, without --scene or --page")
 
     chosen = chosen_settings(args)
-    settings = themes.resolve(features.get("gallery"), chosen)
+    saved = features.get("gallery")
+    controls = any(k in chosen for k in ("presentation", "variant", "ground")) or args.motion in themes.FAMILIES
+    if controls and not chosen.get("theme"):
+        chosen = _merged(saved, chosen)
+        chosen.setdefault("theme", themes.DEFAULT)
+        chosen = themes.selection(chosen)
+    settings = themes.resolve(saved, chosen)
+    if controls and (not settings.get("album") or named or page or args.backdrop):
+        raise RoughCutError("album controls need a curated theme without a custom scene, page or footage")
+    if settings.get("album") and (named or page or args.backdrop):
+        settings = themes.resolve(saved, {**chosen, "edition": None})
     _usable(settings)
     pace = settings["motion"]["pace"]
     template = _file(job, settings["template"], "template", bool(args.template)) if settings["template"] and not (page or named) else None
     fits = look_for([width / max(1, height) for width, height in map(upright_size, photos)])
     scenes = settings["scenes"]
     look = "page" if page else "template" if template else named or (fits if not scenes or fits in scenes else scenes[0])
+    if settings.get("album") and not (page or named or template or args.backdrop):
+        look = "album-page"
+        scenes = [look]
     seconds = args.length or known.get("length") or (None if page else usual_length(look if look in PACE else "gallery", len(photos), pace))
     if not seconds:
         raise RoughCutError("--page needs --length SECONDS")
@@ -542,7 +576,7 @@ def _clip(job: Job, args: Any, media_doc: dict, size: tuple[int, int], rate: Fra
         """The folder with the page for one look, and the video it will become."""
         behind = behind_scene(kind)
         scene = _scene(kind, settings, size, rate, shown, handle, font, date="" if args.no_date else _day(photos), place=two_lines(args.place))
-        key = [RENDERER, sha256_file(template or STAGE), scene, str(rate), [[*stamp(photo), captions.get(photo["id"], [])] for photo in photos],
+        key = [RENDERER, _page_stamp(scene, template), scene, str(rate), [[*stamp(photo), captions.get(photo["id"], [])] for photo in photos],
                title_font_stamp(font), [stamp(behind[0]), behind[1], job_doc.get("viewing_lut")] if behind else None, _picture_stamp(image)]
         name = f"{kind}-{hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:10]}"
         work = folder / name
@@ -567,7 +601,8 @@ def _clip(job: Job, args: Any, media_doc: dict, size: tuple[int, int], rate: Fra
             sheet = job.directory / "sheets" / f"photo-clip-{out.stem}.jpg"
             sheets.append(display_path(_stills(work / "index.html", size, float(seconds), sheet, title, **options(work)), job.directory))
         return {"command": "photos", "action": "clip", "ok": True, "suggested": look, "seconds": float(seconds), "sheets": sheets, "notes": notes,
-                "next": "Open the sheets, pick a look, then run the same command with --scene and without --stills."}
+                "next": "Run the same command without --stills." if look == "album-page" else
+                "Open the sheets, pick a look, then run the same command with --scene and without --stills."}
     work, out = prepare(look)
     if not out.is_file():
         _film(work / "index.html", size, rate, frames, handle, out, **options(work))
@@ -633,6 +668,8 @@ def _gallery(canvas: Any, item: dict) -> tuple[Path, int, dict]:
     features = canvas.features or {}
     settings = themes.resolve(features.get("gallery"))
     _usable(settings)
+    if item.get("layout") and settings.get("album"):
+        settings = themes.resolve(features.get("gallery"), {"scenes": [item["layout"]]})
     ground = settings["background"]
     if ground["kind"] == "footage":  # that needs a shot picked for each clip
         ground.update(kind="blur", colors=[])
@@ -640,7 +677,12 @@ def _gallery(canvas: Any, item: dict) -> tuple[Path, int, dict]:
     template = _file(canvas.job, settings["template"], "template", False) if settings["template"] and not item.get("layout") else None
     image = _file(canvas.job, ground["image"], "background picture", False) if ground["kind"] == "image" else None
     shapes = [width / max(1, height) for width, height in (upright_size(entry) for entry, _ in photos)]
-    kind = "template" if template else item.get("layout") or gallery_scene(shapes, settings["scenes"], gallery_turn(canvas.items.values(), item))
+    turn = gallery_turn(canvas.items.values(), item)
+    kind = "template" if template else item.get("layout") or gallery_scene(shapes, settings["scenes"], turn)
+    if settings.get("album") and not item.get("layout"):
+        kind = "album-page"
+        if settings["album"]["variant"] is None:
+            settings["album"]["variant"] = turn % 3
     size, rate = tuple(canvas.design or canvas.size), canvas.rate
     handle = max(round_frames(HANDLE_S, rate), *canvas.seen.get(item["id"], (0, 0)))
     font = canvas.title_font
@@ -650,7 +692,7 @@ def _gallery(canvas: Any, item: dict) -> tuple[Path, int, dict]:
     for entry, path in photos:
         stat = path.stat()
         stamps.append([entry["id"], str(path), stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix"), canvas.grade.key(item, entry) if graded else None])
-    key = [RENDERER, sha256_file(template or STAGE), scene, str(rate), stamps, title_font_stamp(font), _picture_stamp(image), canvas.size]
+    key = [RENDERER, _page_stamp(scene, template), scene, str(rate), stamps, title_font_stamp(font), _picture_stamp(image), canvas.size]
     name = f"{kind}-{hashlib.sha256(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:24]}.mp4"
     out = canvas.job.directory / GALLERIES / "{}x{}".format(*canvas.size) / name
     return out, handle, {"scene": scene, "photos": photos, "size": size, "ground": ground, "image": image, "template": template, "font": font}
@@ -776,13 +818,16 @@ def theme_command(args: Any) -> dict:
     """``photos theme``: list the gallery themes, show them with the job's photos, or set the film's."""
     job = job_from_args(args)
     chosen = chosen_settings(args)
+    if args.catalog or args.variants or args.compare:
+        from .gallery_preview import preview
+        return preview(job, args, chosen)
     if args.stills:
         return _theme_stills(job, args, chosen)
     if not chosen:
         saved = None
         if job.timeline_file.is_file():
             saved = (read_json(job.timeline_file).get("features") or {}).get("gallery")
-        return {"command": "photos", "action": "theme", "ok": True, "current": themes.resolve(saved), "themes": themes.THEMES,
+        return {"command": "photos", "action": "theme", "ok": True, "current": themes.resolve(saved), "themes": themes.THEMES, "curated": themes.CURATED,
                 "scenes": list(themes.SCENES), "backgrounds": list(themes.BACKGROUNDS), "frames": list(themes.FRAMES),
                 "motions": list(themes.MOTIONS), "paces": list(themes.PACES)}
     if not job.timeline_file.is_file():
@@ -794,6 +839,11 @@ def theme_command(args: Any) -> dict:
     timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
     features = timeline.setdefault("features", {})
     value = dict(chosen) if chosen.get("theme") else _merged(features.get("gallery"), chosen)
+    if any(k in chosen for k in ("presentation", "variant", "ground")) or args.motion in themes.FAMILIES:
+        value.setdefault("theme", themes.DEFAULT)
+        value = themes.selection(value)
+        if not themes.resolve(value).get("album"):
+            raise RoughCutError("choose a curated theme without a custom scene or template for album controls")
     _usable(themes.resolve(None, value))
     if chosen.get("template"):
         value["template"] = _keep_in_job(job, chosen["template"], "template")

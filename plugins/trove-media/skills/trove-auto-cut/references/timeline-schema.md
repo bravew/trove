@@ -172,6 +172,9 @@ and an optional `style`. It joins the last picture to the first without
 changing the duration. `features.uneven_rates` is `motion` or `nearest`.
 `features.gallery` is the look of every gallery (`theme`, `scenes`, `background`,
 `frame`, `motion`, `template`, see `photos.md`), or `"off"` when photos stay alone.
+New curated choices include `edition: 2`. Optional `variant` (0–2) and `ground`
+(0–1) are zero-based in JSON and one-based on the CLI. `presentation` defaults
+to `hero-first`. Saved presets without an edition retain their legacy scenes.
 `features.resolution` is `4k` or `source`, and `features.sharpen` is how strongly
 footage smaller than the film is sharpened, from 0 to 1. `size` is what counts;
 these two say how it was chosen. Without them the film keeps its size and older

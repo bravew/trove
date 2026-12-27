@@ -89,7 +89,7 @@ def test_a_draft_of_single_photos_becomes_a_gallery_for_each_moment(job):
     assert all(g["transition"]["style"] == "blur" and "layout" not in g for g in galleries)
     assert galleries[0]["why"].startswith("Picture 0; Picture 1")
     saved = timeline(job)["features"]["gallery"]
-    assert saved == {"theme": themes.DEFAULT} and themes.resolve(saved)["motion"]["preset"] == "calm"
+    assert saved == {"theme": themes.DEFAULT, "edition": 2} and themes.resolve(saved)["motion"]["preset"] == "calm"
     assert "film" not in themes.THEMES[themes.DEFAULT]["scenes"]
     assert [g["photos"] for g in result["galleries"]] == [ids(*NOON), ids(*LATER)]
     assert any("share the frame" in note and "solo" in note for note in result["notes"])

@@ -30,12 +30,12 @@ def settings(draft: dict, previous: Optional[dict], media_doc: dict) -> Any:
     if asked is None:
         if saved is not None or previous:
             return saved
-        return {"theme": themes.DEFAULT} if any(entry["kind"] == "photo" for entry in media_doc["files"]) else None
+        return themes.selection({"theme": themes.DEFAULT}) if any(entry["kind"] == "photo" for entry in media_doc["files"]) else None
     value = {"theme": asked} if isinstance(asked, str) and asked != themes.OFF else asked
     problems = themes.validate(value)
     if problems:
         raise ValueError("; ".join(problems))
-    return value
+    return themes.selection(value) if isinstance(value, dict) and not (previous and value == saved) else value
 
 
 def _stood_alone(previous: Optional[dict]) -> set[str]:

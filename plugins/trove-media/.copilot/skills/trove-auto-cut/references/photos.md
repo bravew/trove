@@ -113,7 +113,7 @@ start with `blur 0.6`, unless the draft gives them another transition.
 - **Without Node.js or Chrome** the same photos show as animated collages, and
   `preview` and exports say so in `notes`. Pass that on to the user.
 - `footage` as a background needs a photo clip; a gallery shows a soft photo instead.
-- Other editors receive the gallery as one video clip.
+- Remotion keeps curated galleries editable. Other editors receive a video clip.
 
 ### Collages
 
@@ -193,12 +193,39 @@ making the clip again.
 
 ## Gallery themes: scene, background, frame and motion
 
-The user picks how galleries look. It never follows the footage. A theme sets all
-four parts, and each can be changed on its own.
+Show the same photos in all 16 designs. Let the user pick a shortlist, then
+show the three arrangements and two backgrounds or compare motion side by side.
+These previews write to `sheets/` and leave the storyboard alone. Omit `--photos`
+for the first four available photos. Apply the choice after the first build.
+
+```sh
+... photos theme --catalog --photos m061 m062 m064 --job JOB
+... photos theme --theme editorial --variants --job JOB
+... photos theme --compare editorial noir scrapbook --job JOB
+... photos theme --theme editorial --variant 2 --ground 1 --job JOB
+```
+
+New projects use `album`. The catalogue also includes `editorial`, `museum`,
+`minimal`, `mosaic`, `linen`, `polaroid`, `scrapbook`, `atlas`, `postmark`,
+`field-notes`, `contact-print`, `cinema`, `lightbox`, `washi` and `noir`.
+Arrangements rotate unless pinned. The default `--motion calm` follows each
+design's pair of entrances. Choose `fade`, `lift`, `unveil`, `illuminate` or
+`slide` to pin one. `reduced` holds every picture still and uses dissolves.
+
+`--presentation hero-first` lets the first photo fill up to 90% of the frame
+before it settles. Put the detail worth studying first. Large jumps dissolve.
+`detail-each` features each picture if time permits, then falls back to the
+first or direct assembly. `assemble` and `detail-off` skip enlarged views.
+The camera stays fixed. Motion uses the film rate, including 59.94 and 60 fps.
+
+### Legacy scenes
+
+Existing projects retain their look until a new theme is chosen. Explicit scenes,
+footage backdrops and the `travel` and `lively` motions use the earlier renderer.
 
 | Theme | Scenes | Background | Frame | Motion |
 |---|---|---|---|---|
-| `album` (new projects) | table, postcards, mosaic, stack, wall | each scene's own | print | calm |
+| `album` (legacy) | table, postcards, mosaic, stack, wall | each scene's own | print | calm |
 | `classic` (older cuts without a theme) | by the photos | each scene's own | print | travel |
 | `atlas` | table, postcards | paper | print | calm |
 | `museum` | wall, mosaic | dark gradient | gilt | calm |

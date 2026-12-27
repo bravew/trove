@@ -116,7 +116,7 @@ Then ask only the rows below that apply.
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
 | Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation: slow, and 8-bit. For 10-bit footage, name the shots and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
-| Which gallery look for the photos? Show the sheets of `photos theme --stills` | There are photos | `album`. Photos of one moment share the frame and move |
+| Which gallery? Show `photos theme --catalog` | There are photos | `album`. Photos of one moment share the frame and move |
 | Which title style? Show the sheet of `labels --stills` | After the first build, when there are titles | `ribbon`, coloured from the footage |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
 | The film never shows these well-known sights. Which should I add, and from where: your own folder, unused shots, Wikimedia Commons, Pexels and Pixabay, or YouTube? | Always for a travel film, and whenever the story lacks a place, season or time of day. Name each missing sight | Search and show candidates. Fetch only what they approve |
@@ -234,7 +234,7 @@ captions, a place name or footage behind the photos. Remotion or HyperFrames
 videos go in with `--clip FILE`.
 
 ```sh
-... photos theme --stills --photos m061 m062 m064 --job JOB
+... photos theme --catalog --photos m061 m062 m064 --job JOB
 ... photos theme --theme linen --job JOB
 ... photos clip --photos m061 m062 m064 --scene postcards --place "十八梯 // Eighteen Stairs" --job JOB
 ```
