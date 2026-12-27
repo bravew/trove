@@ -166,10 +166,10 @@ Flags by group (`--help` lists all):
 
 **Encode size.** A smart render keeps the source codec and matches its
 settings. A full encode of 8-bit or 10-bit 4:2:0 footage writes HEVC (`hvc1`)
-at the `balanced` profile, 20 Mb/s for 4K at 30 fps, also when the source is
+at the `balanced` profile, 22 Mb/s for 4K at 30 fps, also when the source is
 H.264. This applies to `--encode full` and to a fallback from smart render.
 `--codec source` keeps the source codec, and `--profile high` or `master`
-raises the bitrate. `--codec h264` writes balanced H.264 (30 Mb/s for 4K at 30
+raises the bitrate. `--codec h264` writes balanced H.264 (36 Mb/s for 4K at 30
 fps) for players without HEVC; a source in another codec is then encoded in
 full. 4:2:2 and 4:4:4 sources keep their codec and the previous
 near-transparent settings. Report `videoMbps` and `sampleEntry` with the path.

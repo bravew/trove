@@ -8,7 +8,10 @@ import subprocess
 from fractions import Fraction
 
 PROFILES = ("compact", "balanced", "high", "master")
-# HEVC, UHD: native <=30, enlarged <=30, 50/60 fps.
+# Native, enlarged and high-frame-rate targets. Keep the original scaling
+# curve below UHD. Balanced UHD uses independent rates for the two codecs.
+_UHD = 3840 * 2160
+_BALANCED_UHD = {"hevc": (22, 28, 38), "h264": (36, 42, 58)}
 _RATES = {"compact": (16, 18, 24), "balanced": (20, 24, 32), "high": (32, 36, 52)}
 
 
@@ -23,10 +26,13 @@ def target_mbps(size, fps, profile="balanced", *, upscale=False, codec="hevc", s
     pixels = width * height
     if profile == "master":
         return max(8, round(source_mbps or pixels * rate * 0.2 / 1e6))
-    native, enlarged, fast = _RATES[profile]
+    balanced_uhd = profile == "balanced" and pixels >= _UHD
+    native, enlarged, fast = _BALANCED_UHD[codec] if balanced_uhd else _RATES[profile]
     base = fast if rate >= 48 else enlarged if upscale else native
-    scale = (pixels / (3840 * 2160)) ** 0.7
-    return max(2, round(base * scale * max(1, rate / 60) * (1.5 if codec == "h264" else 1)))
+    scale = (pixels / _UHD) ** 0.7
+    if codec == "h264" and not balanced_uhd:
+        scale *= 1.5
+    return max(2, round(base * scale * max(1, rate / 60)))
 
 
 def estimate_mb(seconds, mbps, audio_kbps=192):

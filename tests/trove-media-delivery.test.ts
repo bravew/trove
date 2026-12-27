@@ -16,15 +16,20 @@ test('standalone delivery rate tables and probes do not drift', () => {
 });
 
 test('map delivery follows HEVC profiles in both orientations and honors explicit formats', () => {
-  for (const [profile, low, fast] of [['compact',16,24], ['balanced',20,32], ['high',32,52], ['master',50,100]] as const) {
+  for (const [profile, low, fast] of [['compact',16,24], ['balanced',22,38], ['high',32,52], ['master',50,100]] as const) {
     for (const [width,height,fps,rate] of [[3840,2160,30,low],[2160,3840,60,fast]]) {
       const result = resolveCodec(undefined, null, {hwaccel:'none',width,height,fps,profile});
       expect(result.name).toBe('hevc');
-      expect(resolveCodec('h264', null, {hwaccel:'none',width,height,fps,profile}).targetMbps).toBe(rate * 1.5);
+      expect(resolveCodec('h264', null, {hwaccel:'none',width,height,fps,profile}).targetMbps).toBe(profile === 'balanced' ? (fps === 30 ? 36 : 58) : rate * 1.5);
       expect(result.ffmpegArgs).toContain('hvc1');
       expect(result.ffmpegArgs).toContain(`${rate}M`);
       expect(result.ffmpegArgs).not.toContain('-crf');
     }
+  }
+  for (const [fps,hevc,h264] of [[30,8,11],[60,12,18]]) {
+    const opts = {hwaccel:'none',width:1920,height:1080,fps};
+    expect(resolveCodec('hevc', null, opts).targetMbps).toBe(hevc);
+    expect(resolveCodec('h264', null, opts).targetMbps).toBe(h264);
   }
   expect(resolveCodec('h264', 17, {hwaccel:'none'}).ffmpegArgs).toContain('17');
   expect(resolveCodec('prores', null, {hwaccel:'none'}).ffmpegArgs).not.toContain('-b:v');

@@ -138,9 +138,9 @@ OpenCV filters. See [enhancement](references/enhancement.md).
    commentary, calmer analysis, venue sound ducked under live play and restrained
    transitions. Keep replays and freezes free of venue sound unless the user asks for
    it. Run a short motion preview before the full export. See [audio](references/audio.md).
-   Landscape renders default to HEVC at a balanced delivery bitrate (20 Mb/s for
+   Landscape renders default to HEVC at a balanced delivery bitrate (22 Mb/s for
    4K30), with H.264 where HEVC cannot encode; use `--codec h264` for players that
-   need it. `portrait-coach` stays H.264. H.264 targets are 1.5 times HEVC's.
+   need it. `portrait-coach` stays H.264. H.264 targets 36 Mb/s at 4K30.
 9. **Verify delivery.** Run QA for dimensions, duration, frame count, audio loudness,
    peaks, silence and contact-sheet output. Open the sheet and inspect motion around
    contacts and transitions; passing numeric checks alone cannot prove the analysis.

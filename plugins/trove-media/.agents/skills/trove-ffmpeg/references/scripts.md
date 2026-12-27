@@ -2838,11 +2838,12 @@ Other systems use VideoToolbox on Apple Silicon or NVENC where available. Delive
 (`-hwaccel videotoolbox` on macOS, `auto` elsewhere) unless `--no-hw`, `FFMPEG_SKILL_HW=0` or a
 house `hw=0`; otherwise libx265 / libx264 at the same bitrate. A refused encoder falls back to
 the CPU one; a job that fails with hardware decode is run once more with software decode
-(`diagnostics.fallbacks`: `hwaccel_decode_failed`). AMD and Intel hardware encoders (AMF, Quick
-Sync) are not used: those machines encode on the CPU. `--profile` picks the bitrate. HEVC at
-3840x2160: compact 16 Mb/s, balanced 20 (default) and high 32 up to 30 fps; 24 / 32 / 52 from
-48 fps (scaled up above 60). H.264 takes 1.5x those. Other sizes scale by
-(pixels / 4K pixels)^0.7, never under 2 Mb/s; `master` follows the source's bitrate (8 Mb/s at
+(`diagnostics.fallbacks`: `hwaccel_decode_failed`).
+At UHD30, compact, balanced and high target 16, 22 and 32 Mb/s for HEVC and
+24, 36 and 48 Mb/s for H.264. From 48 through 60 fps the targets are 24, 38 and
+52 Mb/s for HEVC and 36, 58 and 78 Mb/s for H.264. Rates scale up above 60 fps.
+Below UHD, balanced retains the previous scaling curve, including 8 Mb/s HEVC
+and 11 Mb/s H.264 at 1080p30. `master` follows the source's bitrate (8 Mb/s at
 least). A house `codec=h264|hevc` applies. The result's `estimate: {profile, codec, video_mbps,
 estimated_mb}` (decimal MB of picture and sound, not a ceiling) is also in `--dry-run`. `--crf`
 and `--max-mb` are refused; `--profile` and `--codec` are refused on every other preset. A

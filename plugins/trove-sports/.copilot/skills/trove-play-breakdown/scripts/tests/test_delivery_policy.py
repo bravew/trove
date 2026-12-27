@@ -41,24 +41,24 @@ class EncoderArgTests(unittest.TestCase):
             enlarged = media.encoder_args("hevc_videotoolbox", *UHD, 30, upscale=True)
             draft = media.encoder_args("hevc_videotoolbox", *UHD, 30, "draft")
         self.assertEqual((value(args, "-b:v"), value(args, "-tag:v"), value(args, "-prio_speed")),
-                         ("20.0M", "hvc1", "1"))
-        self.assertEqual(value(enlarged, "-b:v"), "24.0M")
-        self.assertEqual(value(draft, "-b:v"), "9.0M")
+                         ("22.0M", "hvc1", "1"))
+        self.assertEqual(value(enlarged, "-b:v"), "28.0M")
+        self.assertEqual(value(draft, "-b:v"), "9.9M")
 
     def test_quality_driven_hevc_is_capped(self):
         for enc, level in (("libx265", "-crf"), ("hevc_nvenc", "-cq")):
             args = media.encoder_args(enc, *UHD, 30)
             self.assertIn(level, args)
-            self.assertEqual(value(args, "-maxrate"), "30.0M")
+            self.assertEqual(value(args, "-maxrate"), "33.0M")
 
     def test_h264_follows_its_own_balanced_target(self):
-        self.assertEqual(value(media.encoder_args("h264_videotoolbox", *UHD, 30), "-b:v"), "30.0M")
+        self.assertEqual(value(media.encoder_args("h264_videotoolbox", *UHD, 30), "-b:v"), "36.0M")
         self.assertEqual(value(media.encoder_args("h264_videotoolbox", 1920, 1080, 30), "-b:v"), "11.0M")
         for enc in ("libx264", "h264_nvenc"):
-            self.assertEqual(value(media.encoder_args(enc, *UHD, 30), "-maxrate"), "45.0M")
+            self.assertEqual(value(media.encoder_args(enc, *UHD, 30), "-maxrate"), "54.0M")
 
     def test_amf_qsv_and_vaapi_aim_at_the_target(self):
-        for codec, mbps in (("h264", "30.0M"), ("hevc", "20.0M")):
+        for codec, mbps in (("h264", "36.0M"), ("hevc", "22.0M")):
             for family in ("amf", "qsv", "vaapi"):
                 args = media.encoder_args(f"{codec}_{family}", *UHD, 30)
                 self.assertEqual(value(args, "-b:v"), mbps)

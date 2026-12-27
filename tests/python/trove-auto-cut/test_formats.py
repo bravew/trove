@@ -269,12 +269,12 @@ def test_balanced_delivery_ignores_outliers_and_keeps_depth(any_encoder):
     native = (10, info("h264", 8, megabits=50))
     small = (1, info("h264", 8, megabits=150, size=(1920, 1080)))
     made = formats.delivery([native, small], size, NTSC30, graded=False)
-    assert (made.codec, made.megabits, made.space.depth) == ("hevc", 20, 8)
-    assert formats.delivery([small], size, NTSC30, graded=False).megabits == 24
-    assert formats.delivery([native], size, NTSC30, graded=False, codec="h264").megabits == 30
-    for profile, expected in zip(("compact", "balanced", "high"), (24, 32, 52)):
+    assert (made.codec, made.megabits, made.space.depth) == ("hevc", 22, 8)
+    assert formats.delivery([small], size, NTSC30, graded=False).megabits == 28
+    assert formats.delivery([native], size, NTSC30, graded=False, codec="h264").megabits == 36
+    for profile, expected, h264 in (("compact", 24, 36), ("balanced", 38, 58), ("high", 52, 78)):
         avc = formats.delivery([native], size, NTSC30 * 2, graded=False, profile=profile, codec="h264")
-        assert avc.megabits == expected * 1.5
+        assert avc.megabits == h264
         assert "-crf" not in avc.encoder and "hvc1" not in avc.encoder
         film = formats.delivery([(4, info())], size, NTSC30 * 2, graded=False, profile=profile)
         assert film.megabits == expected and film.space.depth == 10
@@ -446,7 +446,7 @@ def test_enlarged_footage_is_sharper_with_the_filter_and_stays_10_bit(tmp_path):
     assert edges[0.8] > edges[0] * 1.03
 
 
-@pytest.mark.parametrize("codec, target", [("h264", 36), ("hevc", 24)])
+@pytest.mark.parametrize("codec, target", [("h264", 42), ("hevc", 28)])
 def test_a_full_hd_clip_leaves_as_a_4k_film(tmp_path, codec, target):
     _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30000/1001:duration=1", "-c:v", "libx264", "-preset", "ultrafast",
             "-pix_fmt", "yuv420p", str(tmp_path / "hd.mp4"))
@@ -513,6 +513,6 @@ def test_hardware_probe_uses_delivery_rate_and_retries_in_software(monkeypatch):
         size = (3840, 2160)
         film = formats.delivery([], size, NTSC30 * 2, graded=False, codec="h264")
         assert film.encoder[1] == "libx264"
-        assert tried and all("48M" in args and dims == size and fps == NTSC30 * 2 for args, dims, fps in tried)
+        assert tried and all("58M" in args and dims == size and fps == NTSC30 * 2 for args, dims, fps in tried)
     finally:
         decode.film_encoder.cache_clear()

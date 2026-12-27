@@ -119,7 +119,7 @@ class Choice(unittest.TestCase):
             with mock.patch.object(picture_encoder, "HEVC", picture_encoder.HEVC_OTHER):
                 chosen = picture_encoder.options("auto", 3840, 2160, 30, 15, 4)
         self.assertEqual(chosen[:2], ("-c:v", "hevc_nvenc"))
-        self.assertEqual(chosen[chosen.index("-b:v") + 1], "20M")
+        self.assertEqual(chosen[chosen.index("-b:v") + 1], "22M")
         self.assertEqual(chosen[chosen.index("-tag:v") + 1], "hvc1")
         self.assertIn("hevc_metadata=", chosen[-1])
 

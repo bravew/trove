@@ -48,10 +48,10 @@ describe("export.py final delivery default", () => {
   test("no --preset plans balanced HEVC at a target bitrate with an estimate", () => {
     const { doc, command } = plan(["uhd.mkv"]);
     expect(command).toMatch(/-c:v (hevc_videotoolbox|hevc_nvenc|hevc_qsv|hevc_amf|libx265) /);
-    expect(command).toContain("-b:v 20M");
+    expect(command).toContain("-b:v 22M");
     expect(command).toContain("-tag:v hvc1");
     expect(command).not.toMatch(/ -(crf|q:v|cq) /);
-    expect(doc.estimate).toMatchObject({ profile: "balanced", video_mbps: 20 });
+    expect(doc.estimate).toMatchObject({ profile: "balanced", video_mbps: 22 });
     expect(doc.estimate.estimated_mb).toBeGreaterThan(0);
   });
 
@@ -67,7 +67,7 @@ describe("export.py final delivery default", () => {
       plan(["uhd.mkv"], { FFMPEG_SKILL_ENCODE: "hw=0" }),
     ]) {
       expect(command).toContain("-c:v libx265");
-      expect(command).toContain("-b:v 20M -maxrate 30M -bufsize 40M");
+      expect(command).toContain("-b:v 22M -maxrate 33M -bufsize 44M");
     }
   });
 
@@ -88,12 +88,12 @@ describe("export.py final delivery default", () => {
     expect(stream).toMatchObject({ codec_name: "hevc", codec_tag_string: "hvc1", width: 320, height: 180 });
   });
 
-  test("--codec h264 plans H.264 High at 1.5x the bitrate, with hardware decode", () => {
+  test("--codec h264 plans H.264 High at 36 Mbps for UHD30, with hardware decode", () => {
     const { doc, command } = plan(["uhd.mkv", "--codec", "h264"]);
     expect(command).toMatch(/-c:v (h264_videotoolbox|h264_nvenc|h264_qsv|h264_amf|libx264) /);
-    expect(command).toContain("-b:v 30M");
+    expect(command).toContain("-b:v 36M");
     expect(command).toMatch(/-hwaccel (videotoolbox|auto) .*-i /);
-    expect(doc.estimate).toMatchObject({ codec: "h264", video_mbps: 30 });
+    expect(doc.estimate).toMatchObject({ codec: "h264", video_mbps: 36 });
   });
 
   test("--no-hw and FFMPEG_SKILL_HW=0 decode and encode on the CPU", () => {
@@ -175,7 +175,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(sys.argv[1]).parent))
 import export as e
 from _common.runner import gpu_family, videotoolbox_failure
-for codec, lib, rate in [("h264", "libx264", 30), ("hevc", "libx265", 20)]:
+for codec, lib, rate in [("h264", "libx264", 36), ("hevc", "libx265", 22)]:
     cpu = ["-c:v", lib, "-b:v", f"{rate}M"]
     have = {codec + "_" + name for name in ("nvenc", "qsv", "amf")}
     for succeeds in (2, 3, 0):

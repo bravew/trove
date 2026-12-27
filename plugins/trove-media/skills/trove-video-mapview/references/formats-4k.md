@@ -7,7 +7,7 @@
 
 ## 2. Frame Rates & Codecs
 - **Default:** `30` fps, **balanced HEVC**, with the pure-SFX track muxed as AAC 192k (`--no-audio` for a silent `-an` render). Pass `--fps 60` (or `"fps": 60`) for smoother motion; the H.264 level follows size and rate (4K30 is 5.1, 4K60 is 5.2).
-- **`--codec h264`** for compatibility. Pass the same codec to QA. `--profile compact|balanced|high|master` targets 16/20/32/50 Mb/s at UHD30 or 24/32/52/100 at UHD60 for HEVC. H.264 gets 50% more. Explicit CRF and ProRes bypass these targets.
+- **`--codec h264`** for compatibility. Pass the same codec to QA. `--profile compact|balanced|high|master` targets 16/22/32/50 Mb/s at UHD30 or 24/38/52/100 at UHD60 for HEVC. Balanced H.264 targets 36 Mb/s at UHD30 and 58 Mb/s at UHD60. Explicit CRF and ProRes bypass these targets.
 - **`--codec hevc`:** `hvc1`-tagged HEVC in `.mp4`.
 - **`--codec prores`:** ProRes 422 HQ, `yuv422p10le`, `.mov`.
 - **Color:** frames are converted from RGB with the BT.709 matrix and tagged BT.709 (`tv` range) on every encoder and FFmpeg version.

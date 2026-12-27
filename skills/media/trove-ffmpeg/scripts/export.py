@@ -5,8 +5,8 @@ sets BT.709 tags, and picks sensible codecs/bitrates.
 
 Presets:
   delivery  the default (no --preset): a final MP4 nobody constrained. HEVC (hvc1) at the source's
-            size, rate and HDR, or --codec h264 (SDR only, 1.5x the bitrate), at the --profile
-            bitrate (compact | balanced | high | master; 4K30 balanced HEVC is 20 Mb/s). Hardware
+            size, rate and HDR, or --codec h264 (SDR only, 36 Mb/s at balanced 4K30), at the --profile
+            bitrate (compact | balanced | high | master; 4K30 balanced HEVC is 22 Mb/s). Hardware
             decode, and VideoToolbox / NVENC encode, when the machine can (--no-hw: CPU both ways),
             AAC 192k; the result's `estimate` states the bitrate and the expected size in MB
   youtube   1920x1080 H.264 CRF 18 high profile, AAC 192k, 48 kHz, faststart
@@ -737,7 +737,7 @@ def main() -> int:
                     help="--preset delivery only: the target bitrate (default balanced; compact is smaller, "
                          "high larger, master follows the source's bitrate)")
     ap.add_argument("--codec", dest="delivery_codec", choices=DELIVERY_CODECS,
-                    help="--preset delivery only: hevc (default) or h264 (plays on older devices; SDR only, 1.5x the bitrate)")
+                    help="--preset delivery only: hevc (default) or h264 (plays on older devices; SDR only, 36 Mb/s at balanced 4K30)")
     ap.add_argument("--repair", action="store_true",
                     help="--preset copy only: remux a damaged file -- timestamps regenerated, corrupt packets dropped, "
                          "negative timestamps shifted to zero -- and count the decode errors and timestamp warnings "

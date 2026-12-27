@@ -383,9 +383,11 @@ export function resolveCodec(
   // Match the standalone delivery policy. Explicit CRF and ProRes bypass rate targeting.
   const rates = {compact: [16, 24], balanced: [20, 32], high: [32, 52], master: [50, 100]};
   if (!Object.hasOwn(rates, profile)) throw new Error(`Unknown delivery profile: ${profile}`);
+  const balancedUhd = profile === 'balanced' && size.width * size.height >= 3840 * 2160;
+  const targets = balancedUhd ? (norm === 'h264' ? [36, 58] : [22, 38]) : rates[profile];
   const targetMbps = hasCrf || norm === 'prores' ? null : Math.max(2, Math.round(
-    rates[profile][size.fps >= 48 ? 1 : 0] * ((size.width * size.height) / (3840 * 2160)) ** 0.7 *
-    Math.max(1, size.fps / 60) * (norm === 'h264' ? 1.5 : 1)));
+    targets[size.fps >= 48 ? 1 : 0] * ((size.width * size.height) / (3840 * 2160)) ** 0.7 *
+    Math.max(1, size.fps / 60) * (norm === 'h264' && !balancedUhd ? 1.5 : 1)));
   const rateArgs = ['-b:v', `${targetMbps}M`];
   const cq = hasCrf ? Number(crfOverride) : norm === 'hevc' ? 20 : 18;
   const vtQuality = hasCrf ? Math.round(Math.max(35, Math.min(88, 100 - Number(crfOverride) * 1.7))) : 68;

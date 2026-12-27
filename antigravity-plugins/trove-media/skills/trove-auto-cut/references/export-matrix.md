@@ -44,14 +44,14 @@ MB including 320 kb/s audio. No film is written. Use `--profile` to choose:
 | Profile | Native UHD24/30 | Mostly enlarged UHD24/30 | UHD50/60 |
 |---|---:|---:|---:|
 | compact | 16 | 18 | 24 |
-| balanced (default) | 20 | 24 | 32 |
+| balanced (default) | 22 | 28 | 38 |
 | high | 32 | 36 | 52 |
 | master | source-based | source-based | source-based |
 
 Rates are HEVC targets in Mb/s, not caps. `master` restores source codec and
 bitrate density with headroom. `--codec h264` is for compatible 8-bit playback
-and gets 50% more bitrate outside master. Keep HEVC for 10-bit and HDR. On
-Mac, compact and balanced try VideoToolbox speed priority. Check `delivery`
+and targets 36, 42 and 58 Mb/s in the balanced 4K columns. Keep HEVC for 10-bit and HDR. On
+Mac, compact and balanced HEVC try VideoToolbox speed priority. Check `delivery`
 for the selected encoder, actual bytes and picture, join and audio timings.
 This is a new encode, not stream copy. Check the loss report
 for changes to bit depth, HDR, chroma or transfer. Use original-linked exports
@@ -76,9 +76,8 @@ the cut. Downloaded clips and maps do not count. A cut of photos alone is as
 large as its photos stay sharp.
 
 Enlarging adds no detail to the footage. What gets better is everything drawn
-for the film: photos, galleries, titles and maps. At the same frame rate, balanced native 4K targets about 2.6 times the
-video bitrate of 1080p. Compare estimates before choosing. H.264 targets
-30, 36 and 48 Mb/s for the three balanced 4K cases. Hardware decoding uses
+for the film: photos, galleries, titles and maps. Balanced HEVC targets 22 Mb/s at native
+4K30 and 8 Mb/s at 1080p30. Compare estimates before choosing. Hardware decoding uses
 FFmpeg auto selection for footage and gallery video. Set `TROVE_ROUGHCUT_SOFTWARE=1`
 to turn off acceleration in the auto-cut picture renderer.
 

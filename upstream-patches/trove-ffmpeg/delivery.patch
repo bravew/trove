@@ -11,7 +11,7 @@ index 9e54aec..3980946 100644
  | "the recording is corrupted" | `export.py in.mp4 --preset copy --repair` |
  | "how much quality was lost" / "did anything else change?" | `check.py final.mp4 --compare master.mp4` / `check.py new.mp4 --compare old.mp4 --expect-changed 12-18` (or `none`) |
 diff --git a/references/scripts.md b/references/scripts.md
-index a6c3ce3..d870f27 100644
+index a6c3ce3..b72895b 100644
 --- a/references/scripts.md
 +++ b/references/scripts.md
 @@ -1,6 +1,6 @@
@@ -22,7 +22,7 @@ index a6c3ce3..d870f27 100644
  
  ## File names and unusable inputs (every tool)
  
-@@ -2825,11 +2825,30 @@ without `--measure-only` and a window without `--bands` or `--stereo-width`.
+@@ -2825,11 +2825,31 @@ without `--measure-only` and a window without `--bands` or `--stereo-width`.
  
  ### export.py — delivery presets
  ```
@@ -41,11 +41,12 @@ index a6c3ce3..d870f27 100644
 +(`-hwaccel videotoolbox` on macOS, `auto` elsewhere) unless `--no-hw`, `FFMPEG_SKILL_HW=0` or a
 +house `hw=0`; otherwise libx265 / libx264 at the same bitrate. A refused encoder falls back to
 +the CPU one; a job that fails with hardware decode is run once more with software decode
-+(`diagnostics.fallbacks`: `hwaccel_decode_failed`). AMD and Intel hardware encoders (AMF, Quick
-+Sync) are not used: those machines encode on the CPU. `--profile` picks the bitrate. HEVC at
-+3840x2160: compact 16 Mb/s, balanced 20 (default) and high 32 up to 30 fps; 24 / 32 / 52 from
-+48 fps (scaled up above 60). H.264 takes 1.5x those. Other sizes scale by
-+(pixels / 4K pixels)^0.7, never under 2 Mb/s; `master` follows the source's bitrate (8 Mb/s at
++(`diagnostics.fallbacks`: `hwaccel_decode_failed`).
++At UHD30, compact, balanced and high target 16, 22 and 32 Mb/s for HEVC and
++24, 36 and 48 Mb/s for H.264. From 48 through 60 fps the targets are 24, 38 and
++52 Mb/s for HEVC and 36, 58 and 78 Mb/s for H.264. Rates scale up above 60 fps.
++Below UHD, balanced retains the previous scaling curve, including 8 Mb/s HEVC
++and 11 Mb/s H.264 at 1080p30. `master` follows the source's bitrate (8 Mb/s at
 +least). A house `codec=h264|hevc` applies. The result's `estimate: {profile, codec, video_mbps,
 +estimated_mb}` (decimal MB of picture and sound, not a ceiling) is also in `--dry-run`. `--crf`
 +and `--max-mb` are refused; `--profile` and `--codec` are refused on every other preset. A
@@ -55,7 +56,7 @@ index a6c3ce3..d870f27 100644
  A still picture is refused (`kind: input`) by every preset: a delivery has a length, and
  `insert.py` makes a clip of it.
  Presets with a fixed width and height report `picture` after a real scaled export. It
-@@ -2929,3 +2948,5 @@ x264/x265 preset, keeps the source's own dynamic range (HDR stays HDR;
+@@ -2929,3 +2949,5 @@ x264/x265 preset, keeps the source's own dynamic range (HDR stays HDR;
  run `color.py --to-sdr` first if SDR is wanted) and keeps a subtitle/data
  track when the container can hold it (`dropped_non_av_streams`). Only executes the spec
  given — does not decide which asset to proxy or what for.
@@ -172,7 +173,7 @@ index f6c2c5f..0fe243e 100644
              "preview": {"type": "boolean", "description": "#576: true when --fast made this a preview (x264 preset veryfast), never a final; absent otherwise"},
              "plan": {"type": "string", "description": "with --plan FILE: the plan document written (the run itself is a dry run)"},
 diff --git a/scripts/export.py b/scripts/export.py
-index 9997a6b..4928c0c 100755
+index 9997a6b..20b48fd 100755
 --- a/scripts/export.py
 +++ b/scripts/export.py
 @@ -4,6 +4,11 @@ the source aspect inside it), constrains duration where the platform does,
@@ -180,8 +181,8 @@ index 9997a6b..4928c0c 100755
  
  Presets:
 +  delivery  the default (no --preset): a final MP4 nobody constrained. HEVC (hvc1) at the source's
-+            size, rate and HDR, or --codec h264 (SDR only, 1.5x the bitrate), at the --profile
-+            bitrate (compact | balanced | high | master; 4K30 balanced HEVC is 20 Mb/s). Hardware
++            size, rate and HDR, or --codec h264 (SDR only, 36 Mb/s at balanced 4K30), at the --profile
++            bitrate (compact | balanced | high | master; 4K30 balanced HEVC is 22 Mb/s). Hardware
 +            decode, and VideoToolbox / NVENC encode, when the machine can (--no-hw: CPU both ways),
 +            AAC 192k; the result's `estimate` states the bitrate and the expected size in MB
    youtube   1920x1080 H.264 CRF 18 high profile, AAC 192k, 48 kHz, faststart
@@ -312,7 +313,7 @@ index 9997a6b..4928c0c 100755
 +                    help="--preset delivery only: the target bitrate (default balanced; compact is smaller, "
 +                         "high larger, master follows the source's bitrate)")
 +    ap.add_argument("--codec", dest="delivery_codec", choices=DELIVERY_CODECS,
-+                    help="--preset delivery only: hevc (default) or h264 (plays on older devices; SDR only, 1.5x the bitrate)")
++                    help="--preset delivery only: hevc (default) or h264 (plays on older devices; SDR only, 36 Mb/s at balanced 4K30)")
      ap.add_argument("--repair", action="store_true",
                      help="--preset copy only: remux a damaged file -- timestamps regenerated, corrupt packets dropped, "
                           "negative timestamps shifted to zero -- and count the decode errors and timestamp warnings "
