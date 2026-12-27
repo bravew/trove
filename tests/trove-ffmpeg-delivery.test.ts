@@ -72,10 +72,18 @@ describe("export.py final delivery default", () => {
   });
 
   test("keeps an HDR source in Main10 without an SDR warning", () => {
-    const { doc, command } = plan(["hlg.mkv"]);
-    expect(command).toContain("-color_trc arib-std-b67");
-    expect(command).toMatch(/main10|p010le|10le/);
-    expect((doc.notes as string[]).join(" ")).not.toContain("run color.py --to-sdr");
+    for (const flags of [[], ["--no-hw"]]) {
+      const { doc, command } = plan(["hlg.mkv", ...flags]);
+      expect(command).toContain("-color_trc arib-std-b67");
+      expect(command).toMatch(/main10|p010le|10le/);
+      const { notes = [] } = doc;
+      expect(notes.join(" ")).not.toContain("run color.py --to-sdr");
+    }
+  });
+
+  test("warns when an SDR preset would retag an HDR source", () => {
+    const { doc } = plan(["hlg.mkv", "--preset", "youtube"]);
+    expect(doc.notes.join(" ")).toContain("run color.py --to-sdr");
   });
 
   test("writes a verified hvc1 MP4", () => {
