@@ -214,11 +214,11 @@ Sound effects are on by default. With no audio flag, `render.mjs` muxes
 `--audio <file>` muxes a different track. Pass `--no-audio` only when the user
 asks for a silent video.
 
-Other defaults: 30 fps, H.264. The first hardware encoder that passes
+Other defaults: 30 fps, balanced HEVC. The first hardware encoder that passes
 a real test encode is used (VideoToolbox, NVENC, QSV, AMF; ProRes on Apple
 chips with a ProRes engine), with libx264, libx265, or prores_ks as fallback.
 The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
-`--fps 60`, `--codec hevc|prores` (ProRes writes `.mov`), `--hwaccel none`,
+`--fps 60`, `--codec h264|prores` (ProRes writes `.mov`), `--hwaccel none`,
 plus the Stage 2 style flags.
 
 ## Stage 5: measured QA

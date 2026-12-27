@@ -233,6 +233,16 @@ def test_rotation_fix_and_photo_and_titles_render(tmp_path, footage):
     assert pictures[60].max() > 200
 
 
+def test_estimates_are_read_only_and_printable(tmp_path, footage, capsys):
+    from roughcut import cli
+
+    job, timeline = project(tmp_path, footage, [shot("s1", "a", 0, 0, 90)])
+    report = preview.estimate_mp4(job, timeline, MEDIA, "compact", "h264")
+    cli._print_human(report)
+    assert "compact: h264" in capsys.readouterr().out
+    assert not job.exports_dir.exists()
+
+
 def test_mp4_export_uses_the_timeline_size(tmp_path, footage):
     job, timeline = project(tmp_path, footage, [shot("s1", "a", 0, 0, 90)])
     result = preview.export_mp4(job, timeline, MEDIA, job.revision_dir(1, "mp4"))

@@ -162,7 +162,7 @@ def test_who_decides_the_size_of_the_film():
 def test_the_encoder_is_tried_at_the_size_of_the_film(monkeypatch):
     tried = []
 
-    def encodes(args, size=(1280, 720)):
+    def encodes(args, size=(1280, 720), fps=30):
         tried.append((args[1], size))
         return max(size) <= 4096 or args[1].startswith("lib")
 
@@ -248,20 +248,38 @@ def info(codec="hevc", depth=10, transfer="bt709", megabits=80, size=(3840, 2160
 
 @pytest.fixture
 def any_encoder(monkeypatch):
-    monkeypatch.setattr(decode, "film_encoder", lambda codec, depth, size: (("-c:v", codec), depth))
+    monkeypatch.setattr(decode, "film_encoder", lambda codec, depth, size, **kwargs: (("-c:v", codec), depth))
 
 
-def test_the_film_keeps_codec_depth_hdr_and_more_than_the_bitrate(any_encoder):
+def test_master_keeps_the_source_codec_and_density(any_encoder):
     size = (3840, 2160)
-    made = formats.delivery([(10, info())], size, NTSC30, graded=False)
+    made = formats.delivery([(10, info())], size, NTSC30, graded=False, profile="master")
     assert (made.codec, made.space, made.megabits) == ("hevc", Space(10, "bt709"), 120)
-    made = formats.delivery([(10, info("h264", 8, megabits=50))], size, NTSC30, graded=False)
+    made = formats.delivery([(10, info("h264", 8, megabits=50))], size, NTSC30, graded=False, profile="master")
     assert (made.codec, made.space.depth, made.megabits) == ("h264", 8, 75)
-    made = formats.delivery([(10, info(transfer=HLG)), (4, info())], size, NTSC30, graded=False)
+    made = formats.delivery([(10, info(transfer=HLG)), (4, info())], size, NTSC30, graded=False, profile="master")
     assert made.space == Space(10, HLG) and made.summary() == "HEVC, 10-bit, HLG"
     assert formats.delivery([(10, info(transfer=HLG))], size, NTSC30, graded=True).space == Space(10, "bt709")
-    half = formats.delivery([(10, info())], (1920, 1080), NTSC30, graded=False)
+    half = formats.delivery([(10, info())], (1920, 1080), NTSC30, graded=False, profile="master")
     assert half.megabits == 30
+
+
+def test_balanced_delivery_ignores_outliers_and_keeps_depth(any_encoder):
+    size = (3840, 2160)
+    native = (10, info("h264", 8, megabits=50))
+    small = (1, info("h264", 8, megabits=150, size=(1920, 1080)))
+    made = formats.delivery([native, small], size, NTSC30, graded=False)
+    assert (made.codec, made.megabits, made.space.depth) == ("hevc", 20, 8)
+    assert formats.delivery([small], size, NTSC30, graded=False).megabits == 24
+    assert formats.delivery([native], size, NTSC30, graded=False, codec="h264").megabits == 30
+    for profile, expected in zip(("compact", "balanced", "high"), (24, 32, 52)):
+        avc = formats.delivery([native], size, NTSC30 * 2, graded=False, profile=profile, codec="h264")
+        assert avc.megabits == expected * 1.5
+        assert "-crf" not in avc.encoder and "hvc1" not in avc.encoder
+        film = formats.delivery([(4, info())], size, NTSC30 * 2, graded=False, profile=profile)
+        assert film.megabits == expected and film.space.depth == 10
+    with pytest.raises(ValueError, match="10-bit"):
+        formats.delivery([(1, info())], size, NTSC30, graded=False, codec="h264")
 
 
 def test_what_the_film_cannot_keep_is_said(any_encoder):
@@ -428,7 +446,8 @@ def test_enlarged_footage_is_sharper_with_the_filter_and_stays_10_bit(tmp_path):
     assert edges[0.8] > edges[0] * 1.03
 
 
-def test_a_full_hd_clip_leaves_as_a_4k_film(tmp_path):
+@pytest.mark.parametrize("codec, target", [("h264", 36), ("hevc", 24)])
+def test_a_full_hd_clip_leaves_as_a_4k_film(tmp_path, codec, target):
     _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30000/1001:duration=1", "-c:v", "libx264", "-preset", "ultrafast",
             "-pix_fmt", "yuv420p", str(tmp_path / "hd.mp4"))
     files = [{**video("a", "hd.mp4", seconds="1/1"), "size": [1920, 1080]}]
@@ -436,8 +455,9 @@ def test_a_full_hd_clip_leaves_as_a_4k_film(tmp_path):
     made = storyboard.from_draft({"scenes": [{"items": [{"media": "a", "in": "0", "length": "0.4"},
                                                         {"type": "title", "text": "End", "length": "0.2"}]}]}, media, None, None)
     assert made["size"] == [3840, 2160] and made["features"]["resolution"] == "4k" and made["features"]["sharpen"] == formats.SHARPEN
-    result = preview.export_mp4(job, made, media, job.revision_dir(1, "mp4"))
+    result = preview.export_mp4(job, made, media, job.revision_dir(1, "mp4"), codec=codec)
     found = stream(job.directory / result["output"])
+    assert found["codec_name"] == codec and result["delivery"]["target_mbps"] == target
     assert (found["width"], found["height"], int(found["nb_frames"])) == (3840, 2160, result["frames"])
     assert result["film"]["enlarged_clips"] == {"2×": ["s001"]}
 
@@ -477,3 +497,22 @@ def test_large_footage_is_shrunk_before_the_viewing_lut(tmp_path, monkeypatch):
         folder.mkdir()
         path, _ = picture.render_segment(canvas, picture.flatten(timeline)[0], folder)
         assert picture.frame_count(path) == 10
+
+
+def test_hardware_probe_uses_delivery_rate_and_retries_in_software(monkeypatch):
+    tried = []
+
+    def probe(args, size, fps=30):
+        tried.append((args, size, fps))
+        return fps == 30
+
+    monkeypatch.delenv("TROVE_ROUGHCUT_SOFTWARE", raising=False)
+    monkeypatch.setattr(decode, "_encodes", probe)
+    decode.film_encoder.cache_clear()
+    try:
+        size = (3840, 2160)
+        film = formats.delivery([], size, NTSC30 * 2, graded=False, codec="h264")
+        assert film.encoder[1] == "libx264"
+        assert tried and all("48M" in args and dims == size and fps == NTSC30 * 2 for args, dims, fps in tried)
+    finally:
+        decode.film_encoder.cache_clear()

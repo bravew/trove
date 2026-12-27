@@ -17,11 +17,41 @@ import numpy as np
 
 import track
 from colorspace import blend, size, upright
+from delivery_policy import vt_options
+from options import delivery
 from probe import probe
 from timeline import Schedule
 
+# 'software' turns hardware decoding off. The command line sets it from --decode.
+DECODE = 'auto'
+
+
+def hardware_decode(info: dict) -> list[str]:
+    """FFmpeg input options for the GPU decoder, or none. Its frames match the software decoder's."""
+    native = info.get('chroma') == '420' and info['video']['pix_fmt'] in ('yuv420p', 'yuv420p10le')
+    if DECODE != 'auto' or not native:
+        return []
+    # FFmpeg itself falls back to software for a codec or profile the device cannot decode.
+    return ['-hwaccel', 'videotoolbox' if sys.platform == 'darwin' else 'auto']
+
 
 def frames(path: Path, info: dict, clock: Schedule, slots: Iterable[int]) -> Iterator[tuple[int,bytes]]:
+    accel = hardware_decode(info)
+    slots = list(slots)
+    started = False
+    try:
+        for item in _decode(path, info, clock, slots, accel):
+            started = True
+            yield item
+    except RuntimeError:
+        # Frames already handed out cannot be taken back, so only a failure at the start is retried.
+        if started or not accel:
+            raise
+        yield from _decode(path, info, clock, slots, [])
+
+
+def _decode(path: Path, info: dict, clock: Schedule, slots: Iterable[int],
+            accel: list[str]) -> Iterator[tuple[int,bytes]]:
     wanted = list(slots)
     if not wanted:
         return
@@ -31,7 +61,9 @@ def frames(path: Path, info: dict, clock: Schedule, slots: Iterable[int]) -> Ite
     video = info['video']
     pts = info['pts']
     filters = f'trim=start_pts={pts[start]}:end_pts={pts[end]+1},showinfo=checksum=0'
-    cmd = ['ffmpeg','-nostdin','-hide_banner','-nostats','-xerror','-copyts','-noautorotate',
+    if accel:
+        filters += ',format='+video['pix_fmt']
+    cmd = ['ffmpeg','-nostdin','-hide_banner','-nostats','-xerror','-copyts','-noautorotate',*accel,
            '-protocol_whitelist','file','-i',str(path),'-map',f"0:{video['index']}",'-vf',filters,
            '-fps_mode','passthrough','-pix_fmt','+'+video['pix_fmt'],'-f','rawvideo','pipe:1']
     length = size(info)
@@ -147,7 +179,8 @@ def hdr_params(info: dict) -> list[str]:
     return params
 
 
-def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> list[str]:
+def encoder_args(info: dict, clock: Schedule, hardware: str | None, smart: bool,
+                 mbps: int | None = None, profile_name: str = 'balanced') -> list[str]:
     v = info['video']
     hevc = v['codec_name']=='hevc'
     codec = 'hevc' if hevc else 'h264'
@@ -163,8 +196,14 @@ def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> li
     if profile and v['codec_name'] in ('h264','hevc'):
         args += ['-profile:v',profile]
     if hardware:
-        bitrate = max(int(v.get('bit_rate',0)),round(v['width']*v['height']*float(clock.fps)*.25))
-        return args + ['-c:v',codec+'_videotoolbox','-b:v',str(bitrate),'-allow_sw','0']
+        bitrate = f'{mbps}M' if mbps else str(max(int(v.get('bit_rate',0)),round(v['width']*v['height']*float(clock.fps)*.25)))
+        encoder = codec+'_'+hardware
+        if hardware == 'videotoolbox':
+            extra = ['-allow_sw','0',*vt_options(encoder, profile_name)]
+        else:
+            args[args.index('-pix_fmt')+1] = 'p010le' if info['depth'] == 10 else 'nv12'
+            extra = []
+        return args + ['-c:v',encoder,'-b:v',bitrate,*extra]
     lib = 'x265' if hevc else 'x264'
     if smart and v.get('level',0)>0:
         args += ['-level:v',str(v['level']/ (30 if hevc else 10))]
@@ -186,21 +225,32 @@ def encoder_args(info: dict, clock: Schedule, hardware: bool, smart: bool) -> li
                 # x265 silently disables wavefronts when it cannot autodetect a NUMA pool.
                 workers = min(os.cpu_count() or 1, (v['height']+63)//64)
                 params.append(f'pools={workers}')
-    return args + ['-c:v','lib'+lib,'-preset','fast','-crf','15',f'-{lib}-params',':'.join(params)]
+    rate = ['-b:v',f'{mbps}M'] if mbps else ['-crf','15']
+    return args + ['-c:v','lib'+lib,'-preset','fast',*rate,f'-{lib}-params',':'.join(params)]
 
 
 def encode(a: Namespace, info: dict, clock: Schedule, run: Path, first: int, stop: int, path: Path, *, smart: bool=False) -> dict:
     v = info['video']
-    use_hw = not smart and sys.platform=='darwin' and info['chroma']=='420' and not info['hdr']
+    vendors = {'darwin': ['videotoolbox'], 'win32': ['nvenc', 'qsv', 'amf']}
+    hardware = vendors.get(sys.platform, []) if not smart and info['chroma']=='420' and not info['hdr'] else []
     fallback = 'parameter-matched software span' if smart else 'native format or hardware unavailable'
-    for hw in ([True,False] if use_hw else [False]):
+    # A smart span matches its source. A full encode is a finished file and follows the delivery profile.
+    target, mbps = (v, None) if smart else delivery(a, info, clock)
+    profile_name = getattr(a, 'profile', 'balanced')
+    for hw in [*hardware, None]:
         with tempfile.TemporaryDirectory(dir=run) as tmp:
             encoded = Path(tmp)/'encoded.mp4'
-            args = encoder_args(info,clock,hw,smart)
+            args = encoder_args(dict(info,video=target),clock,hw,smart,mbps,profile_name)
             cmd = ['ffmpeg','-v','error','-nostdin','-n','-f','rawvideo','-video_size',f"{v['width']}x{v['height']}",
                    '-pixel_format',v['pix_fmt'],'-framerate',str(clock.fps),'-i','pipe:0']
-            if v.get('sample_aspect_ratio'):
-                cmd += ['-vf','setsar='+v['sample_aspect_ratio'].replace(':','/')]
+            filters = ['setsar='+v['sample_aspect_ratio'].replace(':','/')] if v.get('sample_aspect_ratio') else []
+            if hw:
+                # Raw frames carry no color description, and newer FFmpeg lets that override the output
+                # options. Without this the hardware output fails the format check below.
+                filters.append(f"setparams=range={v['color_range']}:color_primaries={v['color_primaries']}"
+                               f":color_trc={v['color_transfer']}:colorspace={v['color_space']}")
+            if filters:
+                cmd += ['-vf',','.join(filters)]
             scale = clock.fps.numerator if clock.normalized else F(v['time_base']).denominator
             cmd += args + ['-video_track_timescale',str(scale),str(encoded)]
             try:
@@ -221,15 +271,17 @@ def encode(a: Namespace, info: dict, clock: Schedule, run: Path, first: int, sto
                         raise RuntimeError('video encoder failed')
                 if hw:
                     actual = probe(encoded)['video']
-                    if any(actual.get(k)!=v.get(k) for k in ('pix_fmt','profile','color_range','color_transfer','color_space','color_primaries')):
+                    if any(actual.get(k)!=target.get(k) for k in ('pix_fmt','profile','color_range','color_transfer','color_space','color_primaries')):
                         raise RuntimeError('hardware changed native format')
                 if info['rotation']:
                     subprocess.run(['ffmpeg','-v','error','-nostdin','-n','-display_rotation',str(info['rotation']),'-i',str(encoded),'-c','copy',str(path)],check=True)
                 else:
                     encoded.rename(path)
                 details = dict(encoder=args[args.index('-c:v')+1], fallback=None if hw else fallback)
-                if v['codec_name'] == 'hevc':
+                if target['codec_name'] == 'hevc':
                     details['sampleEntry'] = 'hvc1'
+                if mbps:
+                    details.update(profile=profile_name, videoMbps=mbps)
                 return details
             except (BrokenPipeError,RuntimeError,ValueError) as exc:
                 if not hw:

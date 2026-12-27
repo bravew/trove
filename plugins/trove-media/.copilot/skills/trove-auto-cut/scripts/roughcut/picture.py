@@ -855,7 +855,7 @@ def _gallery_frames(canvas: Canvas, item: dict, first: int, count: int) -> Itera
     seek = max(Fraction(0), frames_to_seconds(begin, canvas.rate) - 1 / (2 * canvas.rate))
     pixels = "rgb24" if canvas.space.hdr else canvas.space.planar
     chain = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format={pixels}" if canvas.space.hdr else f"format={pixels}"
-    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *([] if begin == 0 else ["-ss", f"{float(seek):.6f}"]), "-i", str(path),
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *decode.hwaccel_args(), *([] if begin == 0 else ["-ss", f"{float(seek):.6f}"]), "-i", str(path),
                "-map", "0:v:0", "-vf", chain, "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
     if canvas.space.hdr:
         for frame in _raw_frames(command, width * height * 3, count, item["id"]):

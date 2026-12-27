@@ -196,3 +196,24 @@ def test_mix_add_track_into_webm_uses_opus_and_qa_accepts_explicit_path(tmp_path
     assert qa_res["report"]["metrics"]["output_mode"] == "add-track"
     streams = next(c for c in qa_res["report"]["checks"] if c["name"] == "streams_valid")
     assert streams["passed"] is True, streams
+
+
+def test_burned_mp4_uses_balanced_hevc(tmp_path: Path, monkeypatch) -> None:
+    from voicedub.stages import mix
+
+    source = tmp_path / "clip.mp4"
+    _make_sample_video(source, duration=4.5)
+    project = tmp_path / "dub"
+    _setup_mock_project(source, project, "es", "Hola a todos, bienvenidos.")
+
+    # The local ffmpeg build may lack libass. Exercise real encoding and muxing,
+    # substituting only the subtitle filter, whose escaping has separate tests.
+    def without_libass(args):
+        if any(arg.startswith("subtitles=") for arg in args):
+            assert args[:3] == ["-hwaccel", "auto", "-i"]
+        return run_ffmpeg(["null" if arg.startswith("subtitles=") else arg for arg in args])
+
+    monkeypatch.setattr(mix, "run_ffmpeg", without_libass)
+    result = run_mix(project_dir=project, subtitles="hard")
+    assert result["delivery"]["profile"] == "balanced"
+    assert probe_media(result["out_video"])["video"]["codec"] == "hevc"

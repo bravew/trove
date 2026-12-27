@@ -77,6 +77,15 @@ directory before running anything.
 4. **Leave `FFMPEG_SKILL_USAGE_LOG` unset** unless the user asks for it. When
    set, every run appends a local usage record under `~/.local/state`.
 
+## Final delivery default
+
+When the user wants a finished MP4 and names no platform, codec, or editing use,
+export it with no preset named: HEVC at source resolution, the `balanced`
+bitrate (20 Mb/s for 4K30), hardware decode and encode where available. Before a
+long job, dry-run it, quote the estimated size from the result, and offer the
+`compact`, `high`, or `master` profile, or H.264 when older players matter. A named platform or codec, stream copy, and editing
+masters or intermediates keep their own settings. The manual has the options.
+
 ## Failure modes
 
 - Missing `ffmpeg` or `ffprobe`: stop at preflight, report, install nothing.

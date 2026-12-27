@@ -50,6 +50,10 @@ class Splice(unittest.TestCase):
             data[row*20:row*40] = pixel * (fixtures.W*20)
             (folder/f'{i:06d}.yuv').write_bytes(data)
 
+    def prepare_from(self, src: Path) -> None:
+        shutil.rmtree(self.root/'composite')
+        self.prepare(src)
+
     def render(self, name: str, clock: Schedule | None = None) -> dict:
         run = self.root/name
         run.mkdir()
@@ -101,6 +105,51 @@ class Splice(unittest.TestCase):
         video = probe(self.root/'full/video.mp4')['video']
         self.assertEqual(video['color_transfer'], 'arib-std-b67')
         self.assertEqual(video['codec_tag_string'], 'hvc1')
+
+    def test_windows_delivery_uses_native_rate_and_no_apple_flags(self) -> None:
+        self.prepare(fixtures.make(self.root/'avc.mp4'))
+        for name in ('nvenc', 'qsv', 'amf'):
+            args = composite.encoder_args(self.info, self.clock, name, False, 30)
+            self.assertIn('h264_'+name, args)
+            self.assertIn('30M', args)
+            self.assertNotIn('-allow_sw', args)
+
+    def test_full_encode_of_avc_delivers_hevc_unless_source_codec_is_chosen(self) -> None:
+        self.prepare(fixtures.make(self.root/'avc.mp4'))
+        self.args.encode = 'full'
+        report = self.render('default')
+        self.assertEqual((report['sampleEntry'], report['profile']), ('hvc1', 'balanced'))
+        if sys.platform == 'darwin' and os.getenv('LAYER_APPLE') == '1':
+            # Real VideoToolbox must keep the color description, or the job quietly encodes on the CPU.
+            self.assertEqual((report['encoder'], report['fallback']), ('hevc_videotoolbox', None))
+        video = probe(self.root/'default/video.mp4')['video']
+        self.assertEqual((video['codec_name'], video['codec_tag_string'], video['pix_fmt']),
+                         ('hevc', 'hvc1', self.info['video']['pix_fmt']))
+        self.args.codec = 'source'
+        self.render('source')
+        self.assertEqual(probe(self.root/'source/video.mp4')['video']['codec_name'], 'h264')
+
+    def test_h264_request_reencodes_a_hevc_source(self) -> None:
+        self.prepare(fixtures.make(self.root/'hevc.mp4'))
+        self.args.encode = 'full'
+        self.render('hevc')
+        self.prepare_from(self.root/'hevc/video.mp4')
+        self.args.encode, self.args.codec = 'smart', 'h264'
+        report = self.render('h264')
+        self.assertEqual(report['mode'], 'full', report)
+        self.assertEqual(probe(self.root/'h264/video.mp4')['video']['codec_name'], 'h264')
+
+    def test_hardware_decode_matches_software(self) -> None:
+        src = fixtures.make(self.root/'camera.mp4', hdr='arib-std-b67')
+        info = probe(src)
+        clock = schedule(info, Fraction(1), Fraction(2))
+        fast = list(composite.frames(src, info, clock, clock.active))
+        with patch.object(composite, 'DECODE', 'software'):
+            self.assertEqual(composite.hardware_decode(info), [])
+            self.assertEqual(fast, list(composite.frames(src, info, clock, clock.active)))
+        # A decoder that fails before its first frame is retried in software.
+        with patch.object(composite, 'hardware_decode', return_value=['-hwaccel', 'no-such-device']):
+            self.assertEqual(fast, list(composite.frames(src, info, clock, clock.active)))
 
     def test_hevc_incompatible_parameters_fall_back_before_mux(self) -> None:
         self.prepare(fixtures.make(self.root/'source.mp4', hdr='arib-std-b67'))

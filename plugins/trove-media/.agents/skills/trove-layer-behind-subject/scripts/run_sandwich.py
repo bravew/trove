@@ -16,6 +16,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 import options
 import runtime
+from delivery_policy import estimate_mb
 from probe import probe
 from timeline import Schedule, schedule
 
@@ -36,6 +37,11 @@ def plan(a: Namespace) -> tuple[dict, Schedule, dict]:
                  height=info['height'],fps=str(clock.fps),frames=len(clock.indices),first=clock.first,stop=clock.stop,
                  normalized=clock.normalized,estimatedBytes=estimate,
                  fullReason='normalized cadence' if clock.normalized else 'explicit full' if a.encode=='full' else info['smartReason'])
+    if not summary['fullReason'] and options.changes_codec(a,info['video']):
+        summary['fullReason']='H.264 requested for a source in another codec'
+    mbps=options.delivery(a,info,clock)[1]
+    if summary['fullReason'] and mbps and not a.preview_frames:
+        summary.update(profile=a.profile,videoMbps=mbps,estimatedOutputMB=estimate_mb(clock.duration,mbps))
     return info,clock,summary
 
 

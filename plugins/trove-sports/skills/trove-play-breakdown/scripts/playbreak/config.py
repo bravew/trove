@@ -278,7 +278,7 @@ class Portrait:
         if output.get('codec', 'h264') != 'h264':
             raise ConfigError('output.codec must be h264')
         if output.get('encoder', 'auto') not in ('auto', 'libx264', 'h264_videotoolbox', 'h264_nvenc',
-                                                 'h264_qsv', 'h264_vaapi'):
+                                                 'h264_qsv', 'h264_amf', 'h264_vaapi'):
             raise ConfigError('output.encoder must support H.264')
         return size, fps
 

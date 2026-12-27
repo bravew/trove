@@ -19,7 +19,7 @@ from .config import ConfigError, Project, list_presets
 
 
 def _hardware(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--hwaccel", choices=("auto", "none", "videotoolbox", "cuda", "qsv", "vaapi"),
+    parser.add_argument("--hwaccel", choices=("auto", "none", "videotoolbox", "cuda", "d3d11va", "qsv", "vaapi"),
                         help="decode policy (default: auto; none forces software)")
 
 
@@ -28,7 +28,8 @@ def _video_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--size", help="4k, 1080p, 720p, 540p or even 16:9 WxH; portrait-coach takes any even WxH in its layout's aspect range")
     parser.add_argument("--fps", type=float, help="output frames per second (default: 30)")
     parser.add_argument("--encoder", choices=("auto", "libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox",
-                                               "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_vaapi", "hevc_vaapi"),
+                                               "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf",
+                                               "h264_vaapi", "hevc_vaapi"),
                         help="encoder override (default: auto)")
     parser.add_argument("--codec", choices=("h264", "hevc"), help="codec preference for auto encoder selection")
     parser.add_argument("--quality", choices=("draft", "standard", "high"))
@@ -99,7 +100,8 @@ def _parser() -> argparse.ArgumentParser:
                              "e.g. 720x1280 for 1080x1920)")
     stills.add_argument("--motion", action="store_true", help="render a voiced motion preview MP4 (portrait-coach)")
     stills.add_argument("--encoder", choices=("auto", "libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox",
-                                              "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_vaapi", "hevc_vaapi"),
+                                              "h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf",
+                                               "h264_vaapi", "hevc_vaapi"),
                         help="encoder override for --motion preview")
     stills.add_argument("--codec", choices=("h264", "hevc"), help="codec preference for --motion preview")
     stills.add_argument("--quality", choices=("draft", "standard", "high"), help="quality for --motion preview")
@@ -219,12 +221,13 @@ def _settings(proj: Project, args: argparse.Namespace, *, default_size: str | No
     fps = float(preset.fps if preset else arg_fps if arg_fps is not None else options.get('fps', 30))
     if not math.isfinite(fps) or not 1 <= fps <= 120:
         raise ConfigError("output fps must be between 1 and 120")
-    codec = getattr(args, "codec", None) or options.get("codec", "h264")
+    # None is the default delivery (HEVC where it encodes); portrait-coach stays H.264.
+    codec = getattr(args, "codec", None) or options.get("codec", "h264" if preset else None)
     quality = getattr(args, "quality", None) or options.get("quality", "high")
-    if codec not in ("h264", "hevc") or quality not in ("draft", "standard", "high"):
+    if codec not in (None, "h264", "hevc") or quality not in ("draft", "standard", "high"):
         raise ConfigError("output.codec must be h264 or hevc, and output.quality draft, standard, or high")
     encoder = getattr(args, "encoder", None) or options.get("encoder", "auto")
-    if preset and (codec != 'h264' or encoder in ('libx265', 'hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_vaapi')):
+    if preset and (codec != 'h264' or encoder in ('libx265', 'hevc_videotoolbox', 'hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_vaapi')):
         raise ConfigError('portrait-coach requires H.264')
     horizontal = bool(preset and getattr(preset, "layout", "portrait") == "horizontal")
     raw_size = (getattr(args, "size", None) or default_size or options.get("size")

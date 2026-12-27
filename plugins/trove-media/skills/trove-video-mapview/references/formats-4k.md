@@ -6,7 +6,8 @@
 - **Pre-render QA:** Run `qa.mjs --res 1080p` before 4K rendering to verify HUD safe zones and tiles quickly.
 
 ## 2. Frame Rates & Codecs
-- **Default:** `30` fps, **H.264**, with the pure-SFX track muxed as AAC 192k (`--no-audio` for a silent `-an` render). Pass `--fps 60` (or `"fps": 60`) for smoother motion; the H.264 level follows size and rate (4K30 is 5.1, 4K60 is 5.2).
+- **Default:** `30` fps, **balanced HEVC**, with the pure-SFX track muxed as AAC 192k (`--no-audio` for a silent `-an` render). Pass `--fps 60` (or `"fps": 60`) for smoother motion; the H.264 level follows size and rate (4K30 is 5.1, 4K60 is 5.2).
+- **`--codec h264`** for compatibility. Pass the same codec to QA. `--profile compact|balanced|high|master` targets 16/20/32/50 Mb/s at UHD30 or 24/32/52/100 at UHD60 for HEVC. H.264 gets 50% more. Explicit CRF and ProRes bypass these targets.
 - **`--codec hevc`:** `hvc1`-tagged HEVC in `.mp4`.
 - **`--codec prores`:** ProRes 422 HQ, `yuv422p10le`, `.mov`.
 - **Color:** frames are converted from RGB with the BT.709 matrix and tagged BT.709 (`tv` range) on every encoder and FFmpeg version.
@@ -16,8 +17,8 @@
 
 | Codec | macOS | Windows / Linux | Software fallback |
 |---|---|---|---|
-| H.264 | `h264_videotoolbox` constant quality (Apple Silicon), bitrate mode (Intel Macs) | `h264_nvenc` → `h264_qsv` → `h264_amf` | `libx264` CRF 18 |
-| HEVC | `hevc_videotoolbox` (same two modes) | `hevc_nvenc` → `hevc_qsv` → `hevc_amf` | `libx265` CRF 20 |
+| H.264 | `h264_videotoolbox` | `h264_nvenc` → `h264_qsv` → `h264_amf` | `libx264` |
+| HEVC | `hevc_videotoolbox` (speed priority for compact and balanced when supported) | `hevc_nvenc` → `hevc_qsv` → `hevc_amf` | `libx265` |
 | ProRes | `prores_videotoolbox` (chips with a ProRes engine: M1 Pro/Max/Ultra, M2 Pro and later) | none | `prores_ks` |
 
 - Hardware encoders receive NV12, which every engine accepts; players still see `yuv420p`.

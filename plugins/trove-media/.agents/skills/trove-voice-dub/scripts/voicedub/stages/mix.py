@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from ..audio_utils import measure_loudness, probe_media, run_ffmpeg
+from ..delivery_policy import estimate_mb
+from ..video_encoder import video_args as choose_video_args
 from ..schemas import load_json, save_json
 
 
@@ -329,6 +331,8 @@ def run_mix(
     project_dir: str | Path,
     video_override: str | Path | None = None,
     subtitles: str = "soft",
+    profile: str = "balanced",
+    codec: str = "hevc",
     out_path: str | Path | None = None,
     bgm_gain: float = 0.85,
     keep_original_track: bool = True,
@@ -344,6 +348,7 @@ def run_mix(
     dub_cfg = load_json(proj / "dub.json")
     mode = str(dub_cfg.get("mode") or "full-dub")
     source_dur = float(dub_cfg["source_duration_sec"])
+    delivery = {}
 
     dialogue_wav = proj / "audio" / "dialogue-dub.wav"
     bgm_wav = proj / "audio" / "bgm.wav"
@@ -569,16 +574,17 @@ def run_mix(
             audio_tracks_count = 2
 
         if subtitles == "hard" and has_srt:
-            video_args = [
-                "-vf",
-                f"subtitles={ffmpeg_filter_path(target_srt)}",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-crf",
-                "18",
-            ]
+            inputs[:0] = ["-hwaccel", "auto"]
+            encoding = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]
+            if target_out.suffix.lower() in (".mp4", ".mov", ".m4v"):
+                video = media_info["video"]
+                fps = video.get("r_frame_rate") or "30"
+                size = (video["width"], video["height"])
+                encoding, rate = choose_video_args(size, "30" if fps == "0/0" else fps, profile, codec,
+                                                   ten_bit="10" in (video.get("pix_fmt") or ""))
+                delivery = {"profile": profile, "target_mbps": rate, "encoder": encoding[1],
+                            "estimated_mb": estimate_mb(source_dur, rate, int(track_bitrate.rstrip("k")) * audio_tracks_count)}
+            video_args = ["-vf", f"subtitles={ffmpeg_filter_path(target_srt)}", *encoding]
             sub_args = []
             effective_subtitles = "hard"
         elif subtitles == "soft" and has_srt:
@@ -622,6 +628,7 @@ def run_mix(
     save_json(proj / "dub.json", dub_cfg)
 
     return {
+        **({"delivery": delivery} if delivery else {}),
         "output_mode": output_mode,
         "mix_wav": str(mix_wav),
         "out_path": str(target_out),

@@ -134,6 +134,7 @@ variant and caveat) when a request is not below; it and `doctor --json`'s `tools
 | "audiogram", "turn this podcast into a video" | `render.py --template audiogram ep.m4a --image cover.png` |
 | "make this a Reel / TikTok / Short / YouTube", "post it everywhere" | `render.py --template reels in.mp4 --cues cues.txt` (`--template all` for every platform; platform-sized export; 9:16 alone specifies shape) |
 | "export for YouTube / Reels / X", "make a GIF preview", "ProRes / DNxHR / alpha master", "key and fill" | `export.py in.mp4 --preset youtube` (`gif`, `prores`, `dnxhr-hq`, `prores4444`, `key-fill`) |
+| "the final MP4", "a smaller 4K file", no platform or codec named | `export.py in.mp4` (`--preset delivery`: HEVC, `--profile balanced`, hardware decode and encode; `--codec h264` for older players; report `estimate`) |
 | "a Reel of the first 15 seconds" | `export.py in.mp4 --preset reels --fit crop --duration 15` |
 | "the recording is corrupted" | `export.py in.mp4 --preset copy --repair` |
 | "how much quality was lost" / "did anything else change?" | `check.py final.mp4 --compare master.mp4` / `check.py new.mp4 --compare old.mp4 --expect-changed 12-18` (or `none`) |

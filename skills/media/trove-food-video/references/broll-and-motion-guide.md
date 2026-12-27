@@ -60,6 +60,8 @@ ffmpeg -i broll_generated/raw_broll.mp4 \
   broll_generated/matched_broll.mp4
 ```
 
+The default is a high-quality H.264 editing clip. For standalone delivery add `--profile balanced` for HEVC, or choose `compact`, `high` or `master`. `--codec h264` keeps compatibility.
+
 `render_ken_burns.py` already applies a configurable warm grade via `--warmth` (default `0.04`, set `0` to disable).
 
 ---

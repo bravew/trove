@@ -38,10 +38,22 @@ itself, and the export allows for that.
 Use `preview` for changes. It caches segments and limits the long side to
 1280 pixels. `export --to mp4` goes back to the originals. The film
 has the shape that most of the cut has. See "4K and enlarging" below for its
-size. The file uses the dominant H.264 or HEVC codec, and 10-bit when needed and
-supported. Unknown codecs and 10-bit H.264 use HEVC. The encoder
-aims above the source bitrate per pixel when that rate is known. Actual
-bitrate varies. This is a new encode, not stream copy. Check the loss report
+size. Use `export --to mp4 --estimate --job JOB` to compare approximate decimal
+MB including 320 kb/s audio. No film is written. Use `--profile` to choose:
+
+| Profile | Native UHD24/30 | Mostly enlarged UHD24/30 | UHD50/60 |
+|---|---:|---:|---:|
+| compact | 16 | 18 | 24 |
+| balanced (default) | 20 | 24 | 32 |
+| high | 32 | 36 | 52 |
+| master | source-based | source-based | source-based |
+
+Rates are HEVC targets in Mb/s, not caps. `master` restores source codec and
+bitrate density with headroom. `--codec h264` is for compatible 8-bit playback
+and gets 50% more bitrate outside master. Keep HEVC for 10-bit and HDR. On
+Mac, compact and balanced try VideoToolbox speed priority. Check `delivery`
+for the selected encoder, actual bytes and picture, join and audio timings.
+This is a new encode, not stream copy. Check the loss report
 for changes to bit depth, HDR, chroma or transfer. Use original-linked exports
 when the source bitstream must remain intact.
 
@@ -64,8 +76,11 @@ the cut. Downloaded clips and maps do not count. A cut of photos alone is as
 large as its photos stay sharp.
 
 Enlarging adds no detail to the footage. What gets better is everything drawn
-for the film: photos, galleries, titles and maps. A 4K file is about four times
-as large, and takes longer to make.
+for the film: photos, galleries, titles and maps. At the same frame rate, balanced native 4K targets about 2.6 times the
+video bitrate of 1080p. Compare estimates before choosing. H.264 targets
+30, 36 and 48 Mb/s for the three balanced 4K cases. Hardware decoding uses
+FFmpeg auto selection for footage and gallery video. Set `TROVE_ROUGHCUT_SOFTWARE=1`
+to turn off acceleration in the auto-cut picture renderer.
 
 | To | Do this |
 |---|---|

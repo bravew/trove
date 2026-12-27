@@ -4,6 +4,11 @@ the source aspect inside it), constrains duration where the platform does,
 sets BT.709 tags, and picks sensible codecs/bitrates.
 
 Presets:
+  delivery  the default (no --preset): a final MP4 nobody constrained. HEVC (hvc1) at the source's
+            size, rate and HDR, or --codec h264 (SDR only, 1.5x the bitrate), at the --profile
+            bitrate (compact | balanced | high | master; 4K30 balanced HEVC is 20 Mb/s). Hardware
+            decode, and VideoToolbox / NVENC encode, when the machine can (--no-hw: CPU both ways),
+            AAC 192k; the result's `estimate` states the bitrate and the expected size in MB
   youtube   1920x1080 H.264 CRF 18 high profile, AAC 192k, 48 kHz, faststart
   youtube4k 3840x2160 H.264 CRF 18, AAC 192k
   reels     1080x1920 9:16 H.264 CRF 20, AAC 128k, max 90 s (Instagram Reels)
@@ -43,6 +48,7 @@ import math
 import re
 import os
 import sys
+import subprocess
 import tempfile
 from fractions import Fraction
 from pathlib import Path
@@ -51,10 +57,11 @@ from typing import Dict, List, Optional
 from _common.runner import carried_stream_maps, child_exit_code, fail_if_classified, kept_clause, mark_delivered
 from _common.color import bt709_matrix_filter, hdr_rgb_matrix_args, hdr_rgb_matrix_filter
 from _common import STATE, run_analysis, add_common, apply_common, refuse_unread, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
-from _common.decision import chain_with_rate, enlarge_args, hdr_tag_args, warn_mostly_cropped, hw_preset_video, restate_last_swap
+from _common.delivery_policy import PROFILES, estimate_mb, target_mbps, vt_options
+from _common.decision import _cpu_encoder_args, _vt_bt709, chain_with_rate, enlarge_args, hdr_tag_args, warn_mostly_cropped, hw_preset_video, restate_last_swap
 from _common.emit import note, record_fallback, record_skip, refuse, stream_inventory_step, warn
 from _common.probe import AUDIO_MEDIA_EXT, PROBED_AUDIO, PROBED_VIDEO, display_size, probed_maps, square_pixels, square_pixels_note
-from _common.runner import ffmpeg_encoders, gpu_family, guard_sidecar, remember_written, replace_checked, replace_checked_together, reserve_sibling, subtitle_codec_for
+from _common.runner import HW_ENV, ffmpeg_encoders, gpu_family, guard_sidecar, remember_written, replace_checked, replace_checked_together, reserve_sibling, subtitle_codec_for
 from _common.emit import file_identity, input_length, own_length, refuse_still
 from check import SPECS as PLATFORMS, measure_loudness
 from fit import measure_picture
@@ -148,6 +155,7 @@ def _center_crop_geometry(sw: int, sh: int, w: int, h: int) -> tuple:
 
 _H264_HIGH = ["-c:v", "libx264", "-preset", "slow", "-crf", "18", "-profile:v", "high", "-pix_fmt", "yuv420p"]
 _AAC_192 = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+DELIVERY_CODECS = ("hevc", "h264")  # what --preset delivery writes; the first is the default
 _AAC_128 = ["-c:a", "aac", "-b:a", "128k", "-ar", "48000"]
 
 
@@ -217,6 +225,10 @@ PRESETS: Dict[str, Dict] = {
     # HDR tags survive (hevc) and the AV1 encoder is chosen/refused in one place.
     "youtube-hdr": {"w": None, "h": None, "ext": "mp4", "codec": "hevc", "video": [], "audio": _AAC_192, "max": None, "hdr_only": True, "desc": "HEVC Main10, source HDR10/HLG tags kept, AAC 192k (refuses an SDR source)"},
     "youtube-av1": dict(_from_table("youtube", max=None), ext="mp4", codec="av1", video=[], audio=_AAC_192, desc="1080p AV1 (libsvtav1, libaom fallback), AAC 192k"),
+    # Not a destination: the final MP4 nobody constrained, and what runs without --preset. A target
+    # bitrate (--profile) in place of a quality setting, on the GPU unless --no-hw.
+    "delivery": {"w": None, "h": None, "ext": "mp4", "codec": "hevc", "bitrate": True, "video": [], "audio": _AAC_192, "max": None,
+                 "desc": "final MP4 (default): HEVC (or --codec h264) at source size, --profile bitrate, GPU unless --no-hw, AAC 192k"},
 }
 
 
@@ -580,6 +592,75 @@ SIZE_MIN_VIDEO_KBPS = 100   # below this the picture is not worth delivering; re
 SIZE_MAX_VIDEO_KBPS = 400_000  # 400 Mb/s: above any delivery line, and libx264 refuses far larger values
 
 
+def _delivery_codec(asked: Optional[str]) -> str:
+    """--codec, else the house codec= when delivery can write it, else HEVC; a locked house
+    setting refuses another one, as it does for every tool with --codec."""
+    house = STATE.encode_policy.get("codec")
+    if house not in DELIVERY_CODECS:
+        return asked or DELIVERY_CODECS[0]
+    if asked not in (None, house) and STATE.encode_policy.get("locked"):
+        refuse("input", "encode_policy", f"--codec {asked} is not the house setting codec={house} ($FFMPEG_SKILL_ENCODE is locked)",
+               hint="leave the flag out, or change $FFMPEG_SKILL_ENCODE", key="codec", asked=asked, policy=house)
+    return asked or house
+
+
+def _delivery_mbps(meta: Dict, profile: str, codec: str) -> int:
+    v = meta["video"]
+    source = v.get("bitrate") or meta.get("bitrate")  # only --profile master reads it
+    return target_mbps((v["width"], v["height"]), v.get("fps") or 30, profile, codec=codec,
+                       source_mbps=source / 1e6 if source else None)
+
+
+def _bitrate_line(video: List[str], mbps: int, profile: str) -> List[str]:
+    """An encoder line with its quality setting replaced by a target bitrate. VideoToolbox takes
+    the average alone; x264, x265 and NVENC also get a peak and a buffer."""
+    out = list(video)
+    for flag in ("-crf", "-q:v", "-cq", "-b:v"):
+        if flag in out:
+            i = out.index(flag)
+            del out[i:i + 2]
+    encoder = out[out.index("-c:v") + 1]
+    out += ["-b:v", f"{mbps}M"]
+    if gpu_family(encoder) != "VideoToolbox":
+        out += ["-maxrate", f"{mbps * 3 // 2}M", "-bufsize", f"{mbps * 2}M"]
+    return out + vt_options(encoder, profile)
+
+
+def _windows_delivery(cpu: List[str], codec: str, mbps: int, source: Dict) -> List[str]:
+    """Windows builds often list all three encoders even on a single-GPU PC."""
+    have = ffmpeg_encoders()
+    width, height = (int(source[k]) for k in ("width", "height"))
+    size = f"{width + width % 2}x{height + height % 2}"
+    fps = source.get("fps") or 30
+    for vendor in ("nvenc", "qsv", "amf"):
+        name = f"{codec}_{vendor}"
+        if name not in have:
+            continue
+        args = ["-c:v", name, "-pix_fmt", "nv12", "-b:v", f"{mbps}M",
+                "-maxrate", f"{mbps * 3 // 2}M", "-bufsize", f"{mbps * 2}M"]
+        args += ["-profile:v", "high"] if codec == "h264" else ["-tag:v", "hvc1"]
+        args += _vt_bt709(codec)
+        try:
+            check = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                                    f"color=s={size}:r={fps}", "-frames:v", "3", *args, "-f", "null", "-"],
+                                   capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if check.returncode == 0:
+            STATE.hw_swaps.append((list(args), cpu))
+            return args
+    STATE.hw_notes.append("No Windows hardware encoder passed the delivery probe. Using software.")
+    return cpu
+
+
+def _at_bitrate(video: List[str], mbps: int, profile: str) -> List[str]:
+    """_bitrate_line() on the line and on the CPU line run() falls back to when the GPU refuses."""
+    out = _bitrate_line(video, mbps, profile)
+    if STATE.hw_swaps and STATE.hw_swaps[-1][0] == video:
+        STATE.hw_swaps[-1] = (list(out), _bitrate_line(STATE.hw_swaps[-1][1], mbps, profile))
+    return out
+
+
 def _platform_rate_args(preset: str, meta: Dict) -> List[str]:
     """A platform preset that keeps the source's frame rate (the youtube family) conforms a source
     faster than the platform's fps_max to the source rate divided by the smallest whole number that
@@ -652,6 +733,11 @@ def main() -> int:
     ap.add_argument("--no-scale", action="store_true", help="keep source resolution even for platform presets")
     ap.add_argument("--allow-long", action="store_true", help="do not trim to the platform's max duration")
     ap.add_argument("--crf", type=int, help="override CRF")
+    ap.add_argument("--profile", choices=PROFILES,
+                    help="--preset delivery only: the target bitrate (default balanced; compact is smaller, "
+                         "high larger, master follows the source's bitrate)")
+    ap.add_argument("--codec", dest="delivery_codec", choices=DELIVERY_CODECS,
+                    help="--preset delivery only: hevc (default) or h264 (plays on older devices; SDR only, 1.5x the bitrate)")
     ap.add_argument("--repair", action="store_true",
                     help="--preset copy only: remux a damaged file -- timestamps regenerated, corrupt packets dropped, "
                          "negative timestamps shifted to zero -- and count the decode errors and timestamp warnings "
@@ -680,8 +766,9 @@ def main() -> int:
         for name, p in PRESETS.items():
             print(f"{name:10s} {p['desc']}")
         return 0
-    if not args.input or not args.preset:
-        die("input and --preset are required (or use --list)")
+    if not args.input:
+        die("an input is required (or use --list)")
+    args.preset = args.preset or "delivery"
     validate_color(args.pad_color, "--pad-color")
     if (args.normalize or args.no_normalize) and args.preset not in PLATFORM_OF:
         flag = "--normalize" if args.normalize else "--no-normalize"
@@ -690,9 +777,16 @@ def main() -> int:
     args.normalize = args.preset in PLATFORM_OF and not args.no_normalize
 
     p = PRESETS[args.preset]
+    if p.get("bitrate"):
+        p = dict(p, codec=_delivery_codec(args.delivery_codec))
+    if p.get("bitrate") and args.crf is not None:
+        die("--crf sets a quality and --preset delivery sets a bitrate: use --profile, or name a CRF preset (h265, youtube4k)",
+            kind="input")
     framed = bool(p["w"] and p["h"]) and not args.no_scale
     padded, sized_by = framed and args.fit != "crop", f"with a --preset that has a frame size ({args.preset} has none, or --no-scale)"
-    refuse_unread(ap, args, [("allow_long", bool(p["max"]), f"with a --preset that has a length limit ({args.preset} has none)"),
+    refuse_unread(ap, args, [("profile", bool(p.get("bitrate")), f"with --preset delivery ({args.preset} has its own quality settings)"),
+                             ("delivery_codec", bool(p.get("bitrate")), f"with --preset delivery ({args.preset} has its own codec)"),
+                             ("allow_long", bool(p["max"]), f"with a --preset that has a length limit ({args.preset} has none)"),
                              ("fit", framed, sized_by), ("pad_color", padded, "with --fit pad and a preset frame size"),
                              ("pad_fill", padded, "with --fit pad and a preset frame size"),
                              ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size")])
@@ -709,7 +803,7 @@ def main() -> int:
         die(f"--preset {args.preset} delivers HDR and this source is SDR ({meta['video'].get('codec')}, "
             f"{meta['video'].get('color_transfer') or 'untagged'})",
             hint="use --preset youtube for an SDR delivery; there is no way to invent HDR range from an SDR master")
-    if meta["video"].get("bt2020_or_hdr") and not p.get("intermediate") and args.preset not in ("copy", "youtube-hdr"):
+    if meta["video"].get("bt2020_or_hdr") and not p.get("intermediate") and args.preset not in ("copy", "youtube-hdr", "delivery"):
         # 2.0: `hdr` is a real PQ/HLG/DV signal; bt2020_or_hdr also covers BT.2020 SDR, which is
         # not HDR but still needs converting before BT.709 tags describe it (eval 24 h1)
         kind = "HDR" if meta["video"].get("hdr") else "wide-gamut SDR, not HDR"
@@ -831,11 +925,25 @@ def main() -> int:
     if vf:
         cmd += ["-vf", ",".join(vf)]
     video = list(p["video"])
+    estimate = None
     if p.get("codec"):
+        # delivery asks for the GPU itself; --no-hw, a render.py --no-hw, $FFMPEG_SKILL_HW=0 and
+        # a house hw=0 still win
+        if (p.get("bitrate") and not STATE.hw and STATE.hw_source != "flag" and STATE.encode_policy.get("hw") is not False
+                and os.environ.get(HW_ENV, "").strip().lower() not in ("0", "false", "no", "off")):
+            STATE.hw, STATE.hw_source, STATE.hw_env_ignored = True, "auto", False
+        if p.get("bitrate") and STATE.hw:
+            # decode on the GPU too. Frames come back to system memory, so filters are unchanged;
+            # ffmpeg decodes in software what the device cannot, and run() retries a failed job
+            at = cmd.index("-i")
+            cmd[at:at] = ["-hwaccel", "videotoolbox" if sys.platform == "darwin" else "auto"]
         # encoder_args() is the one place that turns a codec name into encoder options: it keeps
         # the source's HDR tags for hevc and refuses (kind: missing_tool) when no AV1 encoder is
         # built, which is exactly what these two presets promise.
-        video = encoder_args(p["codec"], args.crf if args.crf is not None else (20 if p["codec"] == "hevc" else 32),
+        windows_sdr = (sys.platform == "win32" and STATE.hw and p.get("bitrate")
+                       and not meta["video"].get("bt2020_or_hdr"))
+        build_encoder = _cpu_encoder_args if windows_sdr else encoder_args
+        video = build_encoder(p["codec"], args.crf if args.crf is not None else (20 if p["codec"] == "hevc" else 32),
                              "veryfast" if STATE.fast else "medium", meta)
         # encoder_args() already applied --fast (its own preset scale per encoder: SVT-AV1 counts
         # 1..12, not x264's names) and appends +faststart, which this tool adds again for mp4
@@ -844,6 +952,17 @@ def main() -> int:
             i = video.index("-movflags")
             del video[i:i + 2]
         restate_last_swap(as_built, video)
+        if p.get("bitrate"):
+            profile = args.profile or "balanced"
+            mbps = _delivery_mbps(meta, profile, p["codec"])
+            video = _at_bitrate(video, mbps, profile)
+            if windows_sdr:
+                video = _windows_delivery(video, p["codec"], mbps, meta["video"])
+            seconds = min((x for x in (meta.get("duration"), args.duration) if x), default=None)
+            estimate = {"profile": profile, "codec": p["codec"], "video_mbps": mbps,
+                        "estimated_mb": estimate_mb(seconds, mbps, 192 if has_audio else 0) if seconds else None}
+            info(f"--profile {profile}: {mbps} Mb/s {p['codec']}"
+                 + (f", about {estimate['estimated_mb']} MB" if seconds else ""))
     if args.crf is not None and "-crf" in video:
         video[video.index("-crf") + 1] = str(args.crf)
     if STATE.fast and "-preset" in video and not p.get("codec"):
@@ -938,6 +1057,8 @@ def main() -> int:
     if v:
         info(f"wrote {output} ({fmt_secs(result['duration'])}, {v['width']}x{v['height']}, {v['codec']})")
     extra: Dict[str, object] = {"trimmed": trimmed} if trimmed else {}
+    if estimate:
+        extra["estimate"] = estimate
     encoder = video[video.index("-c:v") + 1] if "-c:v" in video else None
     if p.get("expect") and not STATE.dry_run and encoder == p["video"][p["video"].index("-c:v") + 1]:
         # an editing master is asked for by codec, profile and pixel format: read all three back

@@ -322,7 +322,7 @@ apply`. Watch every rally. The detector can leave most dead time in the cut.
 ## 6. Export
 
 The finished film is one MP4, exported from the originals after review. It
-follows the dominant supported codec, in 4K unless they chose another size. It
+defaults to balanced HEVC. Show `export --to mp4 --estimate` first. It
 re-encodes, so never promise lossless output. Hardware is used where supported;
 colour, photo motion and uneven rates still cost CPU time. Warn that ungraded
 log footage stays flat. See `references/export-matrix.md`.

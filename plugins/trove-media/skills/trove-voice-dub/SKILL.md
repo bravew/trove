@@ -207,7 +207,7 @@ uv run --project "${CLAUDE_SKILL_DIR}/scripts" voicedub qa --dir "$PROJECT"
 - `add-track` copies existing streams untouched; `--set-default` makes the new
   track the default.
 - `video` puts the dub on track 1 (default) and the original on track 2
-  (`--no-original-track` omits it). Only `--subtitles hard` re-encodes video.
+  (`--no-original-track` omits it). Only `--subtitles hard` re-encodes video. MP4 defaults to `--profile balanced --codec hevc`. Use `--codec h264` for 8-bit compatibility.
 
 Done means `qa/qa-report.json` has `"passed": true` (no overlaps, no stretch
 past 1.25x, A/V drift under 50 ms, loudness in range) **and** you opened
