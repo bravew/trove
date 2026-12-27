@@ -142,6 +142,11 @@ export async function renderVideo({
   }
   fs.mkdirSync(path.dirname(absOut), { recursive: true });
 
+  // Google can fall back to MapLibre and MapLibre to the offline drawing, so what really drew the
+  // video is written beside it. Credits must name that service and not the one that was asked for.
+  const recordPath = `${absOut.slice(0, absOut.length - path.extname(absOut).length)}.render.json`;
+  fs.rmSync(recordPath, { force: true });
+
   const totalFrames = Math.max(1, Math.ceil(duration * fps));
   const startTime = Date.now();
 
@@ -310,6 +315,12 @@ export async function renderVideo({
       throw new Error(`Page runtime error(s) during render:\n${pageErrors.join('\n')}`);
     }
 
+    const mapStyle = mapEngine === 'offline-cartoon' ? 'cartoon' : styleOverride || route.mapStyle || null;
+    fs.writeFileSync(
+      recordPath,
+      `${JSON.stringify({ video: path.basename(absOut), engine: mapEngine, style: mapStyle, size: [fmt.outputWidth, fmt.outputHeight], fps }, null, 2)}\n`
+    );
+
     const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(1);
     if (!quiet) {
       console.log(
@@ -319,6 +330,7 @@ export async function renderVideo({
 
     return {
       outPath: absOut,
+      recordPath,
       totalFrames,
       fps,
       duration,

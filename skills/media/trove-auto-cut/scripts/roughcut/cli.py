@@ -16,6 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
+from . import labels
+from .timeline import RESOLUTIONS
 from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json
 
 
@@ -73,8 +75,11 @@ def cmd_export(args: argparse.Namespace) -> dict:
         from . import mixplan
         from .common import parse_rate
         from .export_otio import export_file
+        from .labelfilm import label_notes
+        from .labels import styled_titles
+        from .photoclip import gallery_notes
         from .photos import bake_for_export
-        from .timeline import media_index, timeline_length_frames
+        from .timeline import iter_items, media_index, timeline_length_frames
         from .titles import bake_titles
 
         # A baked photo already has its colour; a plain still gets a graded copy.
@@ -91,6 +96,9 @@ def cmd_export(args: argparse.Namespace) -> dict:
             "loss_report": display_path(result["loss_report"], job.directory),
             "lost": len(result["report"]["lost"]),
         }
+        spoken = gallery_notes([item for _, item in iter_items(timeline)], parse_rate(timeline["rate"])) + label_notes(styled_titles(timeline))
+        if spoken:
+            report["notes"] = spoken
         if grade is not None:
             report["grade"] = display_path(out_dir / "grade.md", job.directory)
             report["luts"] = len(grade["media_pool"]) + len(grade["clip_luts"]) + len(grade["photos"])
@@ -273,6 +281,12 @@ def cmd_shot(args: argparse.Namespace) -> dict:
     return run_shot_command(args)
 
 
+def cmd_labels(args: argparse.Namespace) -> dict:
+    from .labelfilm import run_labels_command
+
+    return run_labels_command(args)
+
+
 def cmd_derive(args: argparse.Namespace) -> dict:
     from .derive import run_derive_command
 
@@ -283,6 +297,12 @@ def cmd_pins(args: argparse.Namespace) -> dict:
     from .maps import run_pins_command
 
     return run_pins_command(args)
+
+
+def cmd_logo(args: argparse.Namespace) -> dict:
+    from .logos import run_logo_command
+
+    return run_logo_command(args)
 
 
 def cmd_broll(args: argparse.Namespace) -> dict:
@@ -411,8 +431,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--beat-one", type=float, default=None, metavar="SECONDS", help="the first beat of a bar, confirmed by ear")
     p.add_argument("--window", type=int, default=None, help=f"how many frames a cut may move (default {6})")
 
-    p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md, or choose the title fonts")
-    p.add_argument("action", choices=["build", "apply", "check", "restore", "fonts"])
+    p = add("storyboard", cmd_storyboard, "build, apply or check storyboard.md, or choose the film's size or title fonts")
+    p.add_argument("action", choices=["build", "apply", "check", "restore", "fonts", "size"])
+    p.add_argument("value", nargs="?", choices=RESOLUTIONS, help="4k, or source for the size of the footage (size)")
+    p.add_argument("--sharpen", type=float, metavar="0-1", help="how strongly enlarged footage is sharpened; 0 turns it off (size)")
     p.add_argument("--id", dest="item_id", help="left-out id to restore (restore)")
     p.add_argument("--from", dest="draft", metavar="FILE", help="draft JSON for the first cut (build), or title fonts JSON or off (fonts)")
     p.add_argument("--prefer", choices=["length", "out"], help="which one wins when Length and Out disagree")
@@ -428,7 +450,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sound", choices=["on", "off", "lead", "under"],
                    help="off: no sound; lead: the music stops for this shot; under: it stays quiet under the music; "
                         "on: the words in it decide")
-    p.add_argument("--style", choices=["plain", "big", "label", "poster"], help="how a title looks")
+    p.add_argument("--style", choices=[*labels.STYLES, *labels.CLASSIC, "film"], help="how a title looks; film: like the other titles")
+    p.add_argument("--motion", choices=labels.MOTIONS, help="how a title comes in")
+    p.add_argument("--position", choices=[*labels.POSITIONS, "auto"], help="where a title stands; auto: the calmest corner")
+    p.add_argument("--accent", metavar="#RRGGBB", help="its colour, or auto for one from the shot")
+
+    p = add("labels", cmd_labels, "list the title styles, show them over the film's pictures, or set the film's")
+    p.add_argument("--style", choices=[*labels.STYLES, *labels.CLASSIC], help="the style of every title without its own")
+    p.add_argument("--motion", choices=labels.MOTIONS, help="how they come in")
+    p.add_argument("--position", choices=labels.POSITIONS, help="one place for all, instead of the calmest corner of each shot")
+    p.add_argument("--accent", metavar="#RRGGBB", help="one colour for all, instead of one from each shot")
+    p.add_argument("--stills", action="store_true", help="draw a sheet of the styles and change nothing")
+    p.add_argument("--text", help="the words on the sheet (default: the film's own titles)")
 
     p = add("derive", cmd_derive, "make a freeze frame, another speed or a closer view as a new clip")
     p.add_argument("media", help="media id of the footage")
@@ -451,6 +484,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--local-name", help="the name in the local language, shown under the first on a map")
     p.add_argument("--landmark", metavar="PICTURE", help="the cartoon map's drawing for this stop, such as pagoda, food or station")
     p.add_argument("--scenes", nargs="+", metavar="ID", help="scenes filmed at this stop (add, set)")
+
+    p = add("logo", cmd_logo, "a venue's official logo as its map pin")
+    p.add_argument("action", choices=["find", "use", "remove"])
+    p.add_argument("place_id", nargs="?", help="place id")
+    p.add_argument("--venue", metavar="NAME", help="the venue's full name to search for (default: the place's name)")
+    p.add_argument("--entity", metavar="Q12345", help="the Wikidata entry the user picked")
+    p.add_argument("--icon", metavar="KIND", help="look for a free icon of this kind of venue instead, such as museum")
+    p.add_argument("--url", help="the logo's address on the venue's own site, or its page on Wikimedia Commons")
+    p.add_argument("--site-approved", action="store_true", help="the user agreed to fetch from that site")
+    p.add_argument("--file", help="the user's own logo: a PNG with a transparent background, or an SVG (use)")
+    p.add_argument("--approve", metavar="CODE", help="the code of the picture the user said yes to (use)")
 
     p = add("broll", cmd_broll, "source b-roll with clear rights")
     p.add_argument("action", choices=["search", "fetch", "add", "score", "list"])
@@ -483,13 +527,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--clip", help="rendered map clip path")
     p.add_argument("--from-place", help="starting place id")
     p.add_argument("--to-place", help="ending place id")
+    p.add_argument("--places", nargs="+", metavar="ID", help="show these places as pins without a route, in this order (plan, place)")
     p.add_argument("--mode", choices=["car", "train", "plane", "walk", "cycle", "ferry", "bus", "boat"], default=None,
                    help="travel mode the user confirmed (the renderer animates only car, train and plane)")
     p.add_argument("--engine", choices=["offline", "maplibre", "google"], default=None)
     p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark", "cartoon"], default=None,
                    help="cartoon is an illustrated map drawn on this computer")
+    p.add_argument("--resolution", choices=["1080p", "4k"], default=None,
+                   help="size of the map clip (default: the film's; 1080p for the plain relief and for Google)")
     p.add_argument("--seconds", type=float, help="length of the map clip")
-    p.add_argument("--scene", metavar="ID", help="put the clip before this scene on the way, instead of before the arrival")
+    p.add_argument("--scene", metavar="ID", help="put the clip before this scene: one on the way to the arrival, or any scene for --places")
     p.add_argument("--online-approved", action="store_true",
                    help="the user agreed that stops may be sent to an online map service")
 
@@ -514,26 +561,34 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
-    p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film", "clip"], default="plan", nargs="?")
+    p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film", "clip", "theme"], default="plan", nargs="?")
     p.add_argument("--best-of-burst", action="store_true", help="keep only the sharpest of near-identical burst photos (film)")
-    p.add_argument("--look", metavar="LOOK", help="calm, cinematic or display: the transitions of a photo film (film); gallery, table, film or postcards (clip)")
-    p.add_argument("--photos", nargs="+", metavar="ID", help="the photos in viewing order (clip)")
+    p.add_argument("--look", metavar="LOOK", help="calm, cinematic or display: the transitions of a photo film (film); a scene of --scene (clip)")
+    p.add_argument("--photos", nargs="+", metavar="ID", help="the photos in viewing order (clip), or to show themes with (theme --stills)")
+    p.add_argument("--theme", metavar="NAME", help="classic, atlas, museum, linen, cork or cinema (theme, clip)")
+    p.add_argument("--scene", nargs="+", metavar="SCENE", help="gallery, table, film, postcards, mosaic, stack or wall; a theme may name several (theme, clip)")
+    p.add_argument("--background", metavar="KIND", help="auto, paper, linen, cork, solid, gradient, blur, footage or image (theme, clip)")
+    p.add_argument("--color", nargs="+", metavar="HEX", help="colour of the background, two for a gradient (theme, clip)")
+    p.add_argument("--image", metavar="FILE", help="your own background picture (theme, clip)")
+    p.add_argument("--frame", metavar="STYLE", help="print, polaroid, gilt or none (theme, clip)")
+    p.add_argument("--motion", metavar="PRESET", help="calm, travel or lively (theme, clip)")
+    p.add_argument("--template", metavar="FILE", help="your own HTML scene, drawn from window.SCENE (theme, clip)")
     p.add_argument("--caption", action="append", metavar="ID=WORDS", help="words under a photo; '大树 // The big tree' is two lines (clip)")
     p.add_argument("--place", metavar="WORDS", help="the place written on the postcards (clip)")
     p.add_argument("--no-date", action="store_true", help="leave the day the photos were taken off the picture (clip)")
     p.add_argument("--backdrop", metavar="ID@SECONDS", help="moving footage behind the photos, from this moment (clip)")
-    p.add_argument("--stills", action="store_true", help="only a sheet of still pictures, of every look when --look is left out (clip)")
+    p.add_argument("--stills", action="store_true", help="only sheets of still pictures: of every scene when none is named (clip), of every theme (theme)")
     p.add_argument("--page", metavar="FILE", help="draw this HTML page instead; it needs window.seek(seconds) (clip)")
     p.add_argument("--clip", metavar="FILE", help="take in a finished video from another tool (clip)")
-    p.add_argument("--pace", choices=["calm", "normal", "quick"], default="normal", help="how long photos stay (film)")
+    p.add_argument("--pace", choices=["calm", "normal", "quick"], help="how long photos stay (film, clip, theme)")
     p.add_argument("--length", type=float, metavar="SECONDS", help="wanted length of the whole film (film) or of the clip (clip)")
     p.add_argument("--shape", choices=["landscape", "portrait", "square"], help="shape of the screen; the default follows the photos (film)")
     p.add_argument("--loop", action="store_true", help="the last picture turns into the first (film)")
     p.add_argument("--captions", action="store_true", help="show the photos' own descriptions (film)")
     p.add_argument("--replace", action="store_true", help="write a new film draft over the old one (film)")
     p.add_argument("--item", help="item id")
-    p.add_argument("--treatment", help="slideshow, snapshot, full-screen or collage (set)")
-    p.add_argument("--layout", help="columns, cards, wall, strip or magazine, for a collage (set)")
+    p.add_argument("--treatment", help="slideshow, snapshot, full-screen, collage or gallery (set)")
+    p.add_argument("--layout", help="a collage's layout (columns, cards, wall, strip, magazine) or a gallery's scene; 'theme' lets the theme choose (set)")
     p.add_argument("--move", help="none, push-in, push-out, pan-left, pan-right, pan-up or pan-down (set)")
     p.add_argument("--focus", metavar="X,Y", help="the subject, as shares of the upright photo from its top left, or 'none' (set)")
 

@@ -136,10 +136,10 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | Type | Media | Meaning |
 |---|---|---|
 | `clip` | video (or audio on an audio track) | a cut from a recording |
-| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot`, `full-screen` or `collage` (with `panels`, one to five more photo ids, and `layout` `columns`, `cards`, `wall`, `strip` or `magazine`); `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot`, `full-screen`, `collage` or `gallery`. The last two add `panels`, more photo ids: up to 5 for a collage, up to 11 different ones for a gallery. A collage's `layout` is `columns`, `cards`, `wall`, `strip` or `magazine`. A gallery's is a scene from `photos.md`, and without one it follows `features.gallery`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo; `solo: true` keeps a photo out of galleries |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
-| `title` | none | `text` is required; no `media` or `in`; `style` is `plain`, `label`, `big` or `poster`; `" // "` starts a second line |
+| `title` | none | `text` is required; no `media` or `in`; `style` is `ribbon`, `stamp`, `ticket`, `lower-third`, `chapter`, `plain`, `label`, `big` or `poster`, and without one it follows `features.labels`; the first five may also set `motion`, `position` and `accent`; `sampled` is what the tool measured under the label, never edited by hand; `" // "` starts a second line |
 
 A `clip` may carry `gain` in dB (-60 to 24), `mute: true`, and `sound`: `lead`
 turns the music off for the whole shot, and `under` keeps the shot quiet behind
@@ -170,6 +170,14 @@ positive whole frame count no longer than the shorter neighbouring item.
 A dissolve may carry a `style` from `photos.md`. `features.loop` has `frames`
 and an optional `style`. It joins the last picture to the first without
 changing the duration. `features.uneven_rates` is `motion` or `nearest`.
+`features.gallery` is the look of every gallery (`theme`, `scenes`, `background`,
+`frame`, `motion`, `template`, see `photos.md`), or `"off"` when photos stay alone.
+`features.resolution` is `4k` or `source`, and `features.sharpen` is how strongly
+footage smaller than the film is sharpened, from 0 to 1. `size` is what counts;
+these two say how it was chosen. Without them the film keeps its size and older
+scaling. `features.labels` is the look of every title without a style of its own: `style`
+and, for the animated ones, `motion`, `position` and `accent` (see
+`story-craft.md`). A timeline without it shows plain titles.
 `features.title_font` names the fonts titles are drawn with: `cjk` and `latin`
 are font files (absolute, or relative to the job), `latin_weight` picks a
 weight of a variable font, `latin_scale` enlarges English lines and `accent` is

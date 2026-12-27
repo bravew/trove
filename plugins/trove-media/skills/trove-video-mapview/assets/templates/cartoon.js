@@ -485,19 +485,21 @@
 
     // ── camera: near the start, the whole leg, near the end ──
     const room = tall ? { x: 0.62, y: 0.4 } : { x: 0.6, y: 0.42 };
-    function fit(points) {
+    function fit(points, leastKm = 1e-3) {
       const xs = points.map((p) => p.x);
       const ys = points.map((p) => p.y);
       const x = (Math.min(...xs) + Math.max(...xs)) / 2;
       const y = (Math.min(...ys) + Math.max(...ys)) / 2;
       const scale = Math.min(
-        (w * room.x) / Math.max(1e-3, Math.max(...xs) - Math.min(...xs)),
-        (h * room.y) / Math.max(1e-3, Math.max(...ys) - Math.min(...ys))
+        (w * room.x) / Math.max(leastKm, Math.max(...xs) - Math.min(...xs)),
+        (h * room.y) / Math.max(leastKm, Math.max(...ys) - Math.min(...ys))
       );
       return { x, y: y - (h * 0.03) / scale, scale };
     }
     const legViews = paths.map((p) => fit(p.points));
-    const whole = fit(paths.flatMap((p) => p.points));
+    // A trip without legs is a pin scene: its stops only. One stop still needs some country around it.
+    const pins = !legs.length;
+    const whole = pins ? fit([...at.values()], 6) : fit(paths.flatMap((p) => p.points));
     const spanKm = Math.min(w / whole.scale, 40000);
     const world = Math.max((w * room.x) / whole.scale, (h * room.y) / whole.scale) > WORLD_SPAN_KM;
     function closeTo(stopId, view) {
@@ -514,6 +516,7 @@
     function cameraAt(t) {
       const segments = route.segments || [];
       const seg = segments.find((s) => t <= s.end + 1e-6) || segments[segments.length - 1];
+      if (pins) return blend({ ...whole, scale: whole.scale * 0.6 }, whole, (t - seg.start) / Math.max(0.001, seg.duration * 0.7));
       if (seg.type === 'intro') return closeTo(legs[0].fromId, legViews[0]);
       if (seg.type === 'transition') {
         const a = legs[seg.fromLegIndex];
@@ -542,10 +545,13 @@
         events.set(leg.toId, { drop: leg.startTime + leg.durationSec * 0.16, pop: leg.endTime - Math.min(0.25, leg.durationSec * 0.1) });
       }
     });
+    if (pins) stops.forEach((stop) => events.set(stop.id, { drop: stop.appearAt || 0.1, pop: (stop.appearAt || 0.1) + 0.45 }));
     // A picture stands on the side of its stop that faces away from the route.
     // Its name goes above the pin when the route leaves or arrives from below.
     const sides = new Map();
     const above = new Set();
+    // Only pin scenes put a name beside its pin, on the side away from the picture.
+    const beside = new Set();
     stops.forEach((stop) => {
       const p = at.get(stop.id);
       let pull = 0;
@@ -565,6 +571,52 @@
       sides.set(stop.id, pull > 0 ? -1 : 1);
       if (sink > 0) above.add(stop.id);
     });
+    if (pins) {
+      // Pins close together: choose for each the name and picture places that cover the least of the others.
+      // Boxes are [left, top, right, bottom] in the final view, and the name's width is an estimate.
+      const big = tall ? 42 : 38;
+      const boxes = (stop, side, where) => {
+        const x = at.get(stop.id).x * whole.scale;
+        const y = at.get(stop.id).y * whole.scale;
+        const name = String(stop.name || stop.localName || '');
+        const two = route.bilingual && stop.localName && stop.localName !== name;
+        const half = ([...name].reduce((sum, c) => sum + (c > '\u2e7f' ? 1 : 0.58), 0) * big + 46) / 2;
+        const high = two ? big * 2.25 : big * 1.6;
+        const top = where === 'above' ? y - 134 - high : where === 'beside' ? y - 74 - high / 2 : y + 24;
+        const mid = where === 'beside' ? x - side * (half + 52) : x;
+        const found = [[x - 44, y - 122, x + 44, y + 8], [mid - half, top, mid + half, top + high]];
+        if (stop.landmark) found.push([x + side * 138 - 82, y - 110, x + side * 138 + 82, y + 14]);
+        return found;
+      };
+      const shared = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+      const choices = ['below', 'above', 'beside'].flatMap((place) => [[1, place], [-1, place]]);
+      const spots = stops.map((stop) => choices.map(([side, place]) => boxes(stop, side, place)));
+      const clash = (mine, theirs) => mine.reduce((sum, one) => sum + theirs.reduce((all, two) => all + shared(one, two), 0), 0);
+      let best = { cost: Infinity, picks: stops.map(() => 0) };
+      let looked = 0;
+      // Try the cheapest place first and give up on a branch once it covers more than the best so far.
+      // The limit keeps a map with many pins quick; the first full answer is already a sensible one.
+      const place = (index, picks, cost) => {
+        looked += 1;
+        if (cost >= best.cost || looked > 20000) return;
+        if (index === stops.length) {
+          best = { cost, picks: [...picks] };
+          return;
+        }
+        choices
+          .map((_, pick) => ({ pick, cost: cost + picks.reduce((sum, other, n) => sum + clash(spots[index][pick], spots[n][other]), 0) }))
+          .sort((one, two) => one.cost - two.cost || one.pick - two.pick)
+          .forEach((next) => place(index + 1, [...picks, next.pick], next.cost));
+      };
+      place(0, [], 0);
+      stops.forEach((stop, i) => {
+        const [side, where] = choices[best.picks[i]];
+        sides.set(stop.id, side);
+        above.delete(stop.id);
+        if (where === 'above') above.add(stop.id);
+        if (where === 'beside') beside.add(stop.id);
+      });
+    }
 
     const rivers = ((route.cartoon && route.cartoon.rivers) || []).map((r) => r.points.map(([lat, lng]) => toKm(lat, lng)));
     // Unwrap each outline as a whole and repeat it once each way, so one that crosses the
@@ -593,7 +645,7 @@
       });
     }
 
-    let cam = legViews[0];
+    let cam = legViews[0] || whole;
     const sx = (p) => w / 2 + (p.x - cam.x) * cam.scale;
     const sy = (p) => h / 2 + (p.y - cam.y) * cam.scale;
 
@@ -772,6 +824,7 @@
     }
 
     function drawVehicle(state) {
+      if (pins) return;
       const index = state.legIndex;
       const leg = legs[index];
       const path = paths[index];
@@ -895,8 +948,9 @@
       width += 46;
       const height = local ? big * 2.25 : big * 1.6;
       const half = width / 2;
-      const lx = clamp(x, half + 24, w - half - 24);
-      const ly = above.has(stop.id) ? Math.max(y - 134 - height, 24) : Math.min(y + 24, h - height - 24);
+      const next = beside.has(stop.id);
+      const lx = clamp(next ? x - sides.get(stop.id) * (half + 52) : x, half + 24, w - half - 24);
+      const ly = next ? y - 74 - height / 2 : above.has(stop.id) ? Math.max(y - 134 - height, 24) : Math.min(y + 24, h - height - 24);
       ctx.translate(lx, ly);
       ctx.scale(shown, shown);
       ctx.globalAlpha = seen;

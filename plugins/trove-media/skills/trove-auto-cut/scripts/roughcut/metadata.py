@@ -438,7 +438,11 @@ def probe_video(path: Path) -> dict:
     for stream in [video, *data_streams, *streams]:
         tags = stream.get("tags") or {}
         if tags.get("timecode"):
-            tc_rate = timecode_rate(parse_rate(stream.get("avg_frame_rate") or rate_text, "timecode rate"), rate)
+            try:
+                counted = parse_rate(stream.get("avg_frame_rate") or rate_text, "timecode rate")
+            except ValueError:  # a data stream often says 0/0, which means it has no rate of its own
+                counted = rate
+            tc_rate = timecode_rate(counted, rate)
             value = str(tags["timecode"]).replace("\x00", "").strip()
             timecode = {"value": value, "rate": f"{tc_rate.numerator}/{tc_rate.denominator}",
                         "drop_frame": ";" in value}

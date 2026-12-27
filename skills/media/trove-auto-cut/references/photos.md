@@ -40,12 +40,13 @@ sharpest of each group instead and lists the others under Left out.
 
 | Treatment | When | What the viewer sees | Length to start with |
 |---|---|---|---|
-| `slideshow` | Two or more landscape photos of one place or moment | 3 s each with alternating `push-in` and `push-out`, joined by `slide-left 0.6` and `zoom 0.6` in turn | 2 to 4 s each |
+| `slideshow` | Only when the user wants the photos one after another | 3 s each with alternating `push-in` and `push-out`, joined by `slide-left 0.6` and `zoom 0.6` in turn | 2 to 4 s each |
 | `snapshot` | A photo taken while a camera was recording | The clip holds, the picture dims, a flash and a print with a white border land on it, then an optional slow move | 2 to 2.5 s |
 | `full-screen` | One strong picture on its own | Fills the frame (portrait on a blurred copy of itself) with a slow move | 4 s |
 
 A `slideshow` is a choice of several photos and their moves, not a special
-layout. On the main track each photo is its own item.
+layout. On the main track each photo is its own item. Give those rows
+`"solo": true`, or the build makes a gallery of them.
 
 A `snapshot` belongs on an **overlay track** over the clip it was taken
 during, with `"over": true` in a draft spec. Then the clip's sound goes on
@@ -59,8 +60,64 @@ applied to the whole print and background together.
 
 A tall phone photo alone leaves most of a 16:9 frame empty, so never show one
 alone when the same moment has others. Three 9:16 photos side by side fill a
-16:9 frame almost exactly. `collage` shows 2 to 6 photos as one moving picture. It is one item: `media` is the first photo
-and `panels` lists the others. `layout` picks the look.
+16:9 frame almost exactly. Two treatments put several photos in one item, where
+`media` is the first photo and `panels` lists the others:
+
+- **`gallery`**: 2 to 12 photos, drawn by an HTML page with the film's theme (see
+  "Gallery themes"). It is the richer one and needs Node.js and Chrome.
+- **`collage`**: 2 to 6 photos, drawn by Python everywhere.
+
+In the storyboard both are one row whose Source reads `a.jpg + b.jpg + c.jpg`.
+The user takes a photo out, adds one or changes the order by editing that cell.
+With one photo left, the row becomes `full-screen`. A new row written that way is a
+gallery when the film has a theme, else a collage. A photo taken out is listed under
+Left out, and no later build adds it again.
+
+### What `storyboard build` does with single photos
+
+Write each photo you want as its own row in the draft. The build then lets the
+photos of one moment (within 10 minutes) in one scene share the frame: three or more
+make a `gallery`, two a `collage`, and one stays `full-screen`. It keeps the screen
+time the draft gave them. A clip or a new scene between photos keeps them apart, and
+photos without a time follow the photo before them. The group and the shot after it
+start with `blur 0.6`, unless the draft gives them another transition.
+
+- **It adds unused photos** of the same moment while there is time, up to 8 in all.
+  They must have a description in the notes. It never adds one that was skipped, left
+  out, taken from the web, tied to a hidden pin or a near duplicate. `galleries` in
+  the output lists each group and what was `added`. Open those photos and tell the user.
+- **`"solo": true`** on a draft row keeps a photo alone. Use it for the one picture that
+  should fill the screen. Panoramas, snapshots, locked rows and web photos stay alone too.
+- **`"gallery"`** at the top of the draft is a theme name, an object with the parts under
+  "Gallery themes", or `"off"` to keep every photo alone. It is saved with the cut.
+- Only photos that are new in this build are grouped. A row that is already in the cut
+  stays as the user left it, and so does a cut made before galleries existed until it
+  is given a theme.
+- `preview` lists three or more plain photos in a row as `plain_photos`. Make them a
+  gallery, or mark them solo if that is what the user wants.
+
+### Galleries
+
+```json
+{"media": "m087", "treatment": "gallery", "panels": ["m080", "m085", "m084"]}
+```
+
+- Without a `length` it gets the usual time for its photos and the theme's pace.
+- Without a `layout` it follows the theme: the theme's scenes take turns through
+  the film, leaving out those that do not suit the photos. `layout` names one
+  scene (`gallery`, `table`, `film`, `postcards`, `mosaic`, `stack`, `wall`), and
+  `photos set --item p007 --layout theme` hands the choice back.
+- A new theme changes every gallery that is in the film. Nothing is made again by
+  hand: `preview` and exports draw what changed and keep it in `JOB/cache/galleries/`.
+- Each photo keeps its credit, its colour and its place in the scene's vote.
+- **Without Node.js or Chrome** the same photos show as animated collages, and
+  `preview` and exports say so in `notes`. Pass that on to the user.
+- `footage` as a background needs a photo clip; a gallery shows a soft photo instead.
+- Other editors receive the gallery as one video clip.
+
+### Collages
+
+`layout` picks the look.
 
 | Layout | What the viewer sees | Good for | Length |
 |---|---|---|---|
@@ -75,38 +132,41 @@ and `panels` lists the others. `layout` picks the look.
  "panels": ["m080", "m085", "m084"], "length": "11"}
 ```
 
-In the storyboard the Source cell reads `a.jpg + b.jpg + c.jpg`, and a new row
-written that way makes a collage whose layout follows the photos' shapes:
+Without a `layout`, a collage follows the photos' shapes:
 `cards` for two photos, `wall` for all landscape, `columns` for three or four
 upright ones, `magazine` for a single upright one among landscape ones, else
 `strip`. Change it with `photos set --item p007 --layout strip`. `columns`
 crops the sides of each photo, so look at a frame and check that no face or
 animal is cut off. `strip` and `magazine` show every photo whole.
 
-**Transitions.** Give the collage row `blur 0.6` and the row after it another
+**Transitions.** Give a gallery or collage row `blur 0.6` and the row after it another
 soft one, such as `blur 0.6` or `slide-left 0.6`, so the photos do not start and
 stop with a hard cut. Vary the layouts in one film, and keep a hard cut only for
-a joke or a beat. A collage ignores `move` and `focus`, and an
-editor export receives it as a baked clip.
+a joke or a beat. Both ignore `move` and `focus`, and an editor export receives
+them as baked clips.
 
 ## Photo clips: a small film made of photos
 
-For a travel film with many photos, `photos clip` draws several photos as one
-animated scene, renders it as a short silent video in `JOB/photo-clips/`, and adds
-it to the media. It then goes into the film like any other clip, with a trim, a
-transition, colour and every export. A photo clip looks richer than a collage,
-because an HTML page draws it with depth, paper, light and moving footage.
+`photos clip` draws the same scenes as a `gallery`, but as a finished silent video in
+`JOB/photo-clips/` that joins the media. Use it only for what a gallery cannot do:
+captions, a place name, moving footage behind the photos, an own page, or a video
+from another tool. It then goes into the film like any other clip, with a trim, a
+transition, colour and every export. Its photos are fixed: taking one out means
+making the clip again.
 
-| Look | What the viewer sees | Good for | Usual length |
+| Scene (`--scene`) | What the viewer sees | Good for | Usual length |
 |---|---|---|---|
 | `gallery` | Framed photos hang at different depths, and the view flies from one to the next | 1 to 3 photos, wide ones too | 2.5 s each |
 | `table` | Prints land on an old map, then the view pulls back over all of them | 4 or 5 photos of one place | 2.1 s each and 2 s more |
 | `film` | A strip of film runs past, and the photo in view lights up | 6 to 12 photos, any shape: a walk from day to night | 1.9 s each |
 | `postcards` | Upright cards turn over and share the frame, with the place and the date | 2 to 6 upright photos | 1.5 s each and 2 s more |
+| `mosaic` | Tiles fill the frame one after another and stay | 4 to 9 photos, any shape | 1.2 s each and 2 s more |
+| `stack` | Prints are dealt onto a pile, the newest on top | 3 to 8 photos in order | 1.4 s each and 1.6 s more |
+| `wall` | Framed prints hang together, and a light visits each | 3 to 6 photos to close a place | 1.6 s each and 2 s more |
 
 ```sh
-... photos clip --photos m061 m062 m064 --stills --job JOB       # a sheet of every look, in seconds
-... photos clip --photos m061 m062 m064 --look postcards --place "十八梯 // Eighteen Stairs" --job JOB
+... photos clip --photos m061 m062 m064 --stills --job JOB       # a sheet of every scene, in seconds
+... photos clip --photos m061 m062 m064 --scene postcards --place "十八梯 // Eighteen Stairs" --job JOB
 ... photos clip --photos m130 m131 m135 --caption "m130=红马灯笼 // The red horse lantern" --backdrop m042@12 --job JOB
 ```
 
@@ -115,7 +175,7 @@ because an HTML page draws it with depth, paper, light and moving footage.
 2. Run it with `--stills` first and open the sheets. Check faces, captions and the
    edges of each photo. A sheet takes seconds, and a 4K clip takes several times
    its own length.
-3. Render the look the photos suit. The size and frame rate are the film's.
+3. Render the scene the photos suit. The size and frame rate are the film's.
 4. Add a storyboard row with the clip as Source and **leave In, Out and Length
    empty**. That uses the clip without the 0.6 s of spare motion at each end,
    which is there for the transitions.
@@ -127,15 +187,58 @@ because an HTML page draws it with depth, paper, light and moving footage.
 - `--backdrop ID@SECONDS` puts blurred moving footage behind the photos. Choose
   a stretch where nobody walks near the lens. Without it, the photos stand in
   front of a soft copy of themselves.
-- Use one or two clips in a short film and give each one its own look. Put a clip
-  where the photos were taken, not all of them at the end.
+- Put each clip where its photos were taken, not all of them at the end. Keep one
+  theme through a film and vary the scene.
 - The same request gives the same file again without rendering.
 
-**Your own design.** Each clip keeps its page in `JOB/photo-clips/<name>/index.html`.
-Edit a copy, or write a new page, and draw it with `--page FILE --length SECONDS`.
-A page needs `window.ready`, a promise that ends when the pictures have loaded, and
-`window.seek(seconds)`, which draws one moment. It must depend on nothing but that
-time: no CSS animation, no timers and no network.
+## Gallery themes: scene, background, frame and motion
+
+The user picks how galleries look. It never follows the footage. A theme sets all
+four parts, and each can be changed on its own.
+
+| Theme | Scenes | Background | Frame | Motion |
+|---|---|---|---|---|
+| `album` (new projects) | table, postcards, mosaic, stack, wall | each scene's own | print | calm |
+| `classic` (older cuts without a theme) | by the photos | each scene's own | print | travel |
+| `atlas` | table, postcards | paper | print | calm |
+| `museum` | wall, mosaic | dark gradient | gilt | calm |
+| `linen` | stack, table | linen | polaroid | calm |
+| `cork` | stack, wall | cork | print | calm |
+| `cinema` | gallery, mosaic | soft photo | print | calm |
+
+- `--background auto|paper|linen|cork|solid|gradient|blur|footage|image`. `--color`
+  takes one `#rrggbb`, or two for a gradient. `footage` needs `--backdrop`.
+  `--image FILE` uses the user's own picture. Caption ink follows the background.
+- `--frame print|polaroid|gilt|none`.
+- `--motion calm|travel|lively`. `calm` holds the view still and moves the photos.
+  `travel` moves the view. `lively` is calm with springier entrances.
+- `--pace calm|normal|quick` changes how long photos stay.
+
+```sh
+... photos theme --job JOB                                   # the list and the film's choice
+... photos theme --stills --photos m061 m062 m064 --job JOB  # one sheet per theme, before or after the first build
+... photos theme --theme linen --job JOB                     # set it for the film
+... photos theme --background solid --color "#1d2b3a" --job JOB   # change one part, keep the rest
+```
+
+Setting needs a storyboard with no waiting edits. Every `gallery` in the film
+follows at the next preview. Photo clips do not, so make those again. The same flags on `photos clip` change one
+clip only. A picture or template from outside is copied into `JOB/templates/`.
+
+**Your own template.** An HTML file that draws any set of photos: `--template
+FILE` on `photos clip` or `photos theme`. Before it runs, `window.SCENE` holds
+`width`, `height`, `length` and `handle` in seconds, `accent`, `date`, `place`,
+`background`, `frame`, `motion`, `pace` and `photos`, each with `src`, `soft`
+(small), `w`, `h` and `caption` lines. Every picture and font arrives as data.
+The page needs `window.seek(seconds)`, which draws one moment from the time
+alone, and may set `window.ready`, a promise that ends when its pictures have
+loaded. It cannot read files, load anything from a network or move to another
+page; a page that tries to leave fails.
+
+**One-off pages.** Each clip keeps its page in `JOB/photo-clips/<name>/index.html`.
+Edit a copy and draw it with `--page FILE --length SECONDS`. Such a page can read
+the files beside it, so only draw a page you wrote or read. No CSS animation, no
+timers and no network.
 
 **Remotion and HyperFrames.** For a design that needs React, Three.js or GSAP, make
 it with the `remotion` or `hyperframes` skill if it is installed. Render a video at
@@ -147,7 +250,7 @@ the film's size and frame rate, then take it in:
 
 The command needs Node.js and an installed Chrome, Chromium or Edge (`CHROME_PATH`
 names another one). It installs nothing and uses no network. Without them, use a
-`collage`, which ffmpeg and Python draw.
+`gallery` or `collage`, which Python can draw.
 
 ## Moves and focus
 
@@ -215,16 +318,15 @@ Both write `JOB/photos.json` and contact sheets `sheets/photos-bursts-*.jpg` or
   is often better chosen by eye than by sharpness.
 - **Untimed photos** never group by time with timed ones.
 
-`plan` adds `offers` with draft-ready `spec` (or `specs` for a slideshow):
+`plan` adds `offers` with a draft-ready `spec`:
 - a photo taken while a video was recording (`taken_during`: EXIF capture time
   within `duration` of the video's `captured`) becomes a `snapshot` `over` with
   `offset` measured from the matching main-track shot when that recording is in
   the cut (`over_shot`). `clock` says whether the match used UTC or only wall
   clock; for wall-clock matches, check the photo against the video picture.
-- two or more other photos in one moment (capture times within 10 minutes)
-  become a `collage` offer when at least one is upright, none is a panorama and
-  the film is wide. More than four are shared out over several collages. Other
-  moments become a `slideshow` offer. Spare burst members are left out.
+- three or more other photos in one moment (capture times within 10 minutes)
+  become a `gallery` offer, and two become a `collage`. Many photos are shared out
+  over several galleries. Panoramas and spare burst members are left out of them.
 - a lone photo becomes `full-screen` with `push-in`, or `pan-right` for a
   panorama (ratio 2.2 or wider).
 

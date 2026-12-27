@@ -156,13 +156,26 @@
     return null;
   }
 
-  async function loadCityIconImages(stops) {
+  const logoUrl = (stop) => (stop.logo ? `/_travelmap/city-icons/${encodeURIComponent(stop.logo)}.png` : null);
+
+  /** The logos of the stops that have one. A stop whose logo does not open gets its ordinary marker back. */
+  async function loadLogoImages(stops) {
+    const images = await loadCityIconImages(stops, logoUrl);
+    for (const stop of stops) {
+      if (!stop.logo || images.has(stop.id)) continue;
+      console.warn(`[map] the logo of ${stop.id} did not open; its ordinary marker is drawn`);
+      stop.logo = null;
+    }
+    return images;
+  }
+
+  async function loadCityIconImages(stops, urlOf = resolveCityIconUrl) {
     const images = new Map();
     await Promise.all(
       (stops || []).map(
         (stop) =>
           new Promise((resolve) => {
-            const url = resolveCityIconUrl(stop);
+            const url = urlOf(stop);
             if (!url) {
               resolve();
               return;
@@ -362,6 +375,159 @@
     </svg>`;
   }
 
+  // ── pin scenes ──
+  const PIN_COLOR = '#E5484D';
+  const PIN_W = 60;
+  const PIN_H = 82;
+  // A teardrop whose tip is the place itself.
+  const PIN_PATH = 'M30 82 C24 60 2 48 2 29 A28 28 0 0 1 58 29 C58 48 36 60 30 82 Z';
+  const EARTH_M = 40075016.7;
+  /** Metres of ground from the top to the bottom of the picture, the same for every engine. */
+  const viewHeightM = (rangeM) => 2 * Math.tan((35 * DEG) / 2) * rangeM;
+
+  // ── logo badges ──
+  const BADGE_PAD = 12;
+  const BADGE_TAIL = 16;
+  const BADGE_COLORS = {
+    light: { fill: '#FFFFFF', stroke: 'rgba(15, 23, 42, 0.28)' },
+    dark: { fill: '#0F172A', stroke: 'rgba(248, 250, 252, 0.72)' },
+  };
+
+  /** The size of a stop's badge: a plate around its logo and a tail to the place. Null without a logo. */
+  function logoBadge(stop) {
+    const [w, h] = stop.logoSize || [];
+    if (!stop.logo || !(w > 0 && h > 0)) return null;
+    // A round mark and a long name get about the same amount of picture.
+    const k = Math.min(168 / w, 72 / h, Math.sqrt(6400 / (w * h)));
+    const logoW = w * k;
+    const logoH = h * k;
+    const plateH = Math.round(Math.max(50, logoH + 2 * BADGE_PAD));
+    return { w: Math.round(Math.max(56, logoW + 2 * BADGE_PAD)), h: plateH + BADGE_TAIL, plateH, logoW, logoH };
+  }
+
+  /** The badge's outline. The tip of its tail is the place: at the bottom, or at the top when `flip` is set. */
+  function badgePath({ w, h, plateH }, flip) {
+    const r = 14;
+    const c = w / 2;
+    return flip
+      ? `M${c} 0 L${c + 13} ${BADGE_TAIL} H${w - r} A${r} ${r} 0 0 1 ${w} ${BADGE_TAIL + r} V${h - r} A${r} ${r} 0 0 1 ${w - r} ${h} H${r} A${r} ${r} 0 0 1 0 ${h - r} V${BADGE_TAIL + r} A${r} ${r} 0 0 1 ${r} ${BADGE_TAIL} H${c - 13} Z`
+      : `M${r} 0 H${w - r} A${r} ${r} 0 0 1 ${w} ${r} V${plateH - r} A${r} ${r} 0 0 1 ${w - r} ${plateH} H${c + 13} L${c} ${h} L${c - 13} ${plateH} H${r} A${r} ${r} 0 0 1 0 ${plateH - r} V${r} A${r} ${r} 0 0 1 ${r} 0 Z`;
+  }
+
+  /** Where the logo lies on its badge. */
+  function badgeLogoAt(badge, flip) {
+    return {
+      x: (badge.w - badge.logoW) / 2,
+      y: (flip ? BADGE_TAIL : 0) + (badge.plateH - badge.logoH) / 2,
+    };
+  }
+
+  function badgeSvg(stop, badge, flip) {
+    const colors = BADGE_COLORS[stop.logoGround] || BADGE_COLORS.light;
+    const at = badgeLogoAt(badge, flip);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${badge.w}" height="${badge.h}" viewBox="-1 -1 ${badge.w + 2} ${badge.h + 2}">
+      <path d="${badgePath(badge, flip)}" fill="${colors.fill}" stroke="${colors.stroke}" stroke-width="1.5" stroke-linejoin="round"/>
+      <image href="${escapeXml(logoUrl(stop))}" x="${at.x}" y="${at.y}" width="${badge.logoW}" height="${badge.logoH}" preserveAspectRatio="xMidYMid meet"/>
+    </svg>`;
+  }
+
+  /** Draw a badge on a canvas whose origin is the badge's top left corner. */
+  function drawBadge(ctx, stop, badge, img, flip) {
+    const colors = BADGE_COLORS[stop.logoGround] || BADGE_COLORS.light;
+    const outline = new Path2D(badgePath(badge, flip));
+    const at = badgeLogoAt(badge, flip);
+    ctx.fillStyle = colors.fill;
+    ctx.fill(outline);
+    ctx.strokeStyle = colors.stroke;
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke(outline);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, at.x, at.y, badge.logoW, badge.logoH);
+  }
+
+  /** The badge with the stop's name over it as one picture, for a map that takes a single marker per place. */
+  function logoMarkerImage(stop, img, bilingual) {
+    const badge = logoBadge(stop);
+    const label = formatPinLabel(stop, bilingual);
+    const font = '700 20px "PingFang SC", "Microsoft YaHei", Meiryo, "Noto Sans CJK SC", "Segoe UI", Inter, system-ui, sans-serif';
+    const canvas = document.createElement('canvas');
+    let ctx = canvas.getContext('2d');
+    ctx.font = font;
+    const pillW = label ? Math.ceil(ctx.measureText(label).width) + 32 : 0;
+    const pillH = label ? 38 : 0;
+    canvas.width = Math.max(badge.w, pillW) + 8;
+    canvas.height = badge.h + (label ? pillH + 8 : 0) + 4;
+    ctx = canvas.getContext('2d');
+    if (label) {
+      ctx.fillStyle = 'rgba(9, 15, 29, 0.82)';
+      ctx.beginPath();
+      ctx.roundRect((canvas.width - pillW) / 2, 2, pillW, pillH, pillH / 2);
+      ctx.fill();
+      ctx.font = font;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fillText(label, canvas.width / 2, 2 + pillH / 2 + 1);
+    }
+    ctx.translate((canvas.width - badge.w) / 2, canvas.height - badge.h - 1);
+    drawBadge(ctx, stop, badge, img, false);
+    return { dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
+  }
+
+  /** The size of what stands on a place in a pin scene: its badge, or the ordinary pin. */
+  const markerOf = (stop) => logoBadge(stop) || { w: PIN_W, h: PIN_H };
+
+  function pinSpot(side, x, y, bw, bh, marker = { w: PIN_W, h: PIN_H }) {
+    if (side === 'above') return { x: x - bw / 2, y: y - marker.h - 10 - bh };
+    if (side === 'right') return { x: x + marker.w / 2 + 10, y: y - marker.h * 0.62 - bh / 2 };
+    if (side === 'left') return { x: x - marker.w / 2 - 10 - bw, y: y - marker.h * 0.62 - bh / 2 };
+    return { x: x - bw / 2, y: y + 12 };
+  }
+
+  /**
+   * The side of its pin that each name goes on. Chosen once from the last view, so that a name
+   * never changes sides while the camera moves. `sizeOf(stop)` gives the name's width and height.
+   */
+  function choosePinSides(stops, points, sizeOf, stageW, stageH) {
+    const overlap = (a, b) =>
+      Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+    const markers = stops.map(markerOf);
+    const taken = points.map((p, i) => [p.x - markers[i].w / 2, p.y - markers[i].h, p.x + markers[i].w / 2, p.y + 6]);
+    const sides = new Map();
+    stops.forEach((stop, i) => {
+      const [bw, bh] = sizeOf(stop);
+      let best = null;
+      for (const side of ['below', 'right', 'left', 'above']) {
+        const at = pinSpot(side, points[i].x, points[i].y, bw, bh, markers[i]);
+        const spot = [at.x - 4, at.y - 4, at.x + bw + 4, at.y + bh + 4];
+        const outside = spot[0] < 24 || spot[1] < 24 || spot[2] > stageW - 24 || spot[3] > stageH - 24;
+        const cost = (outside ? 1e7 : 0) + taken.reduce((sum, other, n) => sum + (n === i ? 0 : overlap(spot, other)), 0);
+        if (!best || cost < best.cost) best = { side, spot, cost };
+        if (cost === 0) break;
+      }
+      sides.set(stop.id, best.side);
+      taken.push(best.spot);
+    });
+    return sides;
+  }
+
+  /** The names' sides at the end of the scene. `project(stop, state)` returns where a stop is on screen. */
+  function finalPinSides(route, project, sizeOf, stageW, stageH) {
+    const last = window.TravelMap.evaluateStateAtTime(route, route.duration);
+    return choosePinSides(route.stops, route.stops.map((stop) => project(stop, last)), sizeOf, stageW, stageH);
+  }
+
+  function pinSvg(stop) {
+    const badge = logoBadge(stop);
+    if (badge) return badgeSvg(stop, badge, false);
+    const color = escapeXml(stop.color || PIN_COLOR);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${PIN_W}" height="${PIN_H}" viewBox="0 0 ${PIN_W} ${PIN_H}">
+      <path d="${PIN_PATH}" fill="${color}" stroke="#FFFFFF" stroke-width="3.5" stroke-linejoin="round"/>
+      <circle cx="30" cy="30" r="11" fill="#FFFFFF"/>
+    </svg>`;
+  }
+
   function waitRaf() {
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
@@ -456,12 +622,13 @@
       Marker3DElement = lib.Marker3DElement;
       Model3DElement = lib.Model3DElement;
       cityIconImages = await loadCityIconImages(route.stops);
+      const logoImages = await loadLogoImages(route.stops);
 
       const first = route.stops[0];
       const mapOpts = {
         center: { lat: first.lat, lng: first.lng, altitude: 0 },
-        range: route.legs[0].cameraHints.endpointRangeM || 90000,
-        tilt: route.legs[0].view === 'globe' ? 28 : 46,
+        range: route.pins ? route.pins.rangeM : route.legs[0].cameraHints.endpointRangeM || 90000,
+        tilt: route.pins ? route.pins.tilt : route.legs[0].view === 'globe' ? 28 : 46,
         heading: 0,
         mode,
         defaultUIHidden: true,
@@ -486,7 +653,19 @@
           altitudeMode: 'RELATIVE_TO_GROUND',
           collisionBehavior: 'REQUIRED',
         });
-        appendSvgTemplate(marker, createDestinationMarkerSvg(stop, route.bilingual));
+        if (logoBadge(stop)) {
+          const drawn = logoMarkerImage(stop, logoImages.get(stop.id).img, route.bilingual);
+          const picture = document.createElement('img');
+          picture.width = drawn.width;
+          picture.height = drawn.height;
+          picture.src = drawn.dataUrl;
+          await picture.decode().catch(() => {});
+          const tpl = document.createElement('template');
+          tpl.content.append(picture);
+          marker.append(tpl);
+        } else {
+          appendSvgTemplate(marker, createDestinationMarkerSvg(stop, route.bilingual));
+        }
         stopMarkers.set(stop.id, marker);
 
         if (cityIconImages.has(stop.id)) {
@@ -547,7 +726,7 @@
         }
       }
 
-      vehicle3d = window.TravelMapVehicle3D
+      vehicle3d = window.TravelMapVehicle3D && !route.pins
         ? await window.TravelMapVehicle3D.create(container, route)
         : null;
 
@@ -555,7 +734,7 @@
       finishToastEl.className = 'map-finish-toast';
       container.appendChild(finishToastEl);
 
-      if (!vehicle3d) {
+      if (!vehicle3d && !route.pins) {
         vehicleMarker = new Marker3DElement({
           position: { lat: route.stops[0].lat, lng: route.stops[0].lng, altitude: 40 },
           altitudeMode: 'RELATIVE_TO_GROUND',
@@ -693,7 +872,9 @@
       const stageW = route.viewportWidth || container.clientWidth || 1920;
       const stageH = route.viewportHeight || container.clientHeight || 1080;
 
-      if (vehicle3d) {
+      if (route.pins) {
+        // Nothing travels in a pin scene.
+      } else if (vehicle3d) {
         const renderAnchor =
           activeLeg.mode === 'train' && v.trainCenter ? v.trainCenter : v;
         const vScreen = projectLatLngToScreen(renderAnchor, cam, stageW, stageH, map3d.fov || 35);
@@ -914,6 +1095,7 @@
     let vehicle3d = null;
     let finishToastEl = null;
     const stopLabels = [];
+    let pinSides = null;
     const legDistLabels = [];
     const cityPopupEls = new Map();
     const stopMap = new Map((route.stops || []).map((s) => [s.id, s]));
@@ -969,9 +1151,17 @@
       return Math.max(1.3, Math.min(15.5, z));
     }
 
+    /** The zoom at which the picture is as high as the pin scene wants it. MapLibre's world is 512 px wide at zoom 0. */
+    function pinZoom(rangeM, lat) {
+      const stageH = route.viewportHeight || container.clientHeight || 1080;
+      const metresPerPx = viewHeightM(rangeM) / stageH;
+      return Math.max(0.5, Math.min(15.5, Math.log2((EARTH_M * Math.cos(lat * DEG)) / (512 * metresPerPx))));
+    }
+
     async function init() {
       await loadMapLibreAssets();
       const cityIconImages = await loadCityIconImages(route.stops);
+      await loadLogoImages(route.stops);
       container.innerHTML = '';
       const mapEl = document.createElement('div');
       mapEl.style.width = '100%';
@@ -991,8 +1181,10 @@
         container: mapEl,
         style: styleUrl,
         center: [first.lng, first.lat],
-        zoom: rangeToZoom(route.legs[0].cameraHints.endpointRangeM || 50000),
-        pitch: route.legs[0].view === 'globe' ? 18 : 54,
+        zoom: route.pins
+          ? pinZoom(route.pins.rangeM, route.pins.center.lat)
+          : rangeToZoom(route.legs[0].cameraHints.endpointRangeM || 50000),
+        pitch: route.pins ? route.pins.tilt : route.legs[0].view === 'globe' ? 18 : 54,
         bearing: 0,
         fadeDuration: 0,
         interactive: false,
@@ -1227,7 +1419,7 @@
         },
       });
 
-      vehicle3d = window.TravelMapVehicle3D
+      vehicle3d = window.TravelMapVehicle3D && !route.pins
         ? await window.TravelMapVehicle3D.create(container, route)
         : null;
 
@@ -1245,7 +1437,22 @@
         if (stop.color) el.style.borderColor = stop.color;
         el.style.display = 'none';
         container.appendChild(el);
-        stopLabels.push({ stop, el, side: stopLabelSide(stop, route.legs) });
+        const side = stopLabelSide(stop, route.legs);
+        const badge = logoBadge(stop);
+        let pinEl = null;
+        if (route.pins || badge) {
+          pinEl = document.createElement('div');
+          pinEl.className = 'map-pin';
+          // On a route the badge goes to the side the road does not use, with the name behind it.
+          const flip = !route.pins && side === 'below';
+          pinEl.innerHTML = route.pins ? pinSvg(stop) : badgeSvg(stop, badge, flip);
+          if (badge) {
+            pinEl.style.width = `${badge.w}px`;
+            pinEl.style.height = `${badge.h}px`;
+          }
+          container.appendChild(pinEl);
+        }
+        stopLabels.push({ stop, el, pinEl, badge, side });
 
         const iconEntry = cityIconImages.get(stop.id);
         if (iconEntry) {
@@ -1282,7 +1489,7 @@
 
       map.jumpTo({
         center: [state.camera.center.lng, state.camera.center.lat],
-        zoom: rangeToZoom(state.camera.range),
+        zoom: route.pins ? pinZoom(state.camera.range, state.camera.center.lat) : rangeToZoom(state.camera.range),
         pitch: state.camera.tilt,
         bearing: Number.isFinite(state.camera.heading) ? state.camera.heading : 0,
       });
@@ -1323,7 +1530,7 @@
         : route.stops.map((s) => s.id);
       const revealedSet = new Set(revealedIds);
       const revealedKey = revealedIds.join(',');
-      if (revealedKey !== lastRevealedKey) {
+      if (revealedKey !== lastRevealedKey && !route.pins) {
         lastRevealedKey = revealedKey;
         const stopsSrc = map.getSource('stops-src');
         if (stopsSrc) {
@@ -1407,8 +1614,32 @@
         return cosC >= 0.05;
       }
 
+      if (route.pins && !pinSides) {
+        const sizes = new Map();
+        for (const { stop, el } of stopLabels) {
+          el.style.display = 'inline-flex';
+          sizes.set(stop.id, [el.offsetWidth || 120, el.offsetHeight || 26]);
+        }
+        pinSides = finalPinSides(
+          route, (stop, last) => projectLatLngToScreen(stop, last.camera, stageW, stageH), (stop) => sizes.get(stop.id), stageW, stageH
+        );
+      }
+      for (const { stop, pinEl } of stopLabels) {
+        if (!pinEl || !route.pins) continue;
+        const marker = markerOf(stop);
+        const pop = (state.pinPops || {})[stop.id];
+        if (!pop || pop.opacity < 0.02 || (currentProj === 'globe' && !isFrontHemisphere(stop.lat, stop.lng))) {
+          pinEl.style.display = 'none';
+          continue;
+        }
+        const pt = map.project([stop.lng, stop.lat]);
+        pinEl.style.display = 'block';
+        pinEl.style.opacity = String(pop.opacity);
+        pinEl.style.transform = `translate3d(${(pt.x - marker.w / 2).toFixed(2)}px, ${(pt.y - marker.h - pop.offsetY * 3).toFixed(2)}px, 0) scale(${pop.scale})`;
+      }
+
       for (const { stop } of stopLabels) {
-        if (!revealedSet.has(stop.id)) continue;
+        if (!revealedSet.has(stop.id) || route.pins) continue;
         if (currentProj === 'globe' && !isFrontHemisphere(stop.lat, stop.lng)) continue;
         const spt = map.project([stop.lng, stop.lat]);
         if (spt.x >= -20 && spt.x <= stageW + 20 && spt.y >= -20 && spt.y <= stageH + 20) {
@@ -1419,7 +1650,9 @@
       const hiddenLabelSet = new Set(
         Array.isArray(state.hiddenLabelStopIds) ? state.hiddenLabelStopIds : []
       );
-      for (const { stop, el, side } of stopLabels) {
+      for (const { stop, el, pinEl, badge, side } of stopLabels) {
+        const onRoute = badge && !route.pins;
+        if (onRoute) pinEl.style.display = 'none';
         if (!revealedSet.has(stop.id) || hiddenLabelSet.has(stop.id)) {
           el.style.display = 'none';
           continue;
@@ -1450,9 +1683,17 @@
 
         const bw = el.offsetWidth || 120;
         const bh = el.offsetHeight || 26;
-        const below = { x: pt.x - bw / 2, y: pt.y + STOP_LABEL_GAP };
-        const above = { x: pt.x - bw / 2, y: pt.y - bh - STOP_LABEL_GAP };
-        const candidates = [
+        if (onRoute) {
+          const top = side === 'below' ? pt.y + 8 : pt.y - badge.h - 8;
+          pinEl.style.display = 'block';
+          pinEl.style.opacity = String(baseOp * labelOp);
+          pinEl.style.transform = `translate3d(${(pt.x - badge.w / 2).toFixed(2)}px, ${top.toFixed(2)}px, 0)`;
+          placedBoxes.push([pt.x - badge.w / 2, top, pt.x + badge.w / 2, top + badge.h]);
+        }
+        const gap = onRoute ? badge.h + 14 : STOP_LABEL_GAP;
+        const below = { x: pt.x - bw / 2, y: pt.y + gap };
+        const above = { x: pt.x - bw / 2, y: pt.y - bh - gap };
+        const candidates = route.pins ? [pinSpot(pinSides.get(stop.id), pt.x, pt.y, bw, bh, markerOf(stop))] : [
           ...(side === 'above' ? [above, below] : [below, above]),
           { x: pt.x + STOP_LABEL_GAP, y: pt.y - bh / 2 },
           { x: pt.x - bw - STOP_LABEL_GAP, y: pt.y - bh / 2 },
@@ -1486,7 +1727,8 @@
             const name = stopLabels.find((entry) => entry.stop.id === toStop.id);
             if (name && name.side === 'above') {
               // On top of the name, clear of the vehicle that arrives from below.
-              candidates.unshift({ x: pt.x - bw / 2, y: pt.y - STOP_LABEL_GAP - (name.el.offsetHeight || 26) - 10 - bh });
+              const gap = name.badge ? name.badge.h + 14 : STOP_LABEL_GAP;
+              candidates.unshift({ x: pt.x - bw / 2, y: pt.y - gap - (name.el.offsetHeight || 26) - 10 - bh });
             }
             placeBoxWithAvoidance(finishToastEl, candidates, stageW, stageH, placedBoxes, pt.x + 18, pt.y - bh - 14);
           } else {
@@ -1644,6 +1886,16 @@
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
+      const badge = logoBadge(stop);
+      if (badge) {
+        const flip = stopLabelSide(stop, route.legs) === 'below';
+        ctx.save();
+        ctx.globalAlpha = state.stopOpacities && state.stopOpacities[stop.id] !== undefined ? state.stopOpacities[stop.id] : 1;
+        ctx.translate(x - badge.w / 2, flip ? y + 8 : y - badge.h - 8);
+        drawBadge(ctx, stop, badge, logoImages.get(stop.id).img, flip);
+        ctx.restore();
+      }
+
       const label = formatPinLabel(stop, route.bilingual);
       if (!label) return;
       ctx.font = '600 15px -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans", sans-serif';
@@ -1656,13 +1908,85 @@
       ctx.fillText(label, x + 19, y + 5);
     }
 
+    // Names are the only text on a map without the route panel, so they are larger there.
+    const PIN_FONT = `700 ${route.hud === false ? 30 : 22}px -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans", sans-serif`;
+    const pinPath = new Path2D(PIN_PATH);
+    let pinSides = null;
+    let logoImages = new Map();
+
+    function pinLabelSize(stop) {
+      ctx.font = PIN_FONT;
+      return [ctx.measureText(formatPinLabel(stop, route.bilingual)).width + 40, route.hud === false ? 50 : 38];
+    }
+
+    /** Draw the pins that have dropped, then their names, so that no pin covers a name. */
+    function drawScenePins(w, h, state, project, isLight) {
+      if (!pinSides) {
+        // This drawing has no perspective; the shared projection is near enough to choose sides.
+        pinSides = finalPinSides(route, (stop, last) => projectLatLngToScreen(stop, last.camera, w, h), pinLabelSize, w, h);
+      }
+      const shown = route.stops
+        .map((stop) => ({ stop, at: project(stop), pop: (state.pinPops || {})[stop.id] }))
+        .filter((pin) => pin.pop && pin.at && pin.at.visible !== false)
+        .sort((a, b) => a.at.y - b.at.y);
+      for (const { stop, at, pop } of shown) {
+        ctx.save();
+        ctx.globalAlpha = pop.opacity * 0.35;
+        ctx.fillStyle = '#020617';
+        ctx.beginPath();
+        ctx.ellipse(at.x, at.y + 2, 17 * pop.scale, 6 * pop.scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = pop.opacity;
+        ctx.translate(at.x, at.y - pop.offsetY * 3);
+        ctx.scale(pop.scale, pop.scale);
+        const badge = logoBadge(stop);
+        if (badge) {
+          ctx.translate(-badge.w / 2, -badge.h);
+          drawBadge(ctx, stop, badge, logoImages.get(stop.id).img, false);
+          ctx.restore();
+          continue;
+        }
+        ctx.translate(-PIN_W / 2, -PIN_H);
+        ctx.fillStyle = stop.color || PIN_COLOR;
+        ctx.fill(pinPath);
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 3.5;
+        ctx.lineJoin = 'round';
+        ctx.stroke(pinPath);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(30, 30, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      for (const { stop, at } of shown) {
+        const label = formatPinLabel(stop, route.bilingual);
+        const opacity = state.stopOpacities[stop.id] || 0;
+        if (!label || opacity < 0.02) continue;
+        const [bw, bh] = pinLabelSize(stop);
+        const spot = pinSpot(pinSides.get(stop.id), at.x, at.y, bw, bh, markerOf(stop));
+        const x = Math.max(16, Math.min(w - bw - 16, spot.x));
+        const y = Math.max(16, Math.min(h - bh - 16, spot.y));
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(9, 15, 29, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, bw, bh, bh / 2);
+        ctx.fill();
+        ctx.fillStyle = isLight ? '#0F172A' : '#F8FAFC';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, x + 20, y + bh / 2 + 1);
+        ctx.restore();
+      }
+    }
+
     function renderGlobe(w, h, state) {
       drawStarfield(w, h);
       const cx = w * 0.5;
       const cy = h * 0.52;
       const minDim = Math.min(w, h);
       const zoomBoost = Math.max(0.72, Math.min(2.6, 5200000 / Math.max(600000, state.camera.range)));
-      const radius = minDim * 0.37 * zoomBoost;
+      const radius = route.pins ? (6371008.8 * h) / viewHeightM(state.camera.range) : minDim * 0.37 * zoomBoost;
       const cLat = state.camera.center.lat;
       const cLng = state.camera.center.lng;
 
@@ -1786,6 +2110,11 @@
         ctx.stroke();
       }
 
+      if (route.pins) {
+        drawScenePins(w, h, state, (stop) => projectOrtho(stop.lat, stop.lng, cLat, cLng, radius, cx, cy), false);
+        return;
+      }
+
       for (const stop of route.stops) {
         const p = projectOrtho(stop.lat, stop.lng, cLat, cLng, radius, cx, cy);
         if (!p.visible) continue;
@@ -1816,8 +2145,9 @@
 
       const cLat = state.camera.center.lat;
       const cLng = state.camera.center.lng;
-      const spanDeg = Math.max(0.35, Math.min(22, state.camera.range / 52000));
-      const pxPerDeg = Math.min(w, h) / spanDeg;
+      const degHigh = (rangeM) => viewHeightM(rangeM) / 111320;
+      const spanDeg = route.pins ? degHigh(state.camera.range) : Math.max(0.35, Math.min(22, state.camera.range / 52000));
+      const pxPerDeg = (route.pins ? h : Math.min(w, h)) / spanDeg;
       const cosLat = Math.max(0.2, Math.cos(cLat * DEG));
       const headingRad = isClassic ? 0 : -(state.camera.heading * 0.25) * DEG;
 
@@ -1851,7 +2181,8 @@
         ctx.stroke();
       }
 
-      const stepDeg = spanDeg > 4 ? 0.8 : 0.2;
+      // In a pin scene the relief is sized for the last view and stays put while the camera comes closer.
+      const stepDeg = route.pins ? degHigh(route.pins.rangeM) / 8 : spanDeg > 4 ? 0.8 : 0.2;
       const latStart = Math.floor((cLat - spanDeg) / stepDeg) * stepDeg;
       const latEnd = cLat + spanDeg;
       const lngStart = Math.floor((cLng - spanDeg * 1.4) / stepDeg) * stepDeg;
@@ -1911,6 +2242,11 @@
         ctx.stroke();
       }
 
+      if (route.pins) {
+        drawScenePins(w, h, state, (stop) => projectLocal(stop.lat, stop.lng), isClassic);
+        return;
+      }
+
       for (const stop of route.stops) {
         const p = projectLocal(stop.lat, stop.lng);
         if (p.x < -120 || p.x > w + 120 || p.y < -120 || p.y > h + 120) continue;
@@ -1934,6 +2270,7 @@
     }
 
     async function init() {
+      logoImages = await loadLogoImages(route.stops);
       resize();
     }
 
@@ -1962,6 +2299,9 @@
 
   window.TravelMapEngine = {
     stopLabelSide,
+    choosePinSides,
+    logoBadge,
+    logoMarkerImage,
     async create(stageEl, route, overrides = {}) {
       let config = {
         hasApiKey: false,

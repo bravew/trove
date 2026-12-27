@@ -12,7 +12,7 @@ from PIL import Image
 
 from roughcut import color_math as cm
 from roughcut import decode, formats, picture, preview, storyboard, transitions
-from roughcut.common import Job, write_json
+from roughcut.common import Job, RoughCutError, write_json
 from roughcut.formats import Space, conversion
 from roughcut.timeline import validate_media, validate_timeline
 
@@ -134,6 +134,49 @@ def test_the_film_has_the_highest_resolution_of_its_shape_in_the_users_own_foota
     assert storyboard._default_format(shots, [clip("h", [2160, 3840], rotation=90)])[1] == [3840, 2160]
 
 
+@pytest.mark.parametrize("native, film", [
+    ((1920, 1080), (3840, 2160)), ((1080, 1920), (2160, 3840)), ((1920, 1440), (3840, 2880)), ((1920, 1012), (3840, 2024)),
+    ((2704, 1520), (3840, 2158)), ((3840, 2160), (3840, 2160)), ((5312, 2988), (5312, 2988)),
+])
+def test_a_new_cut_is_4k_in_its_own_shape_and_never_reduced(native, film):
+    size, resolution = formats.film_size_choice(native, {}, None, True)
+    assert (size, resolution) == (film, "4k") and not any(side % 2 for side in size)
+
+
+def test_who_decides_the_size_of_the_film():
+    choose, hd, small = formats.film_size_choice, (1920, 1080), (1280, 720)
+    assert choose(small, {}, None, True) == (small, "source")  # too small to gain anything
+    assert choose(small, {"resolution": "4k"}, None, True) == ((3840, 2160), "4k")
+    assert choose(hd, {"resolution": "source"}, None, True) == (hd, "source")
+    assert choose((2560, 1440), {}, None, False) == ((2560, 1440), "source")  # photos alone: as large as they stay sharp
+    # An exact size stays, and an earlier build is not changed by building again.
+    assert choose(hd, {"size": list(hd)}, None, True) == (hd, None)
+    assert choose(hd, {"size": list(hd), "resolution": "4k"}, None, True) == ((3840, 2160), "4k")
+    assert choose(hd, {}, {"features": {}}, True) == (hd, None)
+    assert choose(hd, {}, {"features": {"resolution": "4k"}}, True) == ((3840, 2160), "4k")
+    assert choose(hd, {"resolution": "4k"}, {"features": {"resolution": "source"}}, True) == ((3840, 2160), "4k")
+    with pytest.raises(ValueError, match="4k, source"):
+        choose(hd, {"resolution": "8k"}, None, True)
+
+
+def test_the_encoder_is_tried_at_the_size_of_the_film(monkeypatch):
+    tried = []
+
+    def encodes(args, size=(1280, 720)):
+        tried.append((args[1], size))
+        return max(size) <= 4096 or args[1].startswith("lib")
+
+    monkeypatch.setattr(decode, "_encodes", encodes)
+    monkeypatch.delenv("TROVE_ROUGHCUT_SOFTWARE", raising=False)
+    decode.film_encoder.cache_clear()
+    try:
+        assert not decode.film_encoder("hevc", 10, (3840, 2160))[0][1].startswith("lib")
+        assert decode.film_encoder("hevc", 10, (5312, 2988))[0][1] == "libx265"  # hardware refused, software did not
+        assert {size for _, size in tried} == {(3840, 2160), (5312, 2988)}
+    finally:
+        decode.film_encoder.cache_clear()
+
+
 def test_the_review_says_why_the_film_has_its_size_and_length():
     media = {"files": [{"id": "a", "kind": "video", "size": [1920, 1080]}, {"id": "b", "kind": "video", "size": [3840, 2160]}]}
     items = [{"id": f"c{n}", "type": "clip", "media": m, "at": n * 1800, "frames": 1800} for n, m in enumerate("ab")]
@@ -142,7 +185,8 @@ def test_the_review_says_why_the_film_has_its_size_and_length():
     says = formats.format_summary(timeline, media)
     assert (says["size"], says["size_reason"]) == ("3840 × 2160", "the highest resolution in your footage")
     assert (says["length"], says["length_reason"], says["rate"]) == ("2:00", "nine good moments", "30 fps")
-    assert says["enlarged"].startswith("1 of 2 clips")
+    assert says["enlarged"] == "1 of 2 clips are smaller than the film and are enlarged: 1 by 2×" and says["enlarged_clips"] == {"2×": ["c0"]}
+    assert formats.format_reasons({}, True, None, (1920, 1080))["size"] == "4K, enlarged from your 1920 × 1080 footage"
     rebuilt = formats.format_reasons({"size": [1920, 1080]}, True, timeline)
     assert rebuilt == {"size": "set in the draft", "length": "nine good moments"}
 
@@ -204,7 +248,7 @@ def info(codec="hevc", depth=10, transfer="bt709", megabits=80, size=(3840, 2160
 
 @pytest.fixture
 def any_encoder(monkeypatch):
-    monkeypatch.setattr(decode, "film_encoder", lambda codec, depth: (("-c:v", codec), depth))
+    monkeypatch.setattr(decode, "film_encoder", lambda codec, depth, size: (("-c:v", codec), depth))
 
 
 def test_the_film_keeps_codec_depth_hdr_and_more_than_the_bitrate(any_encoder):
@@ -306,6 +350,112 @@ def test_deep_frames_mix_without_running_over():
     assert transitions.mix(a, b, 0).tolist() == [1023] * 6 and transitions.mix(a, b, 1).tolist() == [940] * 6
     white = picture.rgb_to_yuv(Image.new("RGB", (4, 2), "white"), Space(10))
     assert white.dtype == np.uint16 and white.tolist() == [940] * 8 + [512] * 4
+
+
+# ── footage that is smaller than the film ─────────────────────────────────────
+
+def small_clip(root, *, wide=(640, 360), **features):
+    """A 320 x 180 clip in a larger film."""
+    ball(root / "a.mp4", "30000/1001", 1)
+    job, timeline, media = project(root, [video("a", "a.mp4", seconds="1/1")], [clip("s1", "a", 0, 12)])
+    timeline["size"], timeline["features"] = list(wide), features
+    write_json(job.timeline_file, timeline)
+    return job, timeline, media
+
+
+def chain_of(job, timeline, media, size, *, originals=True):
+    canvas = preview.make_canvas(job, timeline, media, size, ("-c:v", "libx264", "-qp", "4"), originals=originals)
+    item = timeline["tracks"][0]["items"][0]
+    return canvas, picture.clip_chain(canvas, item, canvas.media["a"], canvas.source(canvas.media["a"]), 0)[1]
+
+
+def test_only_enlarged_footage_is_scaled_the_finer_way_and_sharpened(tmp_path, monkeypatch):
+    made = small_clip(tmp_path, sharpen=0.4)
+    if decode.can_sharpen():
+        _, chain = chain_of(*made, (640, 360))
+        assert "flags=lanczos+accurate_rnd" in chain and ",cas=strength=0.4,pad=640:360" in chain
+        assert chain.index("scale=640") < chain.index("format=yuv420p") < chain.index("cas=")
+    for size, originals in (((320, 180), True), ((640, 360), False)):  # its own size, and a preview made of proxies
+        _, chain = chain_of(*made, size, originals=originals)
+        assert "cas" not in chain and "flags=bicubic" in chain
+    monkeypatch.setattr(decode, "can_sharpen", lambda: False)
+    canvas, chain = chain_of(*made, (640, 360))
+    assert "cas" not in chain and "lanczos" in chain
+    assert "a: enlarged without sharpening, because this ffmpeg has no 'cas' filter" in canvas.notes
+
+
+def test_the_strength_can_be_off_and_an_older_film_keeps_its_picture(tmp_path):
+    job, timeline, media = small_clip(tmp_path, sharpen=0)
+    canvas, chain = chain_of(job, timeline, media, (640, 360))
+    assert "lanczos" in chain and "cas" not in chain and not any("sharpening" in note for note in canvas.notes)
+    timeline["features"] = {}
+    _, chain = chain_of(job, timeline, media, (640, 360))
+    assert "bicubic" in chain and "lanczos" not in chain and "cas" not in chain
+
+
+@pytest.mark.skipif(not decode.can_sharpen(), reason="this ffmpeg has no cas filter")
+def test_another_strength_draws_the_shot_again_but_only_when_it_is_enlarged(tmp_path):
+    job, timeline, media = small_clip(tmp_path)
+
+    def key(size, **features):
+        timeline["features"] = features
+        canvas = preview.make_canvas(job, timeline, media, size, ("-c:v", "libx264", "-qp", "4"), originals=True)
+        return picture._key(canvas, picture.flatten(timeline)[0])
+
+    assert len({key((640, 360)), key((640, 360), sharpen=0), key((640, 360), sharpen=0.4), key((640, 360), sharpen=0.6)}) == 4
+    assert key((320, 180)) == key((320, 180), sharpen=0.4) == key((320, 180), sharpen=0.6)
+
+
+@pytest.mark.skipif(not decode.can_sharpen(), reason="this ffmpeg has no cas filter")
+def test_enlarged_footage_is_sharper_with_the_filter_and_stays_10_bit(tmp_path):
+    deep(tmp_path / "a.mp4", seconds=1)
+    _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30000/1001:duration=1", "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p",
+            str(tmp_path / "b.mp4"))
+    job, timeline, media = project(tmp_path, [video("a", "a.mp4", seconds="1/1"), video("b", "b.mp4", seconds="1/1")],
+                                   [clip("s1", "a", 0, 6), clip("s2", "b", 6, 6)])
+    timeline["size"] = [640, 360]
+    edges = {}
+    for strength in (0, 0.8):
+        timeline["features"] = {"sharpen": strength}
+        canvas = preview.make_canvas(job, timeline, media, (640, 360), ("-c:v", "libx265", "-crf", "4", "-x265-params", "log-level=error"),
+                                     originals=True, space=Space(10))
+        folder = tmp_path / str(strength)
+        folder.mkdir()
+        path, _ = picture.render_segment(canvas, picture.flatten(timeline)[1], folder)
+        assert stream(path)["pix_fmt"] == TEN_BIT
+        frame = next(decode.read_frames(path, (640, 360), pix_fmt="gray"))[1].astype(float)
+        edges[strength] = np.abs(np.diff(frame, axis=1)).mean()
+    assert edges[0.8] > edges[0] * 1.03
+
+
+def test_a_full_hd_clip_leaves_as_a_4k_film(tmp_path):
+    _ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30000/1001:duration=1", "-c:v", "libx264", "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p", str(tmp_path / "hd.mp4"))
+    files = [{**video("a", "hd.mp4", seconds="1/1"), "size": [1920, 1080]}]
+    job, _, media = project(tmp_path, files, [clip("s1", "a", 0, 6)])
+    made = storyboard.from_draft({"scenes": [{"items": [{"media": "a", "in": "0", "length": "0.4"},
+                                                        {"type": "title", "text": "End", "length": "0.2"}]}]}, media, None, None)
+    assert made["size"] == [3840, 2160] and made["features"]["resolution"] == "4k" and made["features"]["sharpen"] == formats.SHARPEN
+    result = preview.export_mp4(job, made, media, job.revision_dir(1, "mp4"))
+    found = stream(job.directory / result["output"])
+    assert (found["width"], found["height"], int(found["nb_frames"])) == (3840, 2160, result["frames"])
+    assert result["film"]["enlarged_clips"] == {"2×": ["s001"]}
+
+
+def test_an_export_that_does_not_fit_on_the_disk_stops_before_it_starts(tmp_path, monkeypatch):
+    job, timeline, media = small_clip(tmp_path)
+    usage = type("Usage", (), {"free": 1000})
+    monkeypatch.setattr(preview.shutil, "disk_usage", lambda folder: usage)
+    monkeypatch.setattr(preview, "render", lambda *a, **k: pytest.fail("it rendered"))
+    with pytest.raises(RoughCutError, match="GB are free.*storyboard size source"):
+        preview.export_mp4(job, timeline, media, job.revision_dir(1, "mp4"))
+    # What an interrupted export already wrote is not needed twice.
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "a.mp4").write_bytes(b"0" * 6000)
+    preview.check_room(tmp_path, cache, 0.0128, 1)
+    with pytest.raises(RoughCutError):
+        preview.check_room(tmp_path, cache, 0.016, 1)
 
 
 # ── shrinking on the graphics chip ───────────────────────────────────────────

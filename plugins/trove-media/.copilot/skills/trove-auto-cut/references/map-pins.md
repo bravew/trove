@@ -5,6 +5,17 @@ each scene was filmed and lets a rendered map clip sit between two scenes.
 Turning them off again takes the pins and map clips out of the storyboard
 without losing any reading.
 
+## What the positions allow
+
+`pins list` returns `map_ideas` before any pin is on. It turns nothing on and
+sends nothing:
+
+- `pin_clip`: the visible places in the order of the film, and what to `ask`
+  first. One place is enough for a map of pins.
+- `routes`: neighbouring places at least 1 km apart, which can have a vehicle.
+
+Hidden places are in neither, and no route jumps over one.
+
 ## Turn pins on or off
 
 Ask once, in the same message as the other questions:
@@ -20,12 +31,12 @@ map all the same, with the places you confirmed from signs and speech:
 > on a map?
 > A. True map with 3D hills (recommended): the train follows the real railway.
 >    Free, no key. The stops go to open map services (OpenFreeMap, OSRM, BRouter).
-> B. Real Google Maps in 3D: sends the stops to Google, needs a key, and keeps
->    Google's logo on screen.
-> C. Cartoon map: a drawing made on this computer, with a small picture at each
+> B. Cartoon map: a drawing made on this computer, with a small picture at each
 >    stop. Places are not where they really are.
-> D. Plain globe and relief, drawn on this computer.
-> E. No map.
+> C. Plain globe with rough continents, drawn on this computer. For places far apart.
+> D. No map.
+
+Do not offer Google's 3D map yourself; see "Google's map" below.
 
 Recommend the true map when viewers should learn where the film went. Offer the
 cartoon as decoration, and say that it is not accurate. Name the legs, and say what
@@ -49,7 +60,8 @@ exact locations.
 `pins add` makes a stop for footage without GPS. Take the position from public
 information about a place you confirmed, never from a guess, and never look up a
 home or hotel. `--scenes` says which scenes were filmed there. Its confidence is
-`medium` because nobody measured it. Adding a stop does not turn pins on.
+`medium` because nobody measured it. Adding a stop does not turn pins on. Without
+`--visibility`, the stop still needs the user's answer before a map of pins can show it.
 
 `pins on` sets `features.map_pins` in `timeline.json`, fills in a scene's
 `place` from its media when it has none, and writes the `## Stops` list and
@@ -100,11 +112,76 @@ first and last stop of each day, because those are usually home or a hotel.
   map clip made from the old position to Left out. Earlier storyboard
   revisions are kept as history and are not rewritten.
 
+## A map of pins
+
+```sh
+... map plan --places p001 p002 p003 --job JOB
+... map plan --places p001 --seconds 4 --scene sc002 --job JOB
+```
+
+The pins drop in one after another, in the order you give them, and no vehicle
+is drawn. Use it for one place, for a walk, or to open a film with all its
+places. One map holds up to 12 pins.
+
+Nothing is written until the user has answered for **every** place shown.
+Otherwise the result has `planned: false` and an `ask` list. Ask those
+questions, then run each `then` command with the answer:
+
+- **Visibility:** exact, a rough area, or hidden. The default `exact` is not an
+  answer. `pins set p001 --visibility exact` records that the user chose it.
+- **Name:** a place called "Unnamed place" needs one, because the map shows it.
+
+The clip goes before the first scene filmed at one of the places, or before
+`--scene`. It can sit beside a route map in the same scene: each replaces only
+its own kind. To frame the pins by hand, set `"pinRangeM"` (metres from camera
+to ground) in `trip.json` and run the printed commands again.
+
+## A venue's logo as its marker
+
+A place can show the venue's official logo on a small plate instead of a pin. It is
+only for a venue the user named, at a position they allowed to be exact. A town from
+the place-name list, an area and a hidden stop get none. `map_ideas` lists the places
+that could have one under `logos`: offer it once.
+
+Try these in order, and stop at the first that works:
+
+1. **The user's own file**, a PNG or an SVG.
+2. **Wikidata.** `logo find` sends the venue's name and lists the entries with that
+   name. Ask which one is the venue. Its logo then comes from Wikimedia Commons.
+3. **The venue's own site**, at an address the user agrees to. The entry often names
+   the site under `official_sites`.
+4. **A free icon** for the kind of venue, from Commons. Call it an icon, never the logo.
+5. **The plain pin.**
+
+```sh
+... logo use p001 --file LOGO.svg --job JOB
+... logo find p001 --job JOB                       # entries; --venue "FULL NAME" when the pin's name is short
+... logo find p001 --entity Q12345 --job JOB       # the logo of the entry the user picked
+... logo find p001 --url https://… --site-approved --job JOB
+... logo find p001 --icon museum --job JOB
+... logo use p001 --approve CODE --job JOB
+... logo remove p001 --job JOB
+```
+
+- **Show each picture first.** Every result has a `look_at` picture of the logo on its
+  plate and an `approve` code. Use the code only after the user has seen that picture and said yes.
+- **What is sent:** the venue's name or the word after `--icon`, and never a position.
+- **What is refused:** a picture without a transparent background, one under 64 pixels,
+  an SVG that shows a picture from outside the file, and files on Wikipedia, which may
+  not be free. Never draw, trace, generate or cut out a logo.
+- **Rights:** a logo is its owner's trademark, even when the file is in the public
+  domain. Tell the user that this skill cannot clear it. The source, maker and licence
+  go into `credits.md` with the map. A file from the user or from a site has no known
+  licence.
+- **On the map:** the open, offline and Google maps show it. The cartoon keeps its own
+  drawings. A pale logo gets a dark plate. Changing or removing a logo makes a placed map out of
+  date, so plan, render and place it again.
+
 ## Map clips between scenes
 
 `map plan` looks at each scene break. It suggests a clip only when both
 scenes have a visible pin and the public positions are at least 1 km apart.
-There is at most one map clip per scene break.
+There is at most one route clip per scene break.
 
 Pocket and action cameras often record no position. When the scene before the
 break has no place, the leg starts at the last scene that has one, and `note`
@@ -129,9 +206,10 @@ Travel modes:
 
 - The renderer animates only **car**, **train** and **plane**.
 - A walking, cycling, ferry, bus or boat leg is left out with
-  `excluded: true`. Ask the user whether to draw it as a car, train or
-  plane, or leave it out. Never pass a missing mode: the renderer treats a
-  missing mode as a car.
+  `excluded: true`, and `pins_instead` holds the command that shows both places
+  as pins. Use it for a walk. For the others, offer it, or ask whether to draw
+  the leg as a car, train or plane. Never pass a missing mode: the renderer
+  treats a missing mode as a car.
 - For a flight, put the airport in the stop's `airport` field with
   `pins set pXXX --airport LAT,LNG`. The flight starts and ends at those
   airports while the scene pin stays at the stop's own position.
@@ -157,8 +235,19 @@ titles. Set `"hud": true` in `trip.json` to show it.
 
 Waypoints are sent to the routing service like the stops, so never put a hidden
 place there. Put the map credits from `map credits` in the video description,
-because this map shows none on screen. For a Google map, see the
-`trove-video-mapview` skill; its key stays in the system keychain.
+because this map shows none on screen.
+
+## Google's map
+
+Use `--engine google` only when the user asks for Google. Tell them first that
+Google's terms may not allow frames of its map in an exported video. This skill
+could not confirm that they do, so the user should check the
+[Google Maps Platform terms](https://cloud.google.com/maps-platform/terms) before
+publishing. `map plan` and `map place` repeat the warning.
+
+The key stays in the system keychain; see the `trove-video-mapview` skill. The
+map is drawn at 1080p even for a 4K film, because its data is a paid service. Ask
+before adding `--resolution 4k`. Keep Google's logo visible.
 
 ## The cartoon map
 
@@ -181,7 +270,9 @@ Start and end the river outside the picture.
 ## Offline first; online needs a yes
 
 The default engine is **offline**: it draws its own globe and relief with
-no network. `--engine maplibre` or `--engine google` sends stop names and
+no network. Its continents are rough shapes, so it suits long flights. For places less
+than 800 km apart the ground is almost empty and a harbour can look as if it were in
+the sea; `map plan` warns, and the true map or the cartoon is the better offer. `--engine maplibre` or `--engine google` sends stop names and
 positions to outside services. Before any online render:
 
 1. Tell the user which stops would be sent and to which service.
@@ -193,9 +284,11 @@ writes nothing. `--style satellite` uses EOxCloudless imagery under
 CC BY-NC-SA 4.0: warn the user it is for non-commercial use only.
 
 `map plan` writes `JOB/maps/<from>-<to>-<mode>/trip.json` and `plan.json`
-and prints the renderer commands to run in order:
+and prints the renderer commands to run in order. A map of pins goes to
+`JOB/maps/pins-<ids>/`. The renderer's packages must be installed once:
 
 ```sh
+npm ci --prefix <trove-video-mapview>/scripts    # once per install
 node <trove-video-mapview>/scripts/route.mjs --trip .../trip.json --out ... --offline   # or --engine maplibre
 node <trove-video-mapview>/scripts/render.mjs --dir ... --engine offline --res 1080p --out .../map.mp4
 node <trove-video-mapview>/scripts/qa.mjs --dir ... --video .../map.mp4 --engine offline --res 1080p --out .../qa
@@ -207,6 +300,12 @@ and that no hidden stop is in it. It copies the clip to the project folder,
 adds a normal media entry (`origin: "map"`, path `@job/maps/.../map.mp4`) and
 inserts a `map` item at the start of the destination scene. Approve, trim,
 move or remove it through the storyboard like any other item.
+
+**What really drew it.** When a service cannot be reached, the renderer falls
+back: from Google to the open map, and from there to the offline one. It writes
+the engine it used to `map.render.json` beside the clip. `map place` saves that
+engine, warns when it is not the planned one, and the credits follow it. Keep the
+file next to a clip that you move.
 
 Map clips are rendered silent, so the music carries them. If you render one with
 its own sound, it plays quietly under the music. `shot ID --sound lead` turns the
@@ -225,6 +324,7 @@ refuse the stale clip until it is rendered and placed again.
   for MapLibre; Google terms; EOxCloudless CC BY-NC-SA 4.0 with the
   non-commercial warning);
 - routing data (OpenStreetMap contributors, ODbL);
+- each venue logo or icon on the map that came from the web, with its maker, licence and page;
 - the bundled car and plane sounds (CC BY 4.0) and train sound (CC0), for a clip that has sound;
 - place names from GeoNames cities500 (CC BY 4.0) when names came from it.
 
@@ -240,6 +340,8 @@ forms. The original files in the footage folder are never changed.
 | Path | Holds |
 |---|---|
 | `places.json` | Stops, readings, visibility, airports |
-| `maps/<from>-<to>-<mode>/` | `trip.json`, `plan.json`, renderer output and `qa/` |
+| `logos/` | The logo of each place, and `found/` with the pictures shown for approval |
+| `maps/<from>-<to>-<mode>/` | `trip.json`, `plan.json`, renderer output, `map.render.json` and `qa/` |
+| `maps/pins-<ids>/` | The same for a map of pins |
 | `media.json` | One entry per placed map clip, with `origin: "map"` |
 | `timeline.json` | One `map` item per placed clip, at the start of its scene |

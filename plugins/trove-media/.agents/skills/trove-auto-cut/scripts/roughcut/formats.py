@@ -13,13 +13,15 @@ from typing import Iterable, Optional
 
 from . import decode
 from .common import NTSC_RATES, clock_text, frames_to_seconds, parse_rate
-from .timeline import main_track, media_index, timeline_length_frames, visible_tracks
+from .timeline import RESOLUTIONS, main_track, media_index, timeline_length_frames, visible_tracks
 
 STANDARD_RATES = tuple(Fraction(n, d) for n, d in (
     (24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (48, 1), (50, 1), (60000, 1001), (60, 1),
     (100, 1), (120000, 1001), (120, 1), (240000, 1001), (240, 1)))
 HDR_TRANSFERS = ("arib-std-b67", "smpte2084")
 TRANSFER_NAMES = {"arib-std-b67": "HLG", "smpte2084": "PQ"}
+FOUR_K, FULL_HD = 3840, 1920  # long sides
+SHARPEN = 0.4  # how strongly enlarged footage is sharpened, 0 to 1
 
 # ── frame rates ──────────────────────────────────────────────────────────────
 
@@ -199,9 +201,46 @@ def largest_like(shape: tuple[int, int], entries: Iterable[dict]) -> tuple[int, 
     return best
 
 
-def format_reasons(draft: dict, moving: bool, previous: Optional[dict]) -> dict[str, str]:
+def at_4k(size: Iterable[int]) -> tuple[int, int]:
+    """The same shape with a long side of 3840.  A larger picture stays as it is."""
+    width, height = size
+    scale = max(1.0, FOUR_K / max(width, height))
+    return round(width * scale / 2) * 2, round(height * scale / 2) * 2
+
+
+def film_size_choice(native: Iterable[int], draft: dict, previous: Optional[dict], moving: bool) -> tuple[tuple[int, int], Optional[str]]:
+    """``(size, resolution)`` for a cut whose footage or draft gives ``native``.
+
+    The draft decides first, then what an earlier build was given.  A new cut
+    becomes 4K when its footage is at least Full HD.  A size written in the
+    draft is kept as it is, unless the draft asks for a resolution too.
+    """
+    native = tuple(native)
+    wanted = draft.get("resolution")
+    if wanted is not None and wanted not in RESOLUTIONS:
+        raise ValueError(f"choose one of {', '.join(RESOLUTIONS)}")
+    if wanted is None:
+        if draft.get("size"):
+            return native, None
+        if previous:
+            wanted = (previous.get("features") or {}).get("resolution")
+        else:
+            wanted = "4k" if moving and max(native) >= FULL_HD else "source"
+    return (at_4k(native) if wanted == "4k" else native), wanted
+
+
+def size_reason(native: Iterable[int], moving: bool) -> str:
+    """Why a film is larger than its footage."""
+    width, height = native
+    what = f"your {width} × {height} footage" if moving else f"{width} × {height}, the largest size at which the photos stay sharp"
+    return f"4K, enlarged from {what}"
+
+
+def format_reasons(draft: dict, moving: bool, previous: Optional[dict], enlarged_from: Optional[Iterable[int]] = None) -> dict[str, str]:
     """Why the film has this size and this length, for the user to read at the review."""
-    if draft.get("size"):
+    if enlarged_from:
+        size = size_reason(enlarged_from, moving)
+    elif draft.get("size"):
         size = draft.get("size_reason") or "set in the draft"
     else:
         size = "the highest resolution in your footage" if moving else "the largest size at which the photos stay sharp"
@@ -209,16 +248,38 @@ def format_reasons(draft: dict, moving: bool, previous: Optional[dict]) -> dict[
     return {key: " ".join(str(text).split())[:300] for key, text in (("size", size), ("length", length)) if text}
 
 
+def enlargement(picture: tuple[int, int], frame: Iterable[int]) -> float:
+    """How much a whole picture grows to fill the frame; 1 when it does not have to."""
+    width, height = frame
+    factor = min(width / picture[0], height / picture[1]) if all(picture) else 1.0
+    return factor if factor > 1.01 else 1.0  # a few pixels of rounding do not count
+
+
+def enlarged_clips(timeline: dict, media_doc: dict) -> dict[str, list[str]]:
+    """Item ids by how much their footage is enlarged, the most enlarged first."""
+    entries = media_index(media_doc)
+    found: dict[float, list[str]] = {}
+    for track in visible_tracks(timeline, "video"):
+        for item in track.get("items", []):
+            entry = entries.get(item.get("media") or "")
+            if entry and entry.get("kind") == "video":
+                factor = enlargement(upright_size(entry), timeline["size"])
+                if factor > 1:
+                    found.setdefault(factor, []).append(item["id"])
+    named: dict[str, list[str]] = {}
+    for factor, ids in sorted(found.items(), reverse=True):
+        named.setdefault(f"{factor:.2g}×", []).extend(ids)
+    return named
+
+
 def format_summary(timeline: dict, media_doc: dict) -> dict:
     """Size, rate and length of the finished film, each with its reason."""
     rate = parse_rate(timeline["rate"])
     width, height = timeline["size"]
     entries = media_index(media_doc)
-    clips = [i for i in main_track(timeline)["items"] if i["type"] == "clip" and i.get("media") in entries]
-    small = 0
-    for item in clips:
-        w, h = upright_size(entries[item["media"]])
-        small += bool(w and h) and min(width / w, height / h) > 1.01
+    clips = [i for track in visible_tracks(timeline, "video") for i in track.get("items", [])
+             if (entries.get(i.get("media") or "") or {}).get("kind") == "video"]
+    grown = enlarged_clips(timeline, media_doc)
     reasons = timeline.get("reasons") or {}
     out = {
         "size": f"{width} × {height}", "size_reason": reasons.get("size", "set when the cut was first built"),
@@ -226,8 +287,10 @@ def format_summary(timeline: dict, media_doc: dict) -> dict:
         "length": clock_text(frames_to_seconds(timeline_length_frames(timeline), rate)),
         "length_reason": reasons.get("length", "not written down yet"),
     }
-    if small:
-        out["enlarged"] = f"{small} of {len(clips)} clips are smaller than the film and are enlarged"
+    if grown:
+        how = ", ".join(f"{len(ids)} by {factor}" for factor, ids in grown.items())
+        out["enlarged"] = f"{sum(map(len, grown.values()))} of {len(clips)} clips are smaller than the film and are enlarged: {how}"
+        out["enlarged_clips"] = grown
     return out
 
 
@@ -274,7 +337,7 @@ def delivery(clips: Iterable[tuple[float, dict]], size: tuple[int, int], rate: F
     if depth == 10 and codec == "h264":
         notes.append("the film is HEVC, because few players show 10-bit H.264")
         codec = "hevc"
-    encoder, depth_made = decode.film_encoder(codec, depth)
+    encoder, depth_made = decode.film_encoder(codec, depth, tuple(size))
     if depth_made != depth:
         notes.append("this computer has no 10-bit encoder, so the film is 8-bit")
         depth, transfer = 8, "bt709"

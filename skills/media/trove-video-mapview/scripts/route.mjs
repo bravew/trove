@@ -8,12 +8,16 @@ import {
   resolveFormat,
 } from './lib/env.mjs';
 import {
+  EARTH_RADIUS_KM,
   buildFlightArc,
   buildSmoothCorridor,
   computeBounds,
   decodeEncodedPolyline,
   easeStationLoops,
+  enclosingCap,
+  globePinRangeM,
   haversineKm,
+  pinRangeM,
   recommendedCameraRangeM,
   recommendedFullRouteRangeM,
   resamplePath,
@@ -36,6 +40,32 @@ const MODE_COLORS = {
   train: '#06B6D4',
   plane: '#F43F5E',
 };
+
+/**
+ * A stop's logo is drawn instead of its marker, so a missing or wrong file stops the build here:
+ * a map that quietly shows a plain pin would not be the map that was approved.
+ */
+function readLogo(stop, iconDir) {
+  const name = String(stop.logo);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/.test(name)) {
+    throw new Error(`stop "${stop.id}": "logo" is the name of a PNG in city-icons/, without its folder or ending.`);
+  }
+  const file = path.join(iconDir, `${name}.png`);
+  if (!fs.existsSync(file)) throw new Error(`stop "${stop.id}": the logo city-icons/${name}.png is missing.`);
+  const head = Buffer.alloc(24);
+  const handle = fs.openSync(file, 'r');
+  try {
+    fs.readSync(handle, head, 0, 24, 0);
+  } finally {
+    fs.closeSync(handle);
+  }
+  if (head.toString('latin1', 0, 8) !== '\x89PNG\r\n\x1a\n' || head.toString('latin1', 12, 16) !== 'IHDR') {
+    throw new Error(`stop "${stop.id}": city-icons/${name}.png is not a PNG picture.`);
+  }
+  const size = [head.readUInt32BE(16), head.readUInt32BE(20)];
+  if (!size[0] || !size[1]) throw new Error(`stop "${stop.id}": city-icons/${name}.png is empty.`);
+  return { logo: name, logoSize: size, logoGround: stop.logoGround === 'dark' ? 'dark' : 'light' };
+}
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 8000) {
   const controller = new AbortController();
@@ -240,6 +270,11 @@ function normalizeTripInput(trip) {
     };
   }
 
+  // Stops without legs are a pin scene: the places, and nothing that travels between them.
+  if (Array.isArray(trip.stops) && trip.stops.length > 0 && (trip.legs === undefined || (Array.isArray(trip.legs) && trip.legs.length === 0))) {
+    return { stops: trip.stops, legs: [] };
+  }
+
   if (trip.origin && trip.destination) {
     const originStop =
       typeof trip.origin === 'string'
@@ -270,7 +305,7 @@ function normalizeTripInput(trip) {
   }
 
   throw new Error(
-    'trip.json must contain either "stops" + "legs" or shorthand "origin" + "destination".'
+    'trip.json must contain "stops" + "legs", "stops" alone for a pin scene, or shorthand "origin" + "destination".'
   );
 }
 
@@ -376,6 +411,41 @@ function defaultLegDurationSec(distanceKm, mode) {
   return Math.min(7.5, Math.max(4.5, 3.8 + distanceKm / 150));
 }
 
+const PIN_FIRST_SEC = 0.35;
+const PIN_STEP_SEC = 0.7;
+const PIN_POP_SEC = 0.55;
+const PIN_HOLD_SEC = 1.8;
+
+/** When each pin drops, and how long the scene lasts. A short scene drops its pins faster and still leaves time to read. */
+function pinTiming(count, wantedSec) {
+  const wanted = Number(wantedSec);
+  const natural = PIN_FIRST_SEC + (count - 1) * PIN_STEP_SEC + PIN_POP_SEC + PIN_HOLD_SEC;
+  const duration = Number.isFinite(wanted) && wanted > 0 ? wanted : Math.max(3.5, natural);
+  const room = Math.max(0, duration - PIN_FIRST_SEC - PIN_POP_SEC - Math.min(PIN_HOLD_SEC, duration * 0.35));
+  const step = count > 1 ? Math.min(PIN_STEP_SEC, room / (count - 1)) : 0;
+  return {
+    duration: Number(duration.toFixed(3)),
+    appearAt: Array.from({ length: count }, (_, i) => Number((PIN_FIRST_SEC + i * step).toFixed(3))),
+  };
+}
+
+/** Where the camera looks in a pin scene. */
+const KM_PER_DEGREE = (Math.PI * EARTH_RADIUS_KM) / 180;
+
+function pinCamera(trip, stops, bounds, { aspect, cliView, globeThresholdKm }) {
+  const asked = [cliView, trip.view].map((v) => String(v || 'auto').toLowerCase()).find((v) => v !== 'auto');
+  const cap = enclosingCap(stops);
+  // resolveLegView checks the word and applies the same distance rule as a trip.
+  const view = resolveLegView({ distanceKm: 2 * cap.radiusDeg * KM_PER_DEGREE, cliView: asked, globeThresholdKm });
+  const globe = view === 'globe';
+  if (globe && cap.radiusDeg > 75) {
+    console.warn('[travelmap] These places are on opposite sides of the globe: one view cannot show every pin. Use two pin scenes.');
+  }
+  const natural = globe ? globePinRangeM(cap.radiusDeg, aspect) : pinRangeM(bounds, aspect);
+  const rangeM = Number(trip.pinRangeM) > 0 ? Number(trip.pinRangeM) : natural;
+  return { center: globe ? cap.center : bounds.center, rangeM, view, tilt: globe ? 10 : 26 };
+}
+
 /**
  * Resolve trip.json into deterministic route.json (and scaffold index.html if needed).
  */
@@ -458,6 +528,7 @@ export async function buildRoute({
       offline,
       preferAirport: planeStopIds.has(rawStop.id),
     });
+    if (stop.logo) Object.assign(stop, readLogo(stop, path.join(path.resolve(outDir), 'city-icons')));
     resolvedStops.push(stop);
     stopMap.set(stop.id, stop);
   }
@@ -553,8 +624,16 @@ export async function buildRoute({
 
   const segments = [];
   let cursor = 0;
+  const isPins = resolvedLegs.length === 0;
 
-  if (introDurationSec > 0) {
+  if (isPins) {
+    const timing = pinTiming(resolvedStops.length, trip.durationSec);
+    resolvedStops.forEach((stop, i) => {
+      stop.appearAt = timing.appearAt[i];
+    });
+    segments.push({ id: 'pins', type: 'pins', legIndex: -1, start: 0, end: timing.duration, duration: timing.duration });
+    cursor = timing.duration;
+  } else if (introDurationSec > 0) {
     segments.push({
       id: 'intro',
       type: 'intro',
@@ -600,7 +679,7 @@ export async function buildRoute({
     }
   }
 
-  if (outroDurationSec > 0) {
+  if (!isPins && outroDurationSec > 0) {
     const outStart = Number(cursor.toFixed(3));
     const outEnd = Number((cursor + outroDurationSec).toFixed(3));
     segments.push({
@@ -614,13 +693,20 @@ export async function buildRoute({
     cursor = outEnd;
   }
 
-  const allPoints = resolvedLegs.flatMap((l) => l.points);
+  const allPoints = isPins ? resolvedStops : resolvedLegs.flatMap((l) => l.points);
   const totalBounds = computeBounds(allPoints);
-  const fullRouteRangeM = recommendedFullRouteRangeM(totalBounds, cumulativeDistanceKm);
+  const pins = isPins
+    ? pinCamera(trip, resolvedStops, totalBounds, { aspect: format.viewportWidth / format.viewportHeight, cliView, globeThresholdKm })
+    : null;
+  const fullRouteRangeM = pins ? pins.rangeM : recommendedFullRouteRangeM(totalBounds, cumulativeDistanceKm);
+  const names = resolvedStops.map((stop) => stop.name).filter(Boolean);
+  const plainTitle = pins
+    ? names.slice(0, 3).join(' · ')
+    : `${resolvedStops[0].name} ${hudStrings.arrow} ${resolvedStops[resolvedStops.length - 1].name}`;
 
   const routeOutput = {
     version: '1.0.0',
-    title: trip.title || `${resolvedStops[0].name} ${hudStrings.arrow} ${resolvedStops[resolvedStops.length - 1].name}`,
+    title: trip.title || plainTitle,
     subtitle: trip.subtitle || '',
     aspect: format.aspect,
     resolution: format.resolution,
@@ -654,6 +740,7 @@ export async function buildRoute({
     fullRouteRangeM,
     hudStrings,
     bounds: totalBounds,
+    ...(pins ? { pins } : {}),
     stops: resolvedStops,
     legs: resolvedLegs,
     segments,
@@ -672,7 +759,9 @@ export async function buildRoute({
 
   if (!quiet) {
     console.log(
-      `[route] Wrote ${routeJsonPath} (${resolvedLegs.length} leg(s), ${routeOutput.totalDistanceKm} km, ${routeOutput.duration}s)`
+      pins
+        ? `[route] Wrote ${routeJsonPath} (pin scene, ${resolvedStops.length} stop(s), ${pins.view}, ${routeOutput.duration}s)`
+        : `[route] Wrote ${routeJsonPath} (${resolvedLegs.length} leg(s), ${routeOutput.totalDistanceKm} km, ${routeOutput.duration}s)`
     );
     for (const leg of resolvedLegs) {
       console.log(

@@ -678,6 +678,9 @@ def _apply(job: Job, job_doc: dict, media_doc: dict, args) -> dict:
     }
     if size and size[0] > size[1]:
         draft["size"] = [size[0] // 2 * 2, size[1] // 2 * 2]
+        chosen = ((previous or {}).get("features") or {}).get("resolution")
+        if chosen:  # with 'storyboard size'; a new game cut keeps the camera's size
+            draft["resolution"] = chosen
     timeline = from_draft(draft, media_doc, places, previous)
     # Where each removed stretch was, so that 'storyboard restore' puts it back there.
     ids = [item["id"] for item in main_track(timeline)["items"]]

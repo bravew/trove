@@ -140,7 +140,7 @@ def _render(source: Path, entry: dict, recipe: dict, out: Path) -> tuple[tuple[i
     size = (size[1], size[0]) if turn % 180 else size
     size = (size[0] // 2 * 2, size[1] // 2 * 2)
     codec = "hevc" if info.get("codec") == "hevc" or (hdr.get("bit_depth") or 8) > 8 else "h264"
-    encoder, depth = decode.film_encoder(codec, 10 if (hdr.get("bit_depth") or 8) > 8 else 8)
+    encoder, depth = decode.film_encoder(codec, 10 if (hdr.get("bit_depth") or 8) > 8 else 8, size)
     space = Space(depth)
     start = parse_fraction(recipe["in"])
     speed = parse_fraction(recipe.get("speed") or "1/1")

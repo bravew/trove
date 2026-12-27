@@ -25,7 +25,7 @@ dissolves. A plain photo that already has the shape of the frame stays a photo.
 
 Titles are baked too for `resolve`, `otio`, `premiere` and `xml`, because no
 editor shows a title from another program. A title over the picture is a
-transparent ProRes 4444 clip with its fades; a card is an ordinary clip. To
+transparent ProRes 4444 clip with its whole animation; a card is an ordinary clip. To
 change the words, change the storyboard and export again, or put the editor's
 own title in its place.
 
@@ -37,10 +37,8 @@ itself, and the export allows for that.
 
 Use `preview` for changes. It caches segments and limits the long side to
 1280 pixels. `export --to mp4` goes back to the originals. The film
-has the shape that most of the cut has, at the highest resolution of that shape
-anywhere in the user's own footage, including clips left out of the cut.
-Downloaded clips and maps do not count. `size` in the draft overrides it. The
-file uses the dominant H.264 or HEVC codec, and 10-bit when needed and
+has the shape that most of the cut has. See "4K and enlarging" below for its
+size. The file uses the dominant H.264 or HEVC codec, and 10-bit when needed and
 supported. Unknown codecs and 10-bit H.264 use HEVC. The encoder
 aims above the source bitrate per pixel when that rate is known. Actual
 bitrate varies. This is a new encode, not stream copy. Check the loss report
@@ -56,7 +54,48 @@ result with `storyboard build --uneven-rates nearest` if speed, precision or
 artifacts matter. Resolve and Premiere conform the linked originals themselves.
 They receive standard dissolves rather than styled transitions or a loop.
 
+## 4K and enlarging
+
+A new cut is 4K when its footage is at least 1920 pixels on the long side: a
+long side of 3840 in the footage's own shape, so 16:9 gives 3840 × 2160 and 4:3
+gives 3840 × 2880. Footage larger than that is not reduced. The footage is the
+largest of that shape among the user's own clips, including clips left out of
+the cut. Downloaded clips and maps do not count. A cut of photos alone is as
+large as its photos stay sharp.
+
+Enlarging adds no detail to the footage. What gets better is everything drawn
+for the film: photos, galleries, titles and maps. A 4K file is about four times
+as large, and takes longer to make.
+
+| To | Do this |
+|---|---|
+| Keep the size of the footage | `"resolution": "source"` in the draft |
+| Set an exact size | `"size": [1920, 1080]` in the draft. It wins over an earlier choice whenever that draft is built |
+| Change a film that exists | `storyboard size 4k` or `storyboard size source`, which makes a new revision |
+| Sharpen enlarged footage more or less | `storyboard size --sharpen 0.2`; the default is 0.4, and 0 turns it off |
+
+Only footage that is smaller than the film is touched. It is scaled with Lanczos
+and then sharpened with ffmpeg's `cas` filter. Sharpening also brings out noise,
+so compare a still of a dark shot before keeping a high value. An ffmpeg without
+`cas` scales without it, and the preview and export say so. A preview made of
+small proxies is not sharpened; `preview --full` is. A film made before this
+existed keeps its size and its picture until `storyboard size` is run.
+
+The build, the storyboard and `check` list the enlarged clips and how much each
+one grows. Maps and photo clips that were drawn for another size are named, with
+the command that draws them again.
+
+The encoder is tested at the film's own size first, and software takes over when
+the hardware refuses it. The export stops before it starts when the disk cannot
+hold it: the pieces, the joined film and its copies with sound exist side by
+side until it is finished.
+
 ## DaVinci Resolve and Premiere
+
+Both get the original clips at their own size. The loss report names the clips
+that are smaller than the timeline. When the editor shows one with black around
+it, use **Set to Frame Size** in Premiere, or **Scale entire image to fit** in
+the image scaling settings of Resolve.
 
 Use `resolve` for Resolve 21 and `premiere` for Premiere. In Resolve choose
 **File > Import > Timeline** and pick the `.otio` file. The `.otio` file has no
@@ -104,7 +143,7 @@ reject drafts written by other tools. The package works with every build:
 - `captions.srt` comes from the transcripts, `titles.srt` from the titles.
 - `guide.mp4` shows the finished cut to compare with.
 
-Dissolves, title styles and lowering the music under speech are done by hand
+Dissolves, title styles, animated labels and lowering the music under speech are done by hand
 in CapCut.
 
 No draft is written, whatever the installed version, until a person has
@@ -143,6 +182,7 @@ decides.
   it. Render one effect shot with the `Shot` composition and place it back as
   b-roll; the project's README has the commands.
 - Title letters come from the browser's fonts, so wrapping can differ slightly
-  from the preview.
+  from the preview. Animated labels become plain titles there; `loss-report`
+  names them.
 - Styled joins become plain dissolves. The project plays once, without the
   loop seam. Use the MP4 export for a display that needs those effects.

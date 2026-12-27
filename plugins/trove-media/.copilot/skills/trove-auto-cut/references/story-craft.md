@@ -102,12 +102,40 @@ and the night they did not plan becomes the best one." Then:
 
 ## Titles, voices and effects
 
-| Title style | Use |
+Titles are animated labels. A new film starts with `ribbon`; a title that stands
+alone becomes a `chapter` over a dark, soft view of the shot beside it.
+
+| Style | Use |
 |---|---|
-| `plain` | A sentence low on the picture, or a card of its own |
-| `label` | Place and time at the top left |
-| `big` | Centred, for a jump in time over an empty view |
-| `poster` | Very large and low, for a punchline under faces |
+| `ribbon` | A band from the edge: places and days, the usual choice |
+| `stamp` | Ink on paper, a little turned: arrivals, travel, food |
+| `ticket` | A stub and a paper card: stations, shows, museums, markets |
+| `lower-third` | A bar and two quiet lines: people, documentary, photo films |
+| `chapter` | Large and centred with a rule: a new day or part |
+| `plain`, `label`, `big`, `poster` | Still words: a sentence low down, a small corner tag, a jump in time, a punchline under faces |
+
+Each label takes its colour from the footage under it, stands in the calmest
+corner, keeps 5% from every edge and brings a ground of its own when its words
+could not be read. The storyboard records what was measured, so every export
+shows the same label. Choose on the film's own pictures, never from the names:
+
+```sh
+... labels --stills --job JOB                   # one sheet: every style, coming in and at rest
+... labels --style stamp --job JOB              # for every title without a style of its own
+... labels --accent "#c42c1e" --motion fade --job JOB
+... shot t004 --style ticket --position top-right --job JOB   # one title; --style film undoes it
+```
+
+- Motions are `slide`, `rise`, `wipe`, `pop` and `fade`; places are the four
+  corners, the four sides and `center`. Give them only when the user wants
+  something else than the style's own motion and the measured place.
+- One style for the whole film, and at most one other for a reason, such as
+  `chapter` for new days. Ten styles in a film look like a sampler.
+- In a draft, `"labels": "stamp"` or `{"style", "motion", "position", "accent"}`
+  at the top sets the film's, and the same keys on a title set its own. In
+  `storyboard.md` they are words in the last column, `Style`.
+- A cut made before labels keeps its plain titles until `labels --style` is run.
+- Without Node.js and Chrome a simpler label fades and slides. The notes say so.
 
 `" // "` separates the main line from a smaller second line. Check that no
 title covers a face or repeats what is heard. A title must be true: use "Coffee
@@ -252,7 +280,7 @@ seconds or `H:MM:SS.mmm`. The script snaps them to frames.
 - `place` takes a pin id or a name. Without it, the scene uses the pin that
   most of its footage belongs to.
 - `assumptions` lists every question that was not asked.
-- `gain`, `mute`, `sound` and a title's `style` are described above.
+- `gain`, `mute`, `sound`, `labels` and a title's `style` are described above.
 - List every range you rejected. The user can restore it by its ID.
 - A new draft for an existing job must keep locked shots under the same id.
   Prefer editing the storyboard, because a draft replaces the whole order.

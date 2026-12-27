@@ -22,8 +22,12 @@ from .common import (
     round_frames,
     snap_to_frame,
 )
+from . import labels
+from .collage import layout_for
 from .formats import upright_size
-from .timeline import COLLAGE_LAYOUTS, GAIN_DB, MAX_PANELS, PHOTO_MOVES, PHOTO_TREATMENTS, TITLE_STYLES, all_ids, main_track, media_index, new_id
+from .timeline import (
+    GAIN_DB, GROUPS, MAX_PANELS, PHOTO_MOVES, PHOTO_TREATMENTS, TITLE_STYLES, all_ids, group_layouts, main_track, media_index, new_id, shown_media,
+)
 from .transitions import STYLES
 
 PREFIX = {"clip": "s", "photo": "p", "broll": "b", "map": "x", "title": "t"}
@@ -114,16 +118,36 @@ def fit_source(item: dict, entry: Optional[dict], rate: Fraction) -> None:
         item["frames"] = floor_frames(duration - start, rate)
 
 
-def _collage_layout(shown: list[dict]) -> str:
-    """The layout that suits the photos' shapes, when none is named."""
-    wide = sum(width > height for width, height in map(upright_size, shown))
-    if len(shown) == 2:
-        return "cards"
-    if wide == len(shown):
-        return "wall"
-    if wide:  # mixed shapes: show each one whole
-        return "magazine" if len(shown) - wide == 1 else "strip"
-    return "columns" if len(shown) <= 4 else "strip"
+def show_photos(item: dict, shown: list[dict], treatment: str, layout: Optional[str] = None) -> None:
+    """Make a photo item show these photos, in viewing order, as one collage or gallery."""
+    if any(photo["kind"] != "photo" for photo in shown):
+        raise ValueError(f"a {treatment} holds photos only")
+    if len(shown) < 2:
+        raise ValueError(f"a {treatment} needs 'panels': the photos beside the first one")
+    if len(shown) > MAX_PANELS[treatment] + 1:
+        more = "; make several" if treatment == "gallery" else f"; a gallery holds up to {MAX_PANELS['gallery'] + 1}"
+        raise ValueError(f"a {treatment} holds up to {MAX_PANELS[treatment] + 1} photos, not {len(shown)}{more}")
+    if treatment == "gallery" and len({photo["id"] for photo in shown}) < len(shown):
+        raise ValueError("a photo is in the gallery twice")
+    if layout and layout not in group_layouts(treatment):
+        raise ValueError(f"a {treatment} is {' or '.join(group_layouts(treatment))}")
+    item.pop("solo", None)
+    item["treatment"], item["media"], item["panels"] = treatment, shown[0]["id"], [photo["id"] for photo in shown[1:]]
+    # A gallery without a scene follows the film's theme, also when that changes later.
+    layout = layout or (layout_for([upright_size(photo) for photo in shown]) if treatment == "collage" else None)
+    if layout:
+        item["layout"] = layout
+    else:
+        item.pop("layout", None)
+
+
+def _usual_gallery(spec: dict, count: int, timeline: dict) -> Fraction:
+    """How long a gallery stays on screen when nobody says."""
+    from . import themes
+    from .photoclip import usual_length
+
+    settings = themes.resolve((timeline.get("features") or {}).get("gallery"))
+    return Fraction(str(usual_length(spec.get("layout") or "gallery", count, settings["motion"]["pace"])))
 
 
 def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> dict:
@@ -148,6 +172,8 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         spec = {**spec, "in": str(float(parse_fraction(made["use"][0])))}
         length = parse_fraction(made["use"][1]) - parse_fraction(made["use"][0])
     if kind in ("photo", "title"):
+        if length is None and spec.get("treatment") == "gallery" and spec.get("layout") in (None, "", *group_layouts("gallery")):
+            length = _usual_gallery(spec, 1 + len(spec.get("panels") or []), timeline)
         item["frames"] = round_frames(length if length is not None else DEFAULT_STILL_S, rate)
     else:
         start = snap_to_frame(typed_seconds(spec.get("in") or "0", rate), source_rate(entry, rate))
@@ -164,8 +190,12 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["text"] = " ".join(str(spec.get("text") or text).split())
         if not item["text"]:
             raise ValueError("a title needs text")
-        if spec.get("style") not in (None, "", "plain"):
-            item["style"] = title_style(spec["style"])
+        wanted = {key: spec[key] for key in labels.KEYS if spec.get(key) not in (None, "")}
+        if wanted.get("style"):
+            title_style(wanted["style"])
+        if wanted.get("style") == "plain" and not (timeline.get("features") or {}).get("labels"):
+            wanted.pop("style")  # what a title is anyway
+        labels.give(timeline, item, wanted, card=not spec.get("over"))
     elif text:
         item["why"] = text
     if spec.get("notes"):
@@ -175,18 +205,12 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["move"] = spec.get("move", "none")
         if item["treatment"] not in PHOTO_TREATMENTS or item["move"] not in PHOTO_MOVES:
             raise ValueError(f"unknown photo treatment or move: {item['treatment']}, {item['move']}")
+        if spec.get("solo"):
+            item["solo"] = True
         if spec.get("focus") is not None:
             item["focus"] = list(spec["focus"])
-        if item["treatment"] == "collage":
-            if not spec.get("panels"):
-                raise ValueError("a collage needs 'panels': the photos beside the first one")
-            item["panels"] = [find_media(media_doc, name)["id"] for name in spec["panels"]]
-            shown = [entry, *(find_media(media_doc, media_id) for media_id in item["panels"])]
-            if any(panel["kind"] != "photo" for panel in shown):
-                raise ValueError("a collage holds photos only")
-            item["layout"] = spec.get("layout") or _collage_layout(shown)
-            if item["layout"] not in COLLAGE_LAYOUTS or len(item["panels"]) > MAX_PANELS:
-                raise ValueError(f"a collage is {' or '.join(COLLAGE_LAYOUTS)} with up to {MAX_PANELS + 1} photos")
+        if item["treatment"] in GROUPS:
+            show_photos(item, [entry, *(find_media(media_doc, name) for name in spec.get("panels") or [])], item["treatment"], spec.get("layout"))
     if entry is not None and entry.get("has_audio") and not spec.get("over"):
         if spec.get("gain") not in (None, "", 0):
             item["gain"] = shot_gain(spec["gain"])
@@ -201,7 +225,8 @@ def make_item(spec: dict, media_doc: dict, timeline: dict, used: set[str]) -> di
         item["transition"] = transition
     # Web b-roll and maps wait for the user's yes.  Their own footage does not.
     # Web b-roll stays proposed wherever it is placed, until the user keeps it.
-    from_web = entry is not None and (entry.get("broll") or {}).get("source") in ("pexels", "pixabay", "commons", "youtube")
+    from_web = any((find_media(media_doc, media_id).get("broll") or {}).get("source") in ("pexels", "pixabay", "commons", "youtube")
+                   for media_id in shown_media(item))
     item["status"] = spec.get("status") or ("proposed" if kind in ("broll", "map") or from_web else "approved")
     if spec.get("locked"):
         item["locked"] = True

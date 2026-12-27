@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import subprocess
 import sys
 from fractions import Fraction
@@ -15,9 +16,12 @@ from typing import Optional
 
 import numpy as np
 
-from . import decode, mixplan, soundtrack, speech
+from . import decode, labels, mixplan, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .formats import Delivery, Space, film_format, format_summary, rate_report
+from .grouping import plain_runs
+from .labelfilm import label_notes, prune_labels
+from .photoclip import gallery_notes, prune_galleries
 from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, title_font, without_texts
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
@@ -202,10 +206,12 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool,
                 space: Space = Space(), film: bool = False) -> Canvas:
+    timeline = labels.dress(timeline)
     canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
-                    beneath=snapshot_backgrounds(timeline), seen=reach(timeline), space=space, film=film,
+                    beneath=snapshot_backgrounds(timeline), grounds=labels.card_grounds(timeline), seen=reach(timeline), space=space, film=film,
                     uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"),
-                    title_font=title_font(job, timeline.get("features") or {}))
+                    title_font=title_font(job, timeline.get("features") or {}),
+                    features=timeline.get("features") or {}, design=tuple(timeline["size"]))
     from .color import attach_grade
 
     attach_grade(canvas, timeline)
@@ -368,11 +374,17 @@ def run_preview_command(args) -> dict:
     result = render(canvas, drawn, first, last, out, cache, loudness=False)
     if not args.scene:
         _prune(job, cache, result["files"])
+        prune_galleries(canvas)
+        prune_labels(canvas)
     segments = without_texts(result["segments"])
     findings, sheets = check_joins(canvas, out, segments, first, result["sound"], "scenejoins" if args.scene else "joins")
     spoken, checked = speech_findings(canvas, timeline, first, last)
     findings += spoken + flagged_ranges(canvas, segments)
-    notes = canvas.notes + held_frames(canvas, segments)
+    notes = canvas.notes + held_frames(canvas, segments) + gallery_notes(canvas.items.values(), rate) + label_notes(canvas.items.values())
+    plain = [[item["id"] for item in run] for run in plain_runs(timeline) if any(first <= item["at"] < last for item in run)]
+    if plain:
+        notes.append("photos shown one after another, without a gallery: " + "; ".join(", ".join(run) for run in plain) + ". Put them "
+                     "in one row (a.jpg + b.jpg), or keep them alone with \"solo\": true in the draft")
     proposed = [i["id"] for i in canvas.items.values() if i.get("status") == "proposed"]
     if proposed:
         notes.append(f"shown but not approved yet: {', '.join(proposed)}")
@@ -381,12 +393,26 @@ def run_preview_command(args) -> dict:
         "film": format_summary(timeline, media),
         "frames": result["frames"], "seconds": round(float(frames_to_seconds(last - first, rate)), 3), "size": list(size),
         "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
-        "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
+        "plain_photos": plain, "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
         "rates": rate_report(timeline, media),
         "music_off": mixplan.report(canvas, timeline, first, last),
     }
     write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
     return report
+
+
+def check_room(folder: Path, cache: Path, megabits: float, seconds: float) -> None:
+    """Stop before a long render that the disk cannot hold.
+
+    The segments, the joined picture and its copies with sound and with the
+    final loudness exist side by side until the film is finished.
+    """
+    there = sum(path.stat().st_size for path in cache.glob("*.mp4")) if cache.is_dir() else 0
+    need = 4 * megabits * 1e6 / 8 * seconds - there
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise RoughCutError(f"the export needs up to {need / 1e9:.1f} GB in the job folder while it works, and {free / 1e9:.1f} GB are free. "
+                            "Free some space, or make the film smaller with 'storyboard size source'. Nothing was rendered.")
 
 
 def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
@@ -396,10 +422,14 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     canvas, film = film_canvas(job, timeline, media, size)
     last = timeline_length_frames(timeline)
     cache = job.directory / "cache" / "export"
+    check_room(job.directory, cache, film.megabits, float(frames_to_seconds(last, canvas.rate)))
     out = out_dir / "roughcut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
     lost = [{"kind": "note", "detail": note} for note in
-            [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"])]]
+            [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"]),
+             *gallery_notes(canvas.items.values(), canvas.rate), *label_notes(canvas.items.values())]]
+    prune_galleries(canvas)
+    prune_labels(canvas)
     report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
               "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s",
                         loudness_note(result.get("loudness"))]}

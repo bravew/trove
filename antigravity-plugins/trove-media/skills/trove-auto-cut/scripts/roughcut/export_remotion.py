@@ -23,9 +23,11 @@ from PIL import Image, ImageOps
 
 from . import decode, soundtrack
 from .common import Job, RoughCutError, ensure_within, frac_str, frames_to_seconds, parse_fraction, parse_rate, read_json, utc_now, write_json
+from .labels import styled_titles
+from .photoclip import gallery_notes, gallery_turn
 from .picture import WORKERS, Canvas, Segment, flatten, held_frames, load_photo, reach, render_segment, snapshot_backgrounds
 from .preview import FULL_LONG_SIDE, make_canvas, mix_sound, output_size
-from .timeline import items_by_id, main_track, timeline_length_frames, visible_tracks
+from .timeline import GROUPS, items_by_id, main_track, timeline_length_frames, visible_tracks
 
 SKILL = Path(__file__).resolve().parents[2]
 TEMPLATE = SKILL / "assets" / "remotion"
@@ -76,7 +78,7 @@ def sound_signature(timeline: dict) -> list:
 
 def snapshot_signature(timeline: dict, item: dict, under: Optional[tuple[str, int]]) -> list:
     """The same list as ``snapshotSignature`` in timeline.ts."""
-    seen = reach(timeline)
+    seen, features = reach(timeline), timeline.get("features") or {}
     part = None
     if under:
         other, frame = items_by_id(timeline)[under[0]], under[1]
@@ -85,7 +87,9 @@ def snapshot_signature(timeline: dict, item: dict, under: Optional[tuple[str, in
                 list(seen.get(other["id"], (0, 0)))]
     return [item.get("media"), item["frames"], item.get("move"), item.get("focus"),
             list(seen.get(item["id"], (0, 0))), part,
-            *([item.get("panels"), item.get("layout")] if item.get("treatment") == "collage" else [])]
+            *([item.get("panels"), item.get("layout")] if item.get("treatment") in GROUPS else []),
+            *([features.get("gallery"), features.get("title_font"), gallery_turn(items_by_id(timeline).values(), item)]
+              if item.get("treatment") == "gallery" else [])]
 
 
 # ── media ────────────────────────────────────────────────────────────────────
@@ -170,7 +174,7 @@ def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path) -> dict:
     def one(item: dict) -> tuple[str, str, dict]:
         if item["type"] != "photo":
             return "videos", item["id"], _video_copy(canvas, timeline, item, folder)
-        if item.get("treatment") in ("snapshot", "collage"):
+        if item.get("treatment") in ("snapshot", *GROUPS):
             return "baked", item["id"], _baked(canvas, timeline, item, folder)
         return "photos", item["id"], _photo_copy(canvas, item, folder)
 
@@ -246,9 +250,10 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
             lost.append({"kind": "transition_style", "item": i["id"], "style": style,
                          "detail": f"the {style} transition on {i['id']} is drawn as a plain cross fade; "
                                    "use the MP4 export to keep it"})
-    looks = [i["id"] for i in items if i["type"] == "title" and i.get("style", "plain") != "plain"]
+    looks = [i["id"] for i in styled_titles(timeline)]
     if looks:
-        lost.append({"kind": "title_style", "detail": f"these titles are drawn plain, without their style: {', '.join(looks)}"})
+        lost.append({"kind": "title_style", "detail": f"these titles are drawn plain, without their style and motion: {', '.join(looks)}; "
+                                                      "use the MP4 export to keep them"})
     loop = (timeline.get("features") or {}).get("loop")
     if loop:
         lost.append({"kind": "loop", "frames": loop.get("frames"), "style": loop.get("style"),
@@ -256,8 +261,8 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
                                "use the MP4 export to keep the loop"})
     lost += [
         {"kind": "photo_baked", "item": i["id"],
-         "detail": "the snapshot or collage is a video clip; a change to it or to the shot behind it needs a refresh"}
-        for i in items if i["type"] == "photo" and i.get("treatment") in ("snapshot", "collage")
+         "detail": "the snapshot, collage or gallery is a video clip; a change to it or to the shot behind it needs a refresh"}
+        for i in items if i["type"] == "photo" and i.get("treatment") in ("snapshot", *GROUPS)
     ]
     if timeline.get("color_hash"):
         lost.append({"kind": "colour", "detail": "the grade is burnt into the copies and photos; change it with "
@@ -273,7 +278,7 @@ def _loss_report(canvas: Canvas, timeline: dict) -> dict:
     ]
     if list(canvas.size) != list(timeline["size"]):
         lost.append({"kind": "resolution", "detail": "project media is scaled for editing; export the original-size MP4 separately"})
-    notes += canvas.notes + held_frames(canvas, flatten(timeline))
+    notes += canvas.notes + held_frames(canvas, flatten(timeline)) + gallery_notes(canvas.items.values(), canvas.rate)
     return {"target": "remotion", "revision": timeline.get("revision", 0), "lost": lost, "notes": notes}
 
 
@@ -290,9 +295,7 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     canvas.beneath = snapshot_backgrounds(timeline)
     items = [item for track in visible_tracks(timeline, "video") for item in track.get("items", []) if item.get("media")]
     for item in items:
-        entry = canvas.media[item["media"]]
-        if not canvas.job.media_path(entry["path"], canvas.job_doc).is_file():
-            raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
+        canvas.photos(item)  # stops on a missing file
 
     for subdir in ("public/media", "public/audio", "src/generated"):
         ensure_within(out_dir, out_dir / subdir)

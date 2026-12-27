@@ -396,6 +396,45 @@ export function recommendedCameraRangeM(distanceKm, view) {
   };
 }
 
+/** Height of the ground seen, as a share of the camera range, through the 35 degree lens every engine uses. */
+export const VIEW_HEIGHT_PER_RANGE = 2 * Math.tan((35 * DEG_TO_RAD) / 2);
+
+/**
+ * The smallest circle on the globe around some places: its middle, and its radius in degrees.
+ * The middle of the latitude and longitude ranges is far from this one when places are oceans apart.
+ */
+export function enclosingCap(points) {
+  const farthestFrom = (centre) => {
+    let far = { point: points[0], km: -1 };
+    for (const point of points) {
+      const km = haversineKm(centre, point);
+      if (km > far.km) far = { point, km };
+    }
+    return far;
+  };
+  // Step towards the farthest place by less each time (Badoiu and Clarkson's method).
+  let center = { lat: points[0].lat, lng: normalizeLng(points[0].lng) };
+  for (let i = 1; i <= 400; i += 1) center = slerpLatLng(center, farthestFrom(center).point, 1 / (i + 1));
+  return { center, radiusDeg: farthestFrom(center).km / EARTH_RADIUS_KM / DEG_TO_RAD };
+}
+
+/** Camera range that shows every pin with room for its name. One pin gets its town, not its street. */
+export function pinRangeM(bounds, aspect = 16 / 9) {
+  let dLng = Math.abs(bounds.maxLng - bounds.minLng);
+  if (dLng > 180) dLng = 360 - dLng;
+  const highKm = (bounds.maxLat - bounds.minLat) * 111.32;
+  const wideKm = dLng * 111.32 * Math.max(0.2, Math.cos(bounds.center.lat * DEG_TO_RAD));
+  const viewKm = Math.max(highKm / 0.5, wideKm / (0.58 * aspect));
+  return Math.round(clamp((viewKm * 1000) / VIEW_HEIGHT_PER_RANGE, 14000, 13800000));
+}
+
+/** The same for a globe, where the pins lie inside a circle seen from above its middle. */
+export function globePinRangeM(radiusDeg, aspect = 16 / 9) {
+  const acrossKm = 2 * EARTH_RADIUS_KM * Math.sin(Math.min(90, radiusDeg) * DEG_TO_RAD);
+  const viewKm = acrossKm / Math.min(0.62, 0.62 * aspect);
+  return Math.round(clamp((viewKm * 1000) / VIEW_HEIGHT_PER_RANGE, 14000, 34000000));
+}
+
 /**
  * Compute full-route outro camera range to frame all completed legs cleanly.
  */

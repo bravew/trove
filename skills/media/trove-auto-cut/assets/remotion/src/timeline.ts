@@ -26,7 +26,7 @@ export type Timeline = {
   size: [number, number];
   tracks: Track[];
   color_hash?: string;
-  features?: {loop?: Loop | null; uneven_rates?: string};
+  features?: {loop?: Loop | null; uneven_rates?: string; gallery?: unknown; title_font?: unknown};
 };
 export type Seen = [number, number];
 export type Segment = {
@@ -174,10 +174,17 @@ export const beneath = (timeline: Timeline, item: Item): {item: Item; frame: num
   return before ? {item: before, frame: item.at - 1} : null;
 };
 
+// Galleries without a scene of their own take the theme's scenes in turn, so an earlier one decides this one.
+const galleryTurn = (timeline: Timeline, item: Item): number =>
+  [...itemsById(timeline).values()].filter(
+    (other) =>
+      other.treatment === 'gallery' && !other.layout && (other.at < item.at || (other.at === item.at && other.id < item.id)),
+  ).length;
+
 // Everything in timeline.json that decides a baked snapshot clip.
 export const snapshotSignature = (timeline: Timeline, item: Item): unknown[] => {
   const seen = reach(timeline);
-  const under = beneath(timeline, item);
+  const under = item.treatment === 'snapshot' ? beneath(timeline, item) : null; // only a snapshot shows the shot behind it
   const u = under?.item;
   return [
     item.media ?? null,
@@ -199,6 +206,9 @@ export const snapshotSignature = (timeline: Timeline, item: Item): unknown[] => 
           seen.get(u.id) ?? [0, 0],
         ]
       : null,
-    ...(item.treatment === 'collage' ? [item.panels ?? null, item.layout ?? null] : []),
+    ...(item.treatment === 'collage' || item.treatment === 'gallery' ? [item.panels ?? null, item.layout ?? null] : []),
+    ...(item.treatment === 'gallery'
+      ? [timeline.features?.gallery ?? null, timeline.features?.title_font ?? null, galleryTurn(timeline, item)]
+      : []),
   ];
 };

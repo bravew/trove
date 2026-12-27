@@ -466,3 +466,13 @@ def test_the_portable_encoder_writes_the_same_kind_of_title(titled, tmp_path, mo
 def test_an_unchanged_title_is_not_drawn_again(titled, monkeypatch):
     monkeypatch.setattr(titles, "_write", lambda *a: pytest.fail("drawn again"))
     assert bake_titles(titled["job"], titled["timeline"], titled["media"]) == titled["swaps"]
+
+
+def test_the_loss_report_names_clips_smaller_than_the_timeline():
+    from roughcut.export_otio import loss_report
+
+    timeline = {"revision": 1, "tracks": [{"id": "V1", "kind": "video", "role": "main", "items": []}], "features": {}}
+    lost = loss_report(timeline, "premiere", enlarged={"2×": ["s001", "s002"], "1.5×": ["s003"]})["lost"]
+    assert [row["kind"] for row in lost] == ["clip_size"]
+    assert "s001, s002 by 2×; s003 by 1.5×" in lost[0]["detail"] and "Set to Frame Size" in lost[0]["detail"]
+    assert loss_report(timeline, "premiere", enlarged={})["lost"] == []

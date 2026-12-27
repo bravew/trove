@@ -9,6 +9,9 @@ const SKILL = "trove-auto-cut";
 // Skills whose scripts it runs. Every host installs them side by side.
 const SIBLINGS = ["trove-ffmpeg", "trove-cinetic-studio", "trove-broll-ingest", "trove-video-mapview"];
 
+// The suite renders real video and takes about ten minutes on one core.
+const LIMIT_MS = 1_800_000;
+
 describe("trove-auto-cut Python suite", () => {
   const has = (command: string, args: string[]) =>
     spawnSync(command, args, { encoding: "utf8" }).status === 0;
@@ -46,7 +49,7 @@ describe("trove-auto-cut Python suite", () => {
             cwd: install,
             encoding: "utf8",
             env: { ...process.env, UV_PROJECT_ENVIRONMENT: environment },
-            timeout: 600_000,
+            timeout: LIMIT_MS,
           },
         );
         expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -56,6 +59,6 @@ describe("trove-auto-cut Python suite", () => {
         fs.rmSync(environment, { recursive: true, force: true });
       }
     },
-    600_000,
+    LIMIT_MS,
   );
 });

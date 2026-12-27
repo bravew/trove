@@ -248,7 +248,7 @@ function buildSampleCheckpoints(route) {
   }
 
   for (const seg of route.segments || []) {
-    if (seg.type === 'transition') {
+    if (seg.type === 'transition' || seg.type === 'pins') {
       checkpoints.push({
         label: seg.id,
         t: (seg.start + seg.end) / 2,

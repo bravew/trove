@@ -559,3 +559,67 @@ def test_check_reads_every_optional_file(job, capsys):
     assert not result["ok"]
     for name in ("sync.json", "music.json", "color.json"):
         assert any(name in p for p in result["problems"]) and name not in result["checked"]
+
+
+# ── the size of the film ─────────────────────────────────────────────────────
+
+def test_a_first_build_is_4k_and_says_what_is_enlarged(job):
+    now = timeline(job)
+    assert now["size"] == [3840, 2160] and (now["features"]["resolution"], now["features"]["sharpen"]) == ("4k", 0.4)
+    text = job.storyboard_file.read_text()
+    assert "3840 × 2160 (4K, enlarged from your 1920 × 1080 footage)" in text and "4 of 4 clips are smaller than the film" in text
+
+
+def test_the_size_changes_as_a_new_revision_and_stays_when_built_again(job):
+    result = run(job, "size", "source")
+    assert result["revision"] == 2 and timeline(job)["size"] == [1920, 1080]
+    assert "enlarged" not in result["film"] and result["film"]["size_reason"] == "the highest resolution in your footage"
+    assert run(job, "build", "--from", str(job.directory / "draft.json"))["film"]["size"] == "1920 × 1080"
+    revision = timeline(job)["revision"]
+    assert run(job, "size", "source")["changes"] == ["none"] and timeline(job)["revision"] == revision
+    result = run(job, "size", "4k", "--sharpen", "0.2")
+    assert [len(ids) for ids in result["film"]["enlarged_clips"].values()] == [4] and timeline(job)["features"]["sharpen"] == 0.2
+    assert timeline(job)["reasons"]["size"].startswith("4K, enlarged from your 1920 × 1080")
+    run(job, "apply")
+    assert timeline(job)["size"] == [3840, 2160]
+    with pytest.raises(RoughCutError, match="4k or source"):
+        run(job, "size")
+    with pytest.raises(RoughCutError, match="between 0"):
+        run(job, "size", "--sharpen", "3")
+
+
+def test_an_older_timeline_keeps_its_size_until_the_user_asks(job):
+    old = timeline(job)
+    old["size"] = [1920, 1080]
+    for key in ("resolution", "sharpen"):
+        old["features"].pop(key)
+    text = storyboard.render(Job(job.directory), old, json.loads(job.media_file.read_text()), json.loads(job.places_file.read_text()))
+    for path in (job.timeline_file, storyboard._revision_file(job, 1, "timeline.json")):
+        path.write_text(json.dumps(old))
+    for path in (job.storyboard_file, storyboard._revision_file(job, 1, "storyboard.md")):
+        path.write_text(text)
+    run(job, "build", "--from", str(job.directory / "draft.json"))
+    assert timeline(job)["size"] == [1920, 1080] and not {"resolution", "sharpen"} & set(timeline(job)["features"])
+    run(job, "size", "4k")
+    assert timeline(job)["size"] == [3840, 2160] and timeline(job)["features"]["sharpen"] == 0.4
+
+
+def test_maps_and_photo_clips_drawn_for_another_size_are_named(job):
+    media = json.loads(job.media_file.read_text())
+    entries = {entry["id"]: entry for entry in media["files"]}
+    entries["m001"].update(origin="map", map={"style": "dark"})
+    entries["m002"].update(origin="map", map={"style": None})  # the plain relief is always 1080p
+    entries["m003"].update(photo_clip={"look": "stack"})
+    notes = storyboard.redraw_notes(timeline(job), media)
+    assert len(notes) == 2 and notes[0].startswith("s001: this map") and notes[1].startswith("s003: this photo clip")
+    small = {**timeline(job), "size": [1920, 1080]}
+    assert storyboard.redraw_notes(small, media) == []
+
+
+@pytest.mark.parametrize("features", [{"resolution": "8k"}, {"sharpen": 2}, {"sharpen": True}, {"sharpen": "high"}])
+def test_a_wrong_size_setting_is_refused(job, features):
+    from roughcut.timeline import validate_timeline_doc
+
+    doc = timeline(job)
+    doc["features"].update(features)
+    assert any(next(iter(features)) in error for error in validate_timeline_doc(doc))

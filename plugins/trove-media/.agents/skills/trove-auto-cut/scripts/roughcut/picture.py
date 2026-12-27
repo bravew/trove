@@ -24,14 +24,14 @@ from PIL import Image, ImageCms, ImageColor, ImageDraw, ImageFilter, ImageOps
 
 from . import color_math as cm
 from . import decode
-from .collage import COLLAGE_RENDERER, collage_frames
+from .collage import COLLAGE_RENDERER, collage_frames, gallery_frames
 from .color_probe import filter_value
 from .common import Job, RoughCutError, frames_to_seconds, parse_fraction
 from .fonts import TITLE_FONT_FILES, Face, bold_for, font_for, has_cjk, title_font_stamp
-from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion
+from .formats import HDR_TRANSFERS, TRANSFER_NAMES, Space, clip_rate, conversion, enlargement
 from .metadata import _register_heif
 from .sheets import picture_source, viewing_filters
-from .timeline import main_track, visible_tracks
+from .timeline import GROUPS, main_track, shown_media, visible_tracks
 from .transitions import blend
 
 RENDERER = 3  # raise it when the same input would give a different picture
@@ -560,6 +560,22 @@ def title_state(item: dict, frame: int, rate: Fraction) -> tuple[float, float]:
     return round(min(ease, go), 4), round(1 + 0.18 * (1 - ease), 4) if item["style"] in LANDS else 1.0
 
 
+def label_state(item: dict, frame: int, rate: Fraction):
+    """What a title shows on one of its frames: the number of a label's picture, or see ``title_state``."""
+    if item.get("look"):
+        from .labelfilm import picture_number
+
+        return picture_number(item, frame, rate)
+    return title_state(item, frame, rate)
+
+
+def label_picture(names: list[Path], number: Optional[int]) -> Optional[Image.Image]:
+    if number is None:
+        return None
+    with Image.open(names[number]) as picture:
+        return picture.convert("RGBA")
+
+
 def title_layer(art: Image.Image, opacity: float, zoom: float) -> Image.Image:
     """The drawn title at the opacity and size of one frame."""
     if zoom != 1:
@@ -576,15 +592,17 @@ def title_layer(art: Image.Image, opacity: float, zoom: float) -> Image.Image:
 def _with_texts(canvas: Canvas, segment: Segment, shown: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
     items = [canvas.items[text_id] for text_id in segment.texts]
     raised = any(item.get("style") == "subtitle" for item in items)
-    art = [draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised,
-                      fonts=canvas.title_font) for item in items]
+    art = [canvas.label(item) if item.get("look") else
+           draw_title(item["text"], canvas.size, over=True, style=item.get("style", "plain"), raised=raised, fonts=canvas.title_font)
+           for item in items]
     state, over = None, None
     for index, frame in enumerate(shown):
-        now = [title_state(item, segment.start + index - item["at"], canvas.rate) for item in items]
+        now = [label_state(item, segment.start + index - item["at"], canvas.rate) for item in items]
         if now != state:
             layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-            for picture, (opacity, zoom) in zip(art, now):
-                layer = Image.alpha_composite(layer, title_layer(picture, opacity, zoom))
+            for item, picture, at in zip(items, art, now):
+                part = label_picture(picture, at) if item.get("look") else title_layer(picture, *at)
+                layer = layer if part is None else Image.alpha_composite(layer, part)
             state, over = now, layer_over(layer, canvas.space)
         yield over(frame)
 
@@ -607,16 +625,33 @@ class Canvas:
     photo_grade: Optional[object] = None  # (item, entry, path) -> graded picture; set by the colour step
     looks: dict[str, list[str]] = field(default_factory=dict)  # note -> media ids
     beneath: dict[str, tuple[str, int]] = field(default_factory=dict)  # see snapshot_backgrounds
+    grounds: dict[str, tuple[str, int]] = field(default_factory=dict)  # see labels.card_grounds
     seen: dict[str, tuple[int, int]] = field(default_factory=dict)  # see reach
     space: Space = SDR
     film: bool = False  # a finished film, not a preview: footage keeps its own colours and the finest scaler
     uneven: str = "motion"  # how a clip whose rate does not divide evenly is converted
     title_font: Optional[dict] = None  # the fonts titles are drawn with; see title_font()
+    features: Optional[dict] = None  # the timeline's, for the gallery theme
+    design: Optional[tuple[int, int]] = None  # the film's own size: a gallery is laid out for it and drawn at ``size``
 
     @property
     def notes(self) -> list[str]:
         """One line for each way of showing colour, not one for each clip."""
         return [f"{', '.join(sorted(ids))}: {note}" for note, ids in list(self.looks.items())]
+
+    def photos(self, item: dict) -> list[tuple[dict, Path]]:
+        """Every photo of an item with its file, in viewing order."""
+        found = [(self.media[media_id], self.job.media_path(self.media[media_id]["path"], self.job_doc)) for media_id in shown_media(item)]
+        for entry, path in found:
+            if not path.is_file():
+                raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
+        return found
+
+    def label(self, item: dict) -> list[Path]:
+        """The drawn pictures of a label at this size."""
+        from .labelfilm import pictures
+
+        return pictures(self.job, item, self.size, self.design or self.size, self.rate, self.title_font)
 
     def source(self, entry: dict) -> Path:
         original = self.job.media_path(entry["path"], self.job_doc)
@@ -711,6 +746,36 @@ def _new_frames(start: Fraction, source_frame: Fraction, rate: Fraction, small: 
     ]
 
 
+def _whole(canvas: Canvas, entry: dict, info: dict) -> tuple[int, int]:
+    """The size a clip is shown at, before a turn that the user asked for."""
+    width, height = canvas.size
+    turned = int(entry.get("rotate_fix") or 0) % 180 == 90
+    return _inside(decode.display_size(info), (height, width) if turned else (width, height))
+
+
+def enlarging(canvas: Canvas, entry: dict, source: Path) -> Optional[tuple[str, ...]]:
+    """Scaler flags and, after them, the sharpening filter of footage that has to grow; None for all other footage.
+
+    A timeline without ``sharpen`` was made before this existed and keeps its picture.
+    A preview made of small proxies is left alone, since the film is not made of them.
+    """
+    strength = (canvas.features or {}).get("sharpen")
+    if strength is None or not canvas.originals:
+        return None
+    info = decode.probe(source)
+    if enlargement(decode.display_size(info), _whole(canvas, entry, info)) == 1:
+        return None
+    flags = "lanczos+accurate_rnd"
+    if not strength:
+        return (flags,)
+    if not decode.can_sharpen():
+        ids = canvas.looks.setdefault("enlarged without sharpening, because this ffmpeg has no 'cas' filter", [])
+        if entry["id"] not in ids:
+            ids.append(entry["id"])
+        return (flags,)
+    return flags, f"cas=strength={strength:g}"
+
+
 def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int) -> tuple[list[str], str]:
     """Input options and filters that put programme frame ``first`` of an item at time 0.
 
@@ -731,8 +796,8 @@ def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int
     source_frame = 1 / Fraction(info["rate"])
     seek = max(Fraction(0), start - source_frame / 2)
     width, height = canvas.size
-    turned = int(entry.get("rotate_fix") or 0) % 180 == 90
-    shown = _inside(decode.display_size(info), (height, width) if turned else (width, height))
+    shown = _whole(canvas, entry, info)
+    scaler, *sharpen = enlarging(canvas, entry, source) or ("bicubic",)
     # A preview shrinks the frames before anything else touches them.  A film
     # keeps the finer scaler, and most of its clips need no scaling at all.
     shrink = None if canvas.film else decode.gpu_scale(source, shown)
@@ -750,9 +815,10 @@ def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int
         *timing,
         *_TURNS.get(int(entry.get("rotate_fix") or 0) % 360, ()),
         *canvas.look(item, entry, source),
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bicubic"
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags={scaler}"
         f":out_color_matrix={canvas.space.matrix}:out_range=tv",
         f"format={canvas.space.planar}",
+        *sharpen,
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",
         f"tpad=start={lead}:start_mode=clone:stop=-1:stop_mode=clone",
         canvas.space.tags,
@@ -778,6 +844,45 @@ def _raw_frames(command: list[str], samples: int, count: int, name: str, kind: t
             process.wait()
 
 
+def _gallery_frames(canvas: Canvas, item: dict, first: int, count: int) -> Iterator[np.ndarray]:
+    """Frames of a gallery out of the video its page was drawn to."""
+    from .photoclip import gallery_film
+
+    path, handle = gallery_film(canvas, item)
+    width, height = canvas.size
+    begin = max(0, handle + first)
+    # Half a frame early, so rounding never lands on the next picture.
+    seek = max(Fraction(0), frames_to_seconds(begin, canvas.rate) - 1 / (2 * canvas.rate))
+    pixels = "rgb24" if canvas.space.hdr else canvas.space.planar
+    chain = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format={pixels}" if canvas.space.hdr else f"format={pixels}"
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *([] if begin == 0 else ["-ss", f"{float(seek):.6f}"]), "-i", str(path),
+               "-map", "0:v:0", "-vf", chain, "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
+    if canvas.space.hdr:
+        for frame in _raw_frames(command, width * height * 3, count, item["id"]):
+            yield rgb_to_yuv(Image.fromarray(frame.reshape(height, width, 3)), canvas.space)
+    else:
+        yield from _raw_frames(command, width * height * 3 // 2, count, item["id"], frame_values(canvas.space)[1])
+
+
+def _label_card(canvas: Canvas, item: dict, first: int, count: int) -> Iterator[np.ndarray]:
+    """A label on a card of its own, over a dark and soft view of the shot beside it."""
+    from .labelfilm import card_ground
+
+    under = None
+    if item["id"] in canvas.grounds:
+        frames = item_frames(canvas, *canvas.grounds[item["id"]], 1)
+        under = next(frames)
+        frames.close()
+    ground = card_ground(under, canvas.size, canvas.space)
+    names, state, shown = canvas.label(item), -1, ground
+    for frame in range(first, first + count):
+        now = label_state(item, frame, canvas.rate)
+        if now != state:
+            part = label_picture(names, now)
+            state, shown = now, ground if part is None else layer_over(part, canvas.space)(ground)
+        yield shown
+
+
 def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) -> Iterator[np.ndarray]:
     """Frames of one item for a programme range that may reach past its edges."""
     width, height = canvas.size
@@ -788,6 +893,9 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
         return
     item = canvas.items[item_id]
     first = start - item["at"]
+    if item["type"] == "title" and item.get("look"):
+        yield from _label_card(canvas, item, first, count)
+        return
     if item["type"] == "title":
         card = rgb_to_yuv(draw_title(item["text"], canvas.size, over=False, style=item.get("style", "plain"),
                                      fonts=canvas.title_font), canvas.space)
@@ -795,14 +903,18 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
             yield card
         return
     entry = canvas.media[item["media"]]
-    if item["type"] == "photo" and item.get("treatment") == "collage":
+    if item["type"] == "photo" and item.get("treatment") in GROUPS:
+        from .photoclip import can_draw
+
+        if item["treatment"] == "gallery" and can_draw():
+            yield from _gallery_frames(canvas, item, first, count)
+            return
         photos = []
-        for media_id in (item["media"], *item["panels"]):
-            panel = canvas.media[media_id]
-            path = canvas.job.media_path(panel["path"], canvas.job_doc)
+        for panel, path in canvas.photos(item):
             photo = canvas.photo_grade(item, panel, path) if canvas.photo_grade is not None else None
             photos.append(photo if photo is not None else load_photo(path, int(panel.get("rotate_fix") or 0)))
-        for frame in collage_frames(photos, canvas.size, item, first, count, canvas.rate, canvas.seen.get(item_id, (0, 0))):
+        draw = gallery_frames if item["treatment"] == "gallery" else collage_frames
+        for frame in draw(photos, canvas.size, item, first, count, canvas.rate, canvas.seen.get(item_id, (0, 0))):
             yield rgb_to_yuv(frame, canvas.space)
         return
     if item["type"] == "photo":
@@ -894,8 +1006,15 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             continue
         item = canvas.items[item_id]
         part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
-        if item.get("style"):
-            part["style"] = [item["style"], TITLE_RENDERER]
+        if item["type"] == "title":
+            part["style"] = [item.get("style", "plain"), TITLE_RENDERER]
+        if item.get("look"):
+            from .labelfilm import CARD_RENDERER, label_name
+
+            part["label"] = [CARD_RENDERER, label_name(canvas, item), item["frames"]]
+            if item_id in canvas.grounds:
+                other, frame = canvas.grounds[item_id]
+                part["ground"] = _key(canvas, Segment(frame, 1, other))
         if item["type"] == "title" and canvas.title_font:
             part["font"] = title_font_stamp(canvas.title_font)
         part["first"] = segment.start + shift - item["at"]
@@ -906,11 +1025,13 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             if item.get("treatment") == "snapshot" and item_id in canvas.beneath:
                 other, frame = canvas.beneath[item_id]
                 part["beneath"] = _key(canvas, Segment(frame, 1, other))
-            if item.get("treatment") == "collage":
+            if item.get("treatment") == "gallery":
+                from .photoclip import gallery_name
+
+                part["gallery"] = gallery_name(canvas, item)
+            if item.get("treatment") in GROUPS:
                 part["panels"] = [COLLAGE_RENDERER]
-                for media_id in item["panels"]:
-                    panel = canvas.media[media_id]
-                    path = canvas.job.media_path(panel["path"], canvas.job_doc)
+                for panel, path in canvas.photos(item)[1:]:
                     stat = path.stat()
                     look = canvas.grade.key(item, panel) if canvas.grade is not None and canvas.photo_grade is not None else None
                     part["panels"].append([str(path), stat.st_size, stat.st_mtime_ns, panel.get("rotate_fix"), look])
@@ -922,13 +1043,21 @@ def _key(canvas: Canvas, segment: Segment) -> str:
             if entry["kind"] == "video":
                 part["look"] = list(canvas.look(item, entry, source))
                 part["rate"] = conversion(clip_rate(entry), canvas.rate, canvas.uneven)
+                grown = enlarging(canvas, entry, source)
+                if grown:
+                    part["enlarged"] = grown
             elif canvas.grade is not None and canvas.photo_grade is not None:
                 part["look"] = canvas.grade.key(item, entry)
         parts.append(part)
     parts.append([segment.start - segment.fade_start, segment.fade_frames, segment.style] if segment.b else None)
     for item in (canvas.items[i] for i in segment.texts):
         style = item.get("style", "plain")
-        parts.append([item["text"], style, *([segment.start - item["at"], item["frames"]] if style in FADES_S else []), *([TITLE_RENDERER] if style != "plain" else []),
+        if item.get("look"):
+            from .labelfilm import label_name
+
+            parts.append([label_name(canvas, item), segment.start - item["at"], item["frames"]])
+            continue
+        parts.append([item["text"], style, TITLE_RENDERER, *([segment.start - item["at"], item["frames"]] if style in FADES_S else []),
                       *([title_font_stamp(canvas.title_font)] if canvas.title_font else [])])
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 

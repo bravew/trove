@@ -486,6 +486,56 @@
     return clamp(baseLat + deg, -85, 85) - baseLat;
   }
 
+  /** A pin scene: the camera settles over the places while their pins drop in one after another. Nothing travels. */
+  function pinSceneState(route, seg, t) {
+    const pins = route.pins;
+    const elapsed = Math.max(0, t - seg.start);
+    const u = easeInOutCubic(elapsed / Math.max(0.001, seg.duration * 0.7));
+    const from = Math.min(20000000, pins.rangeM * (route.stops.length > 1 ? 1.6 : 2.4));
+    const pinPops = {};
+    const stopOpacities = {};
+    const revealedStopIds = [];
+    for (const stop of route.stops) {
+      const since = elapsed - (stop.appearAt || 0);
+      if (since < 0) continue;
+      revealedStopIds.push(stop.id);
+      pinPops[stop.id] = computeNaturalPopIn(since, POP_IN_SEC);
+      stopOpacities[stop.id] = Number(clamp((since - 0.25) / 0.3, 0, 1).toFixed(4));
+    }
+    return {
+      t,
+      phase: 'pins',
+      legIndex: -1,
+      legProgress: 0,
+      view: pins.view,
+      activeStopId: null,
+      cityPopups: {},
+      pinPops,
+      revealedStopIds,
+      stopOpacities,
+      labelOpacities: {},
+      hiddenLabelStopIds: [],
+      hubPulse: 0,
+      hideVehicle: true,
+      vehicleOpacity: 0,
+      vehicleScale: 1,
+      vehicleLiftOffset: 0,
+      completedLegIndices: [],
+      finishedLegIndex: null,
+      finishBadgeOpacity: 0,
+      outroSummaryOpacity: 0,
+      outroSummaryElapsed: 0,
+      camera: {
+        center: { ...pins.center, altitude: 0 },
+        range: Math.exp(lerp(Math.log(from), Math.log(pins.rangeM), u)),
+        tilt: pins.tilt,
+        heading: 0,
+      },
+      vehicle: { ...pins.center, altitude: 0, heading: 0 },
+      traveledKm: 0,
+    };
+  }
+
   function evaluateStateAtTime(route, tRaw) {
     const t = clamp(tRaw, 0, route.duration);
     const segments = route.segments || [];
@@ -498,6 +548,8 @@
         break;
       }
     }
+
+    if (seg.type === 'pins') return pinSceneState(route, seg, t);
 
     // 1. Intro: Pop origin illustration if configured -> pause -> dissolve & swap to city label (vehicle stays hidden until moving stage)
     if (seg.type === 'intro') {
@@ -978,6 +1030,7 @@
 
   function updateHud(stage, route, state) {
     const leg = route.legs[state.legIndex];
+    if (!leg) return; // A pin scene shows its title and no route panel; see hud.css.
     const strings = route.hudStrings || {};
     const arrow = strings.arrow || '→';
     const bilingual = Boolean(route.bilingual);
@@ -1390,6 +1443,7 @@
           stage.dataset.aspect = route.aspect || '16:9';
           stage.dataset.theme = activeTheme;
           stage.dataset.hud = hudEnabled ? 'true' : 'false';
+          stage.dataset.scene = route.pins ? 'pins' : 'trip';
           stage.setAttribute('dir', route.rtl ? 'rtl' : 'ltr');
           stage.setAttribute('lang', route.language || 'en');
         }

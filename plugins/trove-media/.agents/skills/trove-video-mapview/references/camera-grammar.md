@@ -18,3 +18,11 @@
 4. **Outro Overview (`outro`):**
    - **Final sticker reveal (when final stop has `icon`):** Pops in at `outroPopupScale` (default `1.0`) and holds for `outroPauseSec` (default `1.0s`). By default, the camera shifts north so the destination anchor sits **15% lower** (`outroPopupDownFraction: 0.15`), giving tall city illustrations clean top headroom (overridable via `outroPopupDownFraction` or explicit `outroPopupCameraLatOffset`), before dissolving into the pull-back.
    - **Full-route pull-back (`outroCamera`):** Smoothly zooms out over `min(pullDur, 1.85s)` to either `route.bounds.center` at `route.fullRouteRangeM` or an explicit `outroCamera: { center: { lat, lng }, rangeM, tilt, heading }` (for example a North Pole framing at `lat: 80, heading: -38` so trans-polar arcs sit cleanly above bottom FIDS dashboards). Holds cleanly for the remainder of `outroDurationSec` and fades in `outroSummary` (`outroSummaryOpacity`, `outroSummaryElapsed`).
+
+## Pin scenes (`stops` without `legs`)
+- **Beats:** the camera starts further back and settles over the first 70% of the scene. The first pin drops at `0.35s` and the others follow up to `0.7s` apart, in the order of `stops`. The view then holds. `trip.durationSec` sets the whole length; without it the scene is at least `3.5s`.
+- **View:** the 800 km rule uses the width of the smallest circle around the pins. `--view` and `trip.view` override it.
+- **Range:** chosen so that every pin and its name fit; one pin shows its town. `trip.pinRangeM` sets it by hand, in metres. On a globe the camera looks at the middle of that circle, so pins on several continents may put north away from the top. Places on opposite sides of the globe cannot share one view: `route.mjs` warns, and two scenes are needed.
+- **Names:** each name keeps one side of its pin, picked from the last view so that names and pins do not cover each other.
+- **Logos:** a stop with `logo` shows it on a small plate whose tail points at the place, instead of the pin (`references/setup.md`).
+- **Not drawn:** the vehicle, the route panel's leg details, and pop-up city pictures (`stop.icon`). The cartoon style still draws each `landmark`.

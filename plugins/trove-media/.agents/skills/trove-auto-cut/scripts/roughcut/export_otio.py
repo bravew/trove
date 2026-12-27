@@ -42,6 +42,8 @@ from .common import (
     utc_now,
     write_json,
 )
+from .labels import styled_titles
+from .formats import enlarged_clips
 from .timeline import SCHEMA_VERSION, media_index
 
 OTIO_TARGETS = ("otio", "resolve")
@@ -95,7 +97,7 @@ def _transition_frames(item: dict) -> int:
 def _item_metadata(item: dict) -> dict:
     keys = (
         "id", "type", "scene", "place", "why", "notes", "status", "locked",
-        "beat", "transition", "treatment", "move", "focus", "layout", "text", "style",
+        "beat", "transition", "treatment", "panels", "move", "focus", "layout", "text", "style", "motion", "position", "accent",
         "title", "camera", "gain", "mute", "sound",
     )
     payload = {key: item[key] for key in keys if key in item and item[key] is not None}
@@ -332,7 +334,8 @@ def build_otio(
     return result
 
 
-def loss_report(timeline: dict, target: str, baked: Optional[dict] = None, music_off: Optional[list[dict]] = None) -> dict:
+def loss_report(timeline: dict, target: str, baked: Optional[dict] = None, music_off: Optional[list[dict]] = None,
+                enlarged: Optional[dict[str, list[str]]] = None) -> dict:
     """Everything the target format cannot carry, stated explicitly."""
     normalized = normalize_target(target)
     lost: list[dict] = []
@@ -442,11 +445,15 @@ def loss_report(timeline: dict, target: str, baked: Optional[dict] = None, music
     levels = [f"{item['id']} {item['gain']:+g} dB" for item in items if item.get("gain") and not item.get("mute")]
     if levels:
         lost.append({"kind": "clip_gain", "detail": f"set the volume of these clips by hand: {', '.join(levels)}"})
+    if enlarged:
+        which = "; ".join(f"{', '.join(ids)} by {factor}" for factor, ids in enlarged.items())
+        lost.append({"kind": "clip_size", "detail": "these clips are smaller than the timeline and are linked at their own size. If the editor shows "
+                     "them with black around them, scale them to the frame (in Premiere: Set to Frame Size; in Resolve: Scale entire image to fit): " + which})
     if music_off:
         when = ", ".join(f"{row['from']:.1f}-{row['to']:.1f} s" for row in music_off)
         lost.append({"kind": "music_fades", "detail": f"the songs come at full level: fade them out for {when}, where the camera's sound leads, "
                      "and turn the camera's sound down about 18 dB everywhere else"})
-    looks = [item["id"] for item in items if item.get("type") == "title" and item.get("style", "plain") != "plain" and item["id"] not in baked]
+    looks = [item["id"] for item in styled_titles(timeline) if item["id"] not in baked]
     if looks:
         lost.append({"kind": "title_style", "detail": f"these titles come as plain text without their style: {', '.join(looks)}"})
     styled = [f"{item['id']} ({item['transition']['style']})" for item in items if _transition_frames(item) and item["transition"].get("style")]
@@ -776,7 +783,7 @@ def export_file(
         otio.adapters.write_to_file(document, str(output), adapter_name="fcp_xml")
         _polish_xml(output, timeline, media_doc, Path(media_root), baked)
         gathered = None
-    report = loss_report(timeline_for_report, normalized, baked, music_off)
+    report = loss_report(timeline_for_report, normalized, baked, music_off, enlarged_clips(timeline, media_doc))
     report_path = out_dir / "loss-report.json"
     write_json(report_path, report)
     manifest = {

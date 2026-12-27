@@ -1,8 +1,8 @@
 ---
 name: trove-video-mapview
-description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Not for editing existing footage."
+description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Also draws a map of place pins with no route. Not for editing existing footage."
 license: MIT
-when_to_use: "create a 3d travel map animation; animate a multi-leg travel route video; make a 4k travel map video; render a 3d globe or terrain route video"
+when_to_use: "create a 3d travel map animation; animate a multi-leg travel route video; make a 4k travel map video; render a 3d globe or terrain route video; show places as pins on an animated map"
 user-invocable: true
 metadata:
   trove-category: designs-media
@@ -111,6 +111,9 @@ Use the shorthand (`origin`, `destination`, `mode`) for one leg, or `stops[]`
 plus `legs[]` for several. A stop's optional `localName` holds its name in local
 script for bilingual labels.
 
+- **Pins without a route:** give `stops[]` and leave out `legs`. The pins drop in one after another
+  and no vehicle is drawn, which suits a walk or a single place. `durationSec` sets the length.
+  Framing is in `references/camera-grammar.md`.
 - **Airport coordinates for flights:** For every `plane` leg, set departure and
   arrival `lat`/`lng` to the city's actual international airport (e.g., `YYZ`,
   `HKG`, `PVG`, `SFO`, `NRT`) rather than the city center; if omitted on a `plane`
@@ -247,6 +250,7 @@ passing report alone is not enough.
 ## Deliverables
 
 `PROJECT/trip.json`, `route.json`, `index.html`, `out.mp4` (or `out.mov`),
+`out.render.json` (names the map engine that really drew the video; credit that one),
 `qa/qa-report.json` with `"passed": true`, `qa/contact-sheet.png`, and
 `PROJECT/CREDITS.txt` with the lines from
 [references/credits.md](references/credits.md) that apply to this render. Tell
