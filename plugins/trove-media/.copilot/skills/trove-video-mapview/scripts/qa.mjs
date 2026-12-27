@@ -282,7 +282,7 @@ export async function runQa({
   styleOverride,
   themeOverride,
   hudOverride = null,
-  codec = 'h264',
+  codec = 'hevc',
   hwaccel = process.env.TRAVELMAP_HWACCEL || 'auto',
   offline = false,
   engineOverride = null,
@@ -505,7 +505,7 @@ if (isEntryPoint(import.meta.url)) {
     styleOverride: args.style,
     themeOverride: args.theme,
     hudOverride: args.hud === false ? false : args.hud === true ? true : null,
-    codec: args.codec || 'h264',
+    codec: args.codec || 'hevc',
     hwaccel: args.hwaccel || process.env.TRAVELMAP_HWACCEL || 'auto',
     offline: Boolean(args.offline),
     // SFX is muxed by default; only `--no-audio` (a silent render) expects no audio stream.

@@ -16,7 +16,7 @@ A thin front over the Cinetic Studio skill, synced from `Leonxlnx/cinetic` at
 the revision recorded in `upstream.yaml`. Trove redistributes the upstream
 Python scripts and HTML pages; `references/LICENSE.md` carries the upstream MIT
 notice. Two scripts have a local patch. `stage.py` asks Trove's own
-`picture_encoder.py` which H.264 encoder to use, and it sets the final sound
+`picture_encoder.py` which encoder to use, and it sets the final sound
 level with one constant change. `lettering.py` keeps letters in place after a
 space on macOS.
 
@@ -98,15 +98,39 @@ If none passes, the render finishes on the CPU with `libx264` and a Python
 warning lists the reason for each one. Give the user those reasons. Ask before
 installing or updating a driver.
 
+**While `encoder` and `crf` are left alone, hardware encodes at the `balanced`
+delivery profile.** Films up to 1080p are H.264 (11 Mb/s for 1080p at 30 fps).
+Larger films are HEVC (`hvc1`): 22 Mb/s for 4K at 30 fps and 38 Mb/s at 60 fps.
+The HEVC encoder is VideoToolbox on macOS, and NVENC, Quick Sync or AMF
+elsewhere. If none passes, the render uses the H.264 chain and warns that the
+file will be larger.
+
+For another profile (`compact`, `high` or `master`), or for balanced H.264 above
+1080p, pass the options in:
+
+```python
+import picture_encoder
+hevc = picture_encoder.options("hevc_videotoolbox", 3840, 2160, 60, 15, 4, profile="high")
+st.render(scene, "picture.mp4", 40, 3840, 2160, fps=60, encoder=hevc)
+# For the H.264 web preset at 4K, 36 Mb/s at 30 fps:
+h264 = picture_encoder.options("h264_videotoolbox", 3840, 2160, 30, 15, 4, profile="balanced")
+```
+
+`delivery_policy.estimate_mb(seconds, mbps)` estimates the finished size.
+
+The manual's `review.py --web` preset and `--color-only` check accept H.264
+only. For a film above 1080p that has to pass them, render with
+`encoder="libx264"` or the H.264 options above.
+
 The `encoder` argument of `stage.render` overrides the choice:
 
-- `encoder="libx264"` stays on the CPU. Use it when file size matters most.
-  Hardware files were two to five times larger in Trove's tests on a Mac, at the
-  default `crf` and matching quality.
-- `encoder="h264_nvenc"`, or any name above, uses that encoder or stops with an
-  error.
+- `encoder="libx264"` stays on the CPU and follows `crf`. It is slower than the
+  hardware encoders.
+- `encoder="h264_nvenc"`, or any name above, uses that encoder at constant
+  quality from `crf`, or stops with an error.
 
-`crf` applies to all of them. `crf=0` asks for a lossless picture, so the default
+A `crf` other than the default 15 selects constant-quality H.264, whose files
+can be much larger than the balanced ones. `crf=0` asks for a lossless picture, so the default
 choice uses `libx264` for it. If the encoder changes before a resumed render, the
 saved parts are rendered again, never mixed.
 

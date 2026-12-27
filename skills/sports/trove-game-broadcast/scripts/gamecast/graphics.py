@@ -10,7 +10,7 @@ import cv2
 from PIL import Image, ImageDraw
 from playbreak.config import DESIGN_H as H, DESIGN_W as W, ConfigError, rgb
 from playbreak.media import FrameSource, need, probe
-from playbreak.probe import image_from_bgr
+from playbreak.probe import image_from_bgr, open_source
 from playbreak.render import Draw, Renderer, _readable, _rgba
 from playbreak.timeline import Segment, ease
 
@@ -69,6 +69,7 @@ class BroadcastRenderer(Renderer):
 
     def __init__(self, proj, segs, size, hwaccel: str = "auto"):
         super().__init__(proj, segs, size, hwaccel)
+        self._hwaccel = hwaccel
         self.cast = proj.spec.get("broadcast") or {}
         self._images: dict[Path, Image.Image] = {}
         self._videos: dict[str, FrameSource] = {}
@@ -138,7 +139,7 @@ class BroadcastRenderer(Renderer):
         if entry.get("kind") != "video":
             return cover(self._image(entry["file"]), self.size)
         if slot not in self._videos:
-            self._videos[slot] = FrameSource(str(self.proj.path(entry["file"])))
+            self._videos[slot] = open_source(str(self.proj.path(entry["file"])), self._hwaccel)
         source = self._videos[slot]
         return cover(image_from_bgr(source.frame(int(local * source.fps) % source.n)).convert("RGBA"), self.size)
 

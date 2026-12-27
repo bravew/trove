@@ -102,8 +102,8 @@ class Choice(unittest.TestCase):
 
         with machine({"h264_videotoolbox": ""}, picture_encoder.MAC):
             with mock.patch.object(picture_encoder, "_fault", fault):
-                self.assertIn("-b:v", choose())
-            self.assertIn("-q:v", choose())
+                self.assertIn("-b:v", choose("h264_videotoolbox"))
+            self.assertIn("-q:v", choose("h264_videotoolbox"))
 
     def test_auto_falls_back_with_every_reason(self):
         with machine({"h264_nvenc": "no driver", "h264_qsv": "no device", "h264_amf": "no DLL"}):
@@ -112,6 +112,40 @@ class Choice(unittest.TestCase):
         for part in ("h264_nvenc: no driver", "h264_qsv: no device", "h264_amf: no DLL"):
             self.assertIn(part, str(caught.warning))
         self.assertIn("h264_mf: not in this FFmpeg build", str(caught.warning))
+
+    def test_large_films_default_to_balanced_hevc(self):
+        works = {name: "" for name in picture_encoder.HEVC_OTHER}
+        with machine(works, picture_encoder.HEVC_OTHER):
+            with mock.patch.object(picture_encoder, "HEVC", picture_encoder.HEVC_OTHER):
+                chosen = picture_encoder.options("auto", 3840, 2160, 30, 15, 4)
+        self.assertEqual(chosen[:2], ("-c:v", "hevc_nvenc"))
+        self.assertEqual(chosen[chosen.index("-b:v") + 1], "22M")
+        self.assertEqual(chosen[chosen.index("-tag:v") + 1], "hvc1")
+        self.assertIn("hevc_metadata=", chosen[-1])
+
+    def test_the_default_is_balanced_h264_and_a_chosen_crf_is_constant_quality(self):
+        with machine({"h264_nvenc": ""}):
+            default = choose()
+            chosen = choose(crf=18)
+            named = choose("h264_nvenc")
+            compact = picture_encoder.options("h264_nvenc", 1920, 1080, 30, 15, 4, profile="compact")
+        self.assertEqual(default[default.index("-b:v") + 1], "2M")
+        self.assertNotIn("-cq", default)
+        self.assertEqual(chosen[chosen.index("-cq") + 1], "18")
+        self.assertEqual(named[named.index("-cq") + 1], "15")
+        self.assertEqual(compact[compact.index("-b:v") + 1], "9M")
+
+    def test_1080p_and_a_chosen_crf_stay_h264(self):
+        with machine({"h264_nvenc": ""}):
+            for width, height, crf in ((1920, 1080, 15), (1080, 1920, 15), (3840, 2160, 18)):
+                chosen = picture_encoder.options("auto", width, height, 30, crf, 4)
+                self.assertEqual(chosen[1], "h264_nvenc", (width, height, crf))
+
+    def test_a_large_film_without_hevc_warns_and_uses_h264(self):
+        with machine({"h264_nvenc": ""}), mock.patch.object(picture_encoder, "HEVC", ("hevc_nvenc",)):
+            with self.assertWarnsRegex(UserWarning, "larger files"):
+                chosen = picture_encoder.options("auto", 3840, 2160, 30, 15, 4)
+        self.assertEqual(chosen[1], "h264_nvenc")
 
     def test_a_named_encoder_never_falls_back(self):
         with machine({"h264_nvenc": "no driver", "h264_qsv": ""}):
@@ -245,7 +279,7 @@ class Render(unittest.TestCase):
             digest = hashlib.sha256(other.read_bytes()).hexdigest()
             other.rename(old.with_name(f"30-60-{digest}.mp4"))
             old.unlink()
-            with self.assertRaisesRegex(RuntimeError, "different H.264 headers"):
+            with self.assertRaisesRegex(RuntimeError, "different video headers"):
                 self.render("mixed.mp4", **saved)
         self.assertFalse((self.folder / "mixed.mp4").exists())
 

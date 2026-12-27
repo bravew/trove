@@ -33,10 +33,10 @@ def run_ffmpeg(args: list[str], what: str) -> None:
         raise RoughCutError(f"{what} failed: {' | '.join(tail) or 'ffmpeg gave no reason'}")
 
 
-def _encodes(args: tuple[str, ...], size: tuple[int, int] = (1280, 720)) -> bool:
+def _encodes(args: tuple[str, ...], size: tuple[int, int] = (1280, 720), fps=30) -> bool:
     """A short test encode.  ffmpeg lists encoders for hardware that is not there."""
     test = subprocess.run(
-        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size[0]}x{size[1]}:rate=30:duration=0.2", *args,
+        ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", f"testsrc2=size={size[0]}x{size[1]}:rate={fps}", "-frames:v", "3", *args,
          "-f", "null", "-"], capture_output=True)
     return test.returncode == 0
 
@@ -71,7 +71,7 @@ def proxy_encoder() -> tuple[str, ...]:
 
 
 @functools.lru_cache(maxsize=16)
-def film_encoder(codec: str, depth: int, size: tuple[int, int] = (1280, 720)) -> tuple[tuple[str, ...], int]:
+def film_encoder(codec: str, depth: int, size: tuple[int, int] = (1280, 720), *, fps=30, mbps=20) -> tuple[tuple[str, ...], int]:
     """``(encoder options, bit depth)`` for a finished film: hardware first, then software.
 
     Encoders are tried at the film's own size, because hardware can refuse a
@@ -83,15 +83,15 @@ def film_encoder(codec: str, depth: int, size: tuple[int, int] = (1280, 720)) ->
     if not software_only():
         for vendor in _VENDORS:
             encoder = ("-c:v", f"{codec}_{vendor}", *profile, "-pix_fmt", hardware, *tag)
-            if _encodes((*encoder, "-b:v", "20M"), size):
+            if _encodes((*encoder, "-b:v", f"{mbps}M", "-bf", "0"), size, fps):
                 return encoder, depth
     planar = "yuv420p10le" if depth == 10 else "yuv420p"
     if codec == "hevc":
         encoder = ("-c:v", "libx265", "-preset", "medium", "-crf", "14", *profile, "-x265-params", "log-level=error", "-pix_fmt", planar, *tag)
-        if _encodes(encoder, size):
+        if _encodes(encoder, size, fps):
             return encoder, depth
     if depth == 10:
-        return film_encoder(codec, 8, size)
+        return film_encoder(codec, 8, size, fps=fps, mbps=mbps)
     return ("-c:v", "libx264", "-preset", "medium", "-crf", "14", "-pix_fmt", "yuv420p"), 8
 
 

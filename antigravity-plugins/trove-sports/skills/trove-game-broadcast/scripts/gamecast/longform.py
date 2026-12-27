@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import playbreak
 from playbreak.config import ConfigError
-from playbreak.media import need, pick_encoder, probe
+from playbreak.media import encoder_choices, need, probe
 from playbreak.mix import audio_settings, build_graph, master
 from playbreak.render import EncodeError, encode, frame_count
 from playbreak.timeline import Segment, clip_paths, total
@@ -85,7 +85,7 @@ def _concat(paths: list[Path], out: Path) -> None:
 
 
 def render(proj, segs: list[Segment], *, size: tuple[int, int], fps: float, encoder: str = "auto",
-           codec: str = "h264", quality: str = "high", hwaccel: str = "auto") -> dict:
+           codec: str | None = None, quality: str = "high", hwaccel: str = "auto") -> dict:
     if not math.isfinite(fps) or not 1 <= fps <= 120:
         raise ConfigError("output fps must be between 1 and 120")
     out = proj.path("build", "video-silent.mp4")
@@ -97,10 +97,8 @@ def render(proj, segs: list[Segment], *, size: tuple[int, int], fps: float, enco
     shared = [_code(), {k: v for k, v in proj.spec.items() if k not in ("segments", "voice", "output", "mode")},
               proj.theme, proj.strings, proj.sport, _file(proj.source), size, fps,
               [_file(proj.path(x)) for x in logos if x]]
-    chosen = pick_encoder(encoder, codec)
-    choices = [chosen] + (["libx265" if codec == "hevc" else "libx264"]
-                          if encoder == "auto" and not chosen.startswith("libx") else [])
-    for enc in choices:
+    choices = encoder_choices(encoder, codec)
+    for n, enc in enumerate(choices):
         renderer = BroadcastRenderer(proj, segs, size, hwaccel)
         paths, rendered = [], 0
         try:
@@ -115,9 +113,9 @@ def render(proj, segs: list[Segment], *, size: tuple[int, int], fps: float, enco
                     rendered += 1
                 paths.append(path)
         except EncodeError as exc:
-            if enc == choices[-1]:
+            if n == len(choices) - 1:
                 raise
-            print(f"{exc}; retrying with {choices[-1]}.", file=sys.stderr)
+            print(f"{exc}; retrying with {choices[n + 1]}.", file=sys.stderr)
             continue
         finally:
             renderer.close()

@@ -80,12 +80,19 @@ def test_a_folder_becomes_a_4k_film_with_a_gallery_a_label_and_a_venue_on_the_ma
     findings = json.loads((job / "preview.json").read_text())["findings"]
     assert preview["ok"] and "plain_photos" not in {f.get("kind") for f in findings}
     assert cut("check")["ok"]
+    options = cut("export", "--to", "mp4", "--estimate")["estimates"]
+    assert [d["profile"] for d in options] == ["compact", "balanced", "high", "master"]
+    assert not list(job.glob("exports/*/mp4/roughcut.mp4"))
     export = cut("export", "--to", "mp4")
+    delivery = export["delivery"]
+    assert delivery["codec"] == "hevc" and delivery["profile"] == "balanced"
+    assert delivery["estimated_mb"] == options[1]["estimated_mb"] and delivery["timings_s"]["picture"] > 0
 
     # The master itself: its size, and each part seen in its own place.
     master = job / export["output"]
-    stream = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format_tags",
+    stream = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,codec_name,codec_tag_string:format_tags",
                                         "-of", "json", str(master)], capture_output=True, text=True, check=True).stdout)
+    assert stream["streams"][0]["codec_name"] == "hevc" and stream["streams"][0]["codec_tag_string"] == "hvc1"
     assert (stream["streams"][0]["width"], stream["streams"][0]["height"]) == (3840, 2160)
     assert not [key for key in (stream["format"].get("tags") or {}) if "location" in key.lower()]
     timeline = json.loads((job / "timeline.json").read_text())

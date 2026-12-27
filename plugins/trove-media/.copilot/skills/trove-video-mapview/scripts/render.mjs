@@ -93,11 +93,12 @@ export async function renderVideo({
   styleOverride,
   themeOverride,
   hudOverride = null,
-  codec = 'h264',
+  codec = 'hevc',
   hwaccel = process.env.TRAVELMAP_HWACCEL || 'auto',
   offline = false,
   engineOverride = null,
   audioPath = 'auto',
+  profile = 'balanced',
   crf = null,
   quiet = false,
 }) {
@@ -124,7 +125,7 @@ export async function renderVideo({
   );
   const fps = Number(fpsOverride || route.fps || 30);
   const codecCfg = resolveCodec(codec, crf, {
-    hwaccel,
+    hwaccel, profile,
     width: fmt.outputWidth,
     height: fmt.outputHeight,
     fps,
@@ -135,6 +136,8 @@ export async function renderVideo({
     throw new Error(`Invalid route duration: ${route.duration}`);
   }
 
+  const estimatedMB = codecCfg.targetMbps ? Math.ceil(duration * (codecCfg.targetMbps + (audioPath ? 0.192 : 0)) / 8) : null;
+  if (!quiet && estimatedMB) console.log(`[render] ${profile}: ${codecCfg.targetMbps} Mb/s, estimated ${estimatedMB} MB`);
   const resolvedOut = outPath || path.join(absDir, `out${codecCfg.defaultExt}`);
   const absOut = path.resolve(resolvedOut);
   if (codecCfg.name === 'prores' && absOut.toLowerCase().endsWith('.mp4') && !quiet) {
@@ -334,7 +337,7 @@ export async function renderVideo({
       totalFrames,
       fps,
       duration,
-      codec: codecCfg.name,
+      codec: codecCfg.name, targetMbps: codecCfg.targetMbps, estimatedMB,
       encoder: codecCfg.encoder,
       hardwareAccelerated: codecCfg.hardwareAccelerated,
       mapEngine,
@@ -350,13 +353,13 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.dir) {
     console.error(
-      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--theme cinematic-dark|editorial-light|minimal-pill|cartoon] [--no-hud] [--offline] [--audio <file> | --no-audio]  (SFX track is built and muxed by default)'
+      'Usage: node scripts/render.mjs --dir <projectDir> [--out <out.mp4>] [--aspect 16:9|9:16] [--res 4k|1080p] [--fps 30|60] [--codec h264|hevc|prores] [--profile compact|balanced|high|master] [--engine auto|google|maplibre|offline] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--theme cinematic-dark|editorial-light|minimal-pill|cartoon] [--no-hud] [--offline] [--audio <file> | --no-audio]  (SFX track is built and muxed by default)'
     );
     process.exit(1);
   }
   const hwaccel = args.hwaccel || process.env.TRAVELMAP_HWACCEL || 'auto';
   // Only the container extension is needed here; renderVideo probes encoders itself.
-  const codecCfg = resolveCodec(args.codec || 'h264', null, { hwaccel: 'none' });
+  const codecCfg = resolveCodec(args.codec || 'hevc', null, { hwaccel: 'none' });
   const outPath = args.out || path.join(path.resolve(args.dir), `out${codecCfg.defaultExt}`);
   renderVideo({
     projectDir: args.dir,
@@ -368,10 +371,11 @@ if (isEntryPoint(import.meta.url)) {
     styleOverride: args.style,
     themeOverride: args.theme,
     hudOverride: args.hud === false ? false : args.hud === true ? true : null,
-    codec: args.codec || 'h264',
+    codec: args.codec || 'hevc',
     hwaccel,
     offline: Boolean(args.offline),
     audioPath: args.audio === false ? false : typeof args.audio === 'string' ? args.audio : 'auto',
+    profile: args.profile || 'balanced',
     crf: args.crf ? Number(args.crf) : null,
     quiet: Boolean(args.quiet),
   }).catch((err) => {

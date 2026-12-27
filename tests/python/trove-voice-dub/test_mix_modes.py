@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
-from voicedub.audio_utils import probe_media, run_ffmpeg
+import pytest
+
+from voicedub.audio_utils import probe_media, run_ffmpeg, subtitle_ffmpeg
 from voicedub.schemas import load_json, save_json
 from voicedub.stages.align import run_align
 from voicedub.stages.asr import run_asr
@@ -15,13 +18,13 @@ from voicedub.stages.tts import run_tts
 from voicedub.stages.validate import run_validate
 
 
-def _make_sample_video(out_mp4: Path, duration: float = 3.0) -> None:
+def _make_sample_video(out_mp4: Path, duration: float = 3.0, pattern: str = "testsrc") -> None:
     run_ffmpeg(
         [
             "-f",
             "lavfi",
             "-i",
-            f"testsrc=size=320x240:rate=30:duration={duration:.2f}",
+            f"{pattern}=size=320x240:rate=30:duration={duration:.2f}",
             "-f",
             "lavfi",
             "-i",
@@ -196,3 +199,69 @@ def test_mix_add_track_into_webm_uses_opus_and_qa_accepts_explicit_path(tmp_path
     assert qa_res["report"]["metrics"]["output_mode"] == "add-track"
     streams = next(c for c in qa_res["report"]["checks"] if c["name"] == "streams_valid")
     assert streams["passed"] is True, streams
+
+
+@pytest.mark.parametrize("codec", ["hevc", "h264"])
+def test_burned_mp4_renders_text_and_muxes_audio(tmp_path: Path, codec: str) -> None:
+    filters = subprocess.check_output([subtitle_ffmpeg(), "-hide_banner", "-filters"], text=True)
+    if not any(line.split()[1:2] == ["subtitles"] for line in filters.splitlines()):
+        pytest.skip("requires FFmpeg with libass subtitles")
+    source = tmp_path / "clip.mp4"
+    _make_sample_video(source, duration=4.5, pattern="color")
+    project = tmp_path / "dub with spaces"
+    _setup_mock_project(source, project, "es", "Hola a todos, bienvenidos.")
+    (project / "target.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\nHola a todos\n", encoding="utf-8")
+    result = run_mix(project_dir=project, subtitles="hard", codec=codec)
+    output = result["out_video"]
+    media = probe_media(output)
+    assert media["video"]["codec"] == codec and media["subtitle_count"] == 0
+    assert [(t["codec"], t["language"], t["default"]) for t in media["audio_tracks"]] == [
+        ("aac", "spa", True), ("aac", "eng", False)
+    ]
+    # The source is black. White pixels must appear only while the cue is active.
+    def white_pixels(at: str) -> int:
+        frame = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", at, "-i", output,
+                                         "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+        assert len(frame) == 320 * 240
+        return sum(value > 128 for value in frame)
+
+    assert white_pixels("0.5") == white_pixels("3.5") == 0
+    assert white_pixels("2") > 25
+    assert result["delivery"]["profile"] == "balanced"
+    assert result["delivery"]["decode"]
+
+
+def test_decode_retry_keeps_encoder_and_subtitle_filter(monkeypatch):
+    from voicedub.stages import mix
+
+    calls = []
+
+    def fail_once(args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise mix.HardwareDecodeError("Failed setup for format videotoolbox")
+        return subprocess.CompletedProcess(args, 0, stderr="")
+
+    monkeypatch.setattr(mix, "run_ffmpeg", fail_once)
+    args = ["-i", "source.mp4", "-vf", "subtitles=target.srt", "-c:v", "hevc_videotoolbox", "out.mp4"]
+    assert mix._burn(args, "auto") == "software"
+    assert calls[0][:2] == ["-hwaccel", "auto"] and calls[1] == args
+    calls.clear()
+    with pytest.raises(RuntimeError):
+        mix._burn(args, "software")
+    assert calls == [args]
+
+
+def test_filter_errors_do_not_retry(monkeypatch):
+    from voicedub.stages import mix
+
+    calls = []
+
+    def missing_filter(args):
+        calls.append(args)
+        raise RuntimeError("No such filter: subtitles")
+
+    monkeypatch.setattr(mix, "run_ffmpeg", missing_filter)
+    with pytest.raises(RuntimeError, match="No such filter"):
+        mix._burn(["-i", "in.mp4", "-vf", "subtitles=target.srt", "out.mp4"], "auto")
+    assert len(calls) == 1

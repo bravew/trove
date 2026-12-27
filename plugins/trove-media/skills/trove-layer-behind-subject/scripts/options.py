@@ -7,6 +7,7 @@ import re
 from fractions import Fraction as F
 from pathlib import Path
 
+from delivery_policy import PROFILES, target_mbps
 from timeline import Schedule, preview_points, seconds
 
 
@@ -73,6 +74,10 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
     p.add_argument('--grain', type=lambda s: s if s == 'auto' else number(s), default='auto')
     p.add_argument('--seed', type=int, default=0)
     p.add_argument('--encode', choices=['smart', 'full'], default='smart')
+    p.add_argument('--profile', choices=PROFILES, default='balanced', help='bitrate target of a full encode')
+    p.add_argument('--codec', choices=['hevc', 'h264', 'source'], default='hevc',
+                   help='codec of a full encode; h264 forces one for a source in another codec')
+    p.add_argument('--decode', choices=['auto', 'software'], default='auto', help='auto uses the GPU decoder')
     p.add_argument('--qa-frames', type=int, choices=(3, 4, 5), default=5)
     p.add_argument('--preview-frames', type=frame_list, help="comma-separated absolute frames, or 'auto' for entrance, settle and exit")
     a = p.parse_args(argv)
@@ -118,7 +123,29 @@ def parse(argv: list[str] | None = None, *, masks: bool = False) -> argparse.Nam
     return a
 
 
+def changes_codec(a: argparse.Namespace, video: dict) -> bool:
+    """An H.264 request cannot be met by a smart render of another codec."""
+    return getattr(a, 'codec', 'hevc') == 'h264' and video['codec_name'] != 'h264'
+
+
+def delivery(a: argparse.Namespace, info: dict, clock: Schedule) -> tuple[dict, int | None]:
+    """Video description and Mb/s of a full encode. Mb/s is None where the native encode is kept."""
+    video = info['video']
+    if info['chroma'] != '420' or info['depth'] not in (8, 10):
+        return video, None
+    wanted = getattr(a, 'codec', 'hevc')
+    if wanted != 'source' and video['codec_name'] != wanted:
+        eight, ten = ('Main', 'Main 10') if wanted == 'hevc' else ('High', 'High 10')
+        video = dict(video, codec_name=wanted, profile=ten if info['depth'] == 10 else eight)
+    mbps = target_mbps((video['width'], video['height']), clock.fps, getattr(a, 'profile', 'balanced'),
+                       codec='hevc' if video['codec_name'] == 'hevc' else 'h264',
+                       source_mbps=int(video['bit_rate']) / 1e6 if str(video.get('bit_rate')).isdigit() else None)
+    return video, mbps
+
+
 def validate(a: argparse.Namespace, info: dict, clock: Schedule) -> None:
+    if changes_codec(a, info['video']) and (info['hdr'] or info['chroma'] != '420' or info['depth'] not in (8, 10)):
+        raise ValueError('--codec h264 takes 4:2:0 sources without static HDR metadata; use hevc or source')
     if a.preview_frames == 'auto':
         a.preview_frames = tuple(preview_points(clock, a.reference_time))
     if a.preview_frames and (len(set(a.preview_frames)) != len(a.preview_frames) or not set(a.preview_frames).issubset(clock.active)):

@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Optional
 
 from . import labels
+from .delivery_policy import PROFILES
 from .timeline import RESOLUTIONS
 from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json
 
@@ -44,6 +45,11 @@ def _load_timeline(job: Job, media: Optional[dict] = None, places: Optional[dict
 def cmd_export(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
     target = args.to
+    profile = getattr(args, "profile", None)
+    codec = getattr(args, "codec", None)
+    estimate = getattr(args, "estimate", False)
+    if target != "mp4" and (profile or codec or estimate):
+        raise RoughCutError("--profile, --codec and --estimate require --to mp4")
     media = _load_media(job)
     places = None
     if job.places_file.is_file():
@@ -109,9 +115,12 @@ def cmd_export(args: argparse.Namespace) -> dict:
                 report["media_copied"] = result["media"]["copied"]
         return _with_credits(job, timeline, out_dir, report)
     if target == "mp4":
-        from .preview import export_mp4
+        from .preview import estimate_mp4, export_mp4
 
-        return _with_credits(job, timeline, out_dir, export_mp4(job, timeline, media, out_dir))
+        if estimate:
+            return estimate_mp4(job, timeline, media, profile, codec)
+        result = export_mp4(job, timeline, media, out_dir, profile=profile or "balanced", codec=codec)
+        return _with_credits(job, timeline, out_dir, result)
     if target == "capcut":
         from .export_capcut import export_capcut
 
@@ -625,6 +634,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("export", cmd_export, "export to otio, resolve, premiere, capcut, remotion or mp4")
     p.add_argument("--to", required=True, choices=["otio", "resolve", "premiere", "xml", "capcut", "remotion", "mp4"])
+    p.add_argument("--profile", choices=PROFILES, help="MP4 delivery quality (default: balanced)")
+    p.add_argument("--codec", choices=("hevc", "h264"), help="MP4 codec (default: HEVC; master follows source)")
+    p.add_argument("--estimate", action="store_true", help="estimate MP4 sizes without rendering")
     p.add_argument("--into", metavar="DIR", help="export Resolve into a new or empty folder in Media Storage, or refresh a Remotion project")
     add("check", cmd_check, "validate the job and the last export")
     return parser
@@ -662,6 +674,15 @@ def _print_human(result: dict) -> None:
             print(f"{entry['media']}: {entry['removed_s']} of {entry['seconds']} s would be removed in {entry['cuts']} cut(s)")
         return
     if command == "export":
+        if "estimates" in result:
+            for option in result["estimates"]:
+                print(f"{option['profile']}: {option['codec']} at {option['target_mbps']} Mb/s, about {option['estimated_mb']} MB")
+            print(result["notes"][0])
+            return
+        if "delivery" in result:
+            d = result["delivery"]
+            print(f"{d['profile']}: {d['encoder']}, {d['target_mbps']} Mb/s target, {d['actual_bytes']/1e6:.1f} MB")
+            print("seconds: " + ", ".join(f"{key} {value}" for key, value in d["timings_s"].items()))
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")
         if result.get("media_folder"):

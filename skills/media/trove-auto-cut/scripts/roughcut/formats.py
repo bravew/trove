@@ -1,7 +1,7 @@
 """One frame rate for the whole cut, and the picture format of the finished film.
 
 Clips from several cameras are brought to the timeline's rate before anything
-is mixed, moved or drawn.  The finished film keeps the codec, bit depth, size
+is mixed, moved or drawn.  The finished film preserves bit depth, size
 and HDR of the footage it is made of.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ from fractions import Fraction
 from typing import Iterable, Optional
 
 from . import decode
+from .delivery_policy import target_mbps, vt_options
 from .common import NTSC_RATES, clock_text, frames_to_seconds, parse_rate
 from .timeline import RESOLUTIONS, main_track, media_index, timeline_length_frames, visible_tracks
 
@@ -298,13 +299,15 @@ def _most(votes: Counter, fallback):
     return votes.most_common(1)[0][0] if votes else fallback
 
 
-def delivery(clips: Iterable[tuple[float, dict]], size: tuple[int, int], rate: Fraction, *, graded: bool) -> Delivery:
+def delivery(clips: Iterable[tuple[float, dict]], size: tuple[int, int], rate: Fraction, *, graded: bool, profile: str = "balanced", codec: Optional[str] = None) -> Delivery:
     """The format that keeps what the footage has.
 
     ``clips`` holds ``(seconds on screen, probe of the original)`` for the
     shots of the main track.  ``graded`` cuts are Rec.709, because that is what
     the colour step makes.
     """
+    requested = codec
+    source_seconds = enlarged_seconds = 0.0
     codecs: Counter = Counter()
     transfers: Counter = Counter()
     depth, density = 8, 0.0
@@ -312,8 +315,8 @@ def delivery(clips: Iterable[tuple[float, dict]], size: tuple[int, int], rate: F
     odd: set[str] = set()
     for seconds, info in clips:
         hdr = info.get("hdr") or {}
-        codec = info.get("codec") or "h264"
-        codecs[codec] += seconds
+        source_codec = info.get("codec") or "h264"
+        codecs[source_codec] += seconds
         transfer = hdr.get("transfer")
         transfers[transfer if transfer in HDR_TRANSFERS else "bt709"] += seconds
         if (hdr.get("bit_depth") or 8) > 8:
@@ -324,30 +327,52 @@ def delivery(clips: Iterable[tuple[float, dict]], size: tuple[int, int], rate: F
             odd.add(f"the footage is {hdr['bit_depth']}-bit and this film is 10-bit")
         if hdr.get("dolby_vision"):
             odd.add("Dolby Vision information is left out; the HDR picture under it stays")
+        source_seconds += seconds
+        if info["size"][0] * info["size"][1] < size[0] * size[1]:
+            enlarged_seconds += seconds
         pixels = info["size"][0] * info["size"][1] * float(info["rate"])
-        if codec in ("hevc", "h264") and info.get("bit_rate") and pixels:
+        if source_codec in ("hevc", "h264") and info.get("bit_rate") and pixels:
             density = max(density, info["bit_rate"] / pixels)
     codec = _most(codecs, "h264")
     if codec not in ("hevc", "h264"):
-        notes.append(f"the footage is {codec}, which this export does not write; the film is HEVC")
+        notes.append(f"the footage is {codec}, which this export does not write")
         codec = "hevc"
+    codec = requested or (codec if profile == "master" else "hevc")
     transfer = "bt709" if graded else _most(transfers, "bt709")
     if transfer in HDR_TRANSFERS:
         depth = 10
     if depth == 10 and codec == "h264":
+        if requested == "h264":
+            raise ValueError("10-bit footage needs HEVC. Remove --codec h264 to keep its colour.")
         notes.append("the film is HEVC, because few players show 10-bit H.264")
         codec = "hevc"
-    encoder, depth_made = decode.film_encoder(codec, depth, tuple(size))
+    source = size[0] * size[1] * float(rate) * (density * BITRATE_MARGIN or DEFAULT_BITS_PER_PIXEL) / 1e6
+    megabits = target_mbps(size, rate, profile, codec=codec, source_mbps=source,
+                           upscale=enlarged_seconds > source_seconds / 2)
+    encoder, depth_made = decode.film_encoder(codec, depth, tuple(size), fps=rate, mbps=megabits)
     if depth_made != depth:
         notes.append("this computer has no 10-bit encoder, so the film is 8-bit")
         depth, transfer = 8, "bt709"
-    megabits = max(8, round(size[0] * size[1] * float(rate) * (density * BITRATE_MARGIN or DEFAULT_BITS_PER_PIXEL) / 1e6))
-    if "-crf" not in encoder:
-        encoder = (*encoder, "-b:v", f"{megabits}M")
+    if encoder[1] == "libx264" and codec == "hevc":
+        if requested == "hevc":
+            raise ValueError("no working HEVC encoder; try --codec h264 for 8-bit delivery")
+        notes.append("HEVC unavailable; using software H.264")
+        codec = "h264"
+        megabits = target_mbps(size, rate, profile, codec=codec, source_mbps=source,
+                               upscale=enlarged_seconds > source_seconds / 2)
+    # Software intermediates still use CRF. Only finished delivery uses an average rate.
+    if "-crf" in encoder:
+        pos = encoder.index("-crf")
+        encoder = encoder[:pos] + encoder[pos + 2:]
+    encoder = (*encoder, "-b:v", f"{megabits}M")
+    speed = vt_options(encoder[1], profile)
+    if speed and decode._encodes((*encoder, *speed, "-bf", "0"), tuple(size), rate):
+        encoder = (*encoder, *speed)
     return Delivery(Space(depth, transfer), encoder, codec, megabits, (*notes, *sorted(odd)))
 
 
-def film_format(job, job_doc: dict, timeline: dict, media: dict, size: tuple[int, int]) -> Delivery:
+def film_format(job, job_doc: dict, timeline: dict, media: dict, size: tuple[int, int], *,
+                profile: str = "balanced", codec: Optional[str] = None) -> Delivery:
     rate = parse_rate(timeline["rate"])
     entries = media_index(media)
     clips = []
@@ -357,4 +382,4 @@ def film_format(job, job_doc: dict, timeline: dict, media: dict, size: tuple[int
             path = job.media_path(entry["path"], job_doc)
             if path.is_file():
                 clips.append((float(frames_to_seconds(item["frames"], rate)), decode.probe(path)))
-    return delivery(clips, size, rate, graded=bool(timeline.get("color_hash")))
+    return delivery(clips, size, rate, graded=bool(timeline.get("color_hash")), profile=profile, codec=codec)

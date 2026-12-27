@@ -560,6 +560,10 @@ def hw_quality_note(enc: Optional[str], line: Optional[str], no_cpu_encoder: boo
     import re as _re
     if not gpu_family(enc):
         return None
+    rate = _re.search(r"(?:^|\s)-b:v\s+([1-9]\S*)", line or "")
+    if rate:
+        return (f"{enc} ran at a target bitrate (-b:v {rate.group(1)}), not a quality setting: detail varies with the "
+                "picture's complexity; `verified` covers the output's measured properties, not visual quality")
     if gpu_family(enc) == "NVENC":
         # #694: -cq is NVENC's own constant-quality scale, set at CRF+1 from one measured clip
         m = _re.search(r"(?:^|\s)-cq\s+(\d+)", line or "")

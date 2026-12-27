@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import DESIGN_H, DESIGN_W, ConfigError
+from .delivery_policy import target_mbps, vt_options
 
 VAAPI_DEVICE = "/dev/dri/renderD128"
 
@@ -120,8 +121,9 @@ def hw_report() -> dict:
     accels = subprocess.run(["ffmpeg", "-hide_banner", "-hwaccels"], capture_output=True, text=True).stdout.split()
     encs = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
     system = platform.system()
-    order = (["videotoolbox"] if system == "Darwin" else []) + ["cuda", "qsv", "vaapi"]
-    cand_enc = [e for fam in order for e in (f"h264_{fam if fam != 'cuda' else 'nvenc'}", f"hevc_{fam if fam != 'cuda' else 'nvenc'}")]
+    families = (["videotoolbox"] if system == "Darwin" else []) + ["nvenc", "qsv"]
+    families += ["amf"] if system == "Windows" else ["vaapi"]
+    cand_enc = [f"{codec}_{family}" for family in families for codec in ("h264", "hevc")]
     working = []
     src = ["-f", "lavfi", "-i", "color=c=gray:s=320x240:r=30:d=0.2"]
     for e in cand_enc:
@@ -132,16 +134,14 @@ def hw_report() -> dict:
             pre, vf = ["-vaapi_device", VAAPI_DEVICE], ["-vf", "format=nv12,hwupload"]
         if _ok(["ffmpeg", "-v", "error", *pre, *src, *vf, "-c:v", e, "-f", "null", "-"]):
             working.append(e)
-    decode = None
-    for a in order:
-        if a not in accels:
-            continue
-        if a == "cuda" and not any(x.endswith("_nvenc") for x in working):
-            continue  # CUDA listed but no NVIDIA device working
-        decode = a
-        break
+    decoders = (["videotoolbox"] if system == "Darwin" else []) + ["cuda"]
+    decoders += ["d3d11va", "qsv"] if system == "Windows" else ["qsv", "vaapi"]
+    # A listed accelerator may have no device behind it. Readers still fall back per input.
+    decode = next((a for a in decoders if a in accels and _ok(
+        ["ffmpeg", "-v", "error", "-init_hw_device", f"vaapi=va:{VAAPI_DEVICE}" if a == "vaapi" else a,
+         "-f", "lavfi", "-i", "color=s=64x64:d=0.1", "-frames:v", "1", "-f", "null", "-"])), None)
     return {"os": system, "hwaccels": accels, "decode": decode, "encoders": working,
-            "libx264": " libx264 " in encs}
+            "libx264": " libx264 " in encs, "libx265": " libx265 " in encs}
 
 
 def pick_encoder(choice: str = "auto", codec: str = "h264") -> str:
@@ -158,6 +158,26 @@ def pick_encoder(choice: str = "auto", codec: str = "h264") -> str:
     return "libx264"
 
 
+def encoder_choices(encoder: str = "auto", codec: str | None = None) -> list[str]:
+    """Encoders to try in order. An explicit encoder or codec is kept; with neither, HEVC comes
+    first and H.264 covers a host or source that cannot encode it."""
+    if encoder and encoder != "auto":
+        return [encoder]
+    family = codec or "hevc"
+    chosen = pick_encoder("auto", family)
+    choices = [chosen]
+    if not chosen.startswith("libx"):
+        choices.append("libx265" if family == "hevc" else "libx264")
+    if codec is None:
+        rep = hw_report()
+        if not rep.get("libx265"):
+            choices = [e for e in choices if e != "libx265"]
+        choices += [e for e in rep["encoders"] if e.startswith("h264")][:1]
+        if rep["libx264"] or not choices:
+            choices.append("libx264")
+    return choices
+
+
 def pick_hwaccel(choice: str = "auto") -> str | None:
     if choice == "none":
         return None
@@ -166,29 +186,34 @@ def pick_hwaccel(choice: str = "auto") -> str | None:
     return hw_report()["decode"]
 
 
-def encoder_args(enc: str, width: int, height: int, fps: float, quality: str = "high") -> list[str]:
-    """Output-side codec arguments. VideoToolbox ignores -crf, so it gets a pixel-rate bitrate."""
+def encoder_args(enc: str, width: int, height: int, fps: float, quality: str = "high",
+                 upscale: bool = False) -> list[str]:
+    """Output-side codec arguments at the balanced delivery target for the codec. NVENC, libx264 and
+    libx265 keep their quality level and are capped by it; the other encoders aim at it."""
     mult = {"draft": 0.45, "standard": 0.75, "high": 1.0}.get(quality, 1.0)
-    mbps = 14.0 * (width * height * fps) / (1920 * 1080 * 30) * mult
-    if enc.startswith("hevc"):
-        mbps *= 0.6
-    mbps = max(4.0, round(mbps, 1))
-    tag = ["-tag:v", "hvc1"] if enc.startswith("hevc") or enc == "libx265" else []
+    hevc = enc.startswith("hevc") or enc == "libx265"
+    target = target_mbps((width, height), fps, codec="hevc" if hevc else "h264", upscale=upscale)
+    mbps = max(2.0, round(target * mult, 1))
+    tag = ["-tag:v", "hvc1"] if hevc else []
+    cap = ["-maxrate", f"{mbps * 1.5:.1f}M", "-bufsize", f"{mbps * 2:.1f}M"]
+    rate = ["-b:v", f"{mbps}M", *cap]
     if enc.endswith("_videotoolbox"):
-        return ["-c:v", enc, "-b:v", f"{mbps}M", "-maxrate", f"{mbps * 1.5:.1f}M", "-bufsize", f"{mbps * 2:.1f}M",
-                "-pix_fmt", "yuv420p", *tag]
+        return ["-c:v", enc, *rate, *vt_options(enc), "-pix_fmt", "yuv420p", *tag]
     if enc.endswith("_nvenc"):
         return ["-c:v", enc, "-preset", "p5", "-rc", "vbr", "-cq", "19" if quality == "high" else "24", "-b:v", "0",
+                *cap, "-pix_fmt", "yuv420p", *tag]
+    if enc.endswith("_amf"):
+        return ["-c:v", enc, "-usage", "transcoding", "-quality", "balanced", "-rc", "vbr_peak", *rate,
                 "-pix_fmt", "yuv420p", *tag]
     if enc.endswith("_qsv"):
-        return ["-c:v", enc, "-global_quality", "20" if quality == "high" else "26", "-pix_fmt", "nv12", *tag]
+        return ["-c:v", enc, *rate, "-pix_fmt", "nv12", *tag]
     if enc.endswith("_vaapi"):
-        return ["-vf", "format=nv12,hwupload", "-c:v", enc, "-qp", "20" if quality == "high" else "26", *tag]
+        return ["-vf", "format=nv12,hwupload", "-c:v", enc, "-rc_mode", "VBR", *rate, *tag]
     crf = {"draft": "26", "standard": "21", "high": "18"}.get(quality, "18")
     preset = "veryfast" if quality == "draft" else "medium"
     if enc == "libx265":
-        return ["-c:v", "libx265", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", *tag]
-    return ["-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libx265", "-preset", preset, "-crf", crf, *cap, "-pix_fmt", "yuv420p", *tag]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", crf, *cap, "-pix_fmt", "yuv420p"]
 
 
 def encoder_pre(enc: str) -> list[str]:

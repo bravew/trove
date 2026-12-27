@@ -10,6 +10,7 @@ import math
 import shutil
 import subprocess
 import sys
+import time
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
@@ -18,6 +19,7 @@ import numpy as np
 
 from . import decode, labels, mixplan, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
+from .delivery_policy import PROFILES, estimate_mb
 from .formats import Delivery, Space, film_format, format_summary, rate_report
 from .grouping import plain_runs
 from .labelfilm import label_notes, prune_labels
@@ -218,9 +220,13 @@ def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]
     return canvas
 
 
-def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]) -> tuple[Canvas, Delivery]:
-    """A canvas that keeps the codec, bit depth and HDR of the footage."""
-    film = film_format(job, job.load(), timeline, media_doc, size)
+def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], *,
+                profile: str = "balanced", codec: Optional[str] = None) -> tuple[Canvas, Delivery]:
+    """A delivery canvas preserving bit depth and HDR when supported."""
+    try:
+        film = film_format(job, job.load(), timeline, media_doc, size, profile=profile, codec=codec)
+    except ValueError as exc:
+        raise RoughCutError(str(exc)) from exc
     return make_canvas(job, timeline, media_doc, size, film.encoder, originals=True, space=film.space, film=True), film
 
 
@@ -289,7 +295,9 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     segments = flatten(timeline, first, last)
     if not segments:
         raise RoughCutError("the timeline is empty; run 'storyboard build' first")
+    started = time.monotonic()
     files, reused = render_all(canvas, segments, cache, _progress)
+    drawn = time.monotonic()
     out.parent.mkdir(parents=True, exist_ok=True)
     work = out.parent / f".{out.stem}-work"
     work.mkdir(exist_ok=True)
@@ -301,6 +309,7 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
             listing.write_text("".join(f"{path}\n" for path in files), "utf-8")
             made += [listing, picture]
             engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
+        joined = time.monotonic()
         main, music = soundtrack.build(canvas, timeline, first, last)
         mixed, peak = mix_sound(picture, main, music, work, made)
         finished, loud = mixed, None
@@ -318,7 +327,8 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     # Level jumps are judged on what is heard, not on the camera alone.
     heard = main if music is None else main + music * 10 ** (music_db(peak) / 20)
     return {"segments": segments, "files": files, "reused": reused, "sound": heard, "frames": count,
-            "loudness": loud}
+            "timings_s": {"picture": round(drawn - started, 3), "join": round(joined - drawn, 3),
+                          "audio_and_finish": round(time.monotonic() - joined, 3)}, "loudness": loud}
 
 
 def loudness_note(heard: Optional[dict]) -> str:
@@ -415,14 +425,34 @@ def check_room(folder: Path, cache: Path, megabits: float, seconds: float) -> No
                             "Free some space, or make the film smaller with 'storyboard size source'. Nothing was rendered.")
 
 
-def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
-    """Full size from the original files in their own format, with the loudness set for the web."""
+def _delivery_info(film: Delivery, profile: str, seconds: float) -> dict:
+    return {"profile": profile, "codec": film.codec, "encoder": film.encoder[1], "target_mbps": film.megabits,
+            "estimated_mb": estimate_mb(seconds, film.megabits, 320), "speed_priority": "-prio_speed" in film.encoder}
+
+
+def estimate_mp4(job: Job, timeline: dict, media: dict, profile=None, codec=None) -> dict:
+    """Same source probes and encoder selection as export, without creating a revision or rendering."""
+    size = output_size(timeline, None)
+    seconds = float(frames_to_seconds(timeline_length_frames(timeline), parse_rate(timeline["rate"])))
+    try:
+        options = [_delivery_info(film_format(job, job.load(), timeline, media, size, profile=name, codec=codec), name, seconds)
+                   for name in ([profile] if profile else PROFILES)]
+    except ValueError as exc:
+        raise RoughCutError(str(exc)) from exc
+    return {"command": "export", "target": "mp4", "size": list(size), "seconds": seconds, "estimates": options,
+            "notes": ["Decimal MB including 320 kb/s audio. Actual size varies with content and encoder."]}
+
+
+def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path, *, profile="balanced", codec=None) -> dict:
+    """Full-size delivery from originals, with the loudness set for the web."""
     size = output_size(timeline, None)
     timeline = with_subtitles(job, timeline, media)
-    canvas, film = film_canvas(job, timeline, media, size)
+    canvas, film = film_canvas(job, timeline, media, size, profile=profile, codec=codec)
     last = timeline_length_frames(timeline)
     cache = job.directory / "cache" / "export"
-    check_room(job.directory, cache, film.megabits, float(frames_to_seconds(last, canvas.rate)))
+    seconds = float(frames_to_seconds(last, canvas.rate))
+    delivery = _delivery_info(film, profile, seconds)
+    check_room(job.directory, cache, film.megabits + 0.32, seconds)
     out = out_dir / "roughcut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
     lost = [{"kind": "note", "detail": note} for note in
@@ -430,8 +460,9 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
              *gallery_notes(canvas.items.values(), canvas.rate), *label_notes(canvas.items.values())]]
     prune_galleries(canvas)
     prune_labels(canvas)
-    report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
-              "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s",
+    delivery.update(actual_bytes=out.stat().st_size, timings_s=result["timings_s"], reused_segments=result["reused"])
+    report = {"target": "mp4", "delivery": delivery, "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
+              "notes": [f"the picture is {film.summary()}, {profile} target {film.megabits} Mb/s",
                         loudness_note(result.get("loudness"))]}
     write_json(out_dir / "loss-report.json", report)
     write_json(out_dir / "export.json", {"target": "mp4", "format": "mp4", "revision": report["revision"],
@@ -440,7 +471,7 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     for path in result["files"]:
         path.unlink(missing_ok=True)
     return {
-        "command": "export", "target": "mp4", "revision": report["revision"], "frames": result["frames"], "size": list(size),
+        "command": "export", "target": "mp4", "delivery": delivery, "revision": report["revision"], "frames": result["frames"], "size": list(size),
         "film": format_summary(timeline, media), "format": film.summary(), "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
         "lost": len(lost), "notes": [entry["detail"] for entry in lost],
     }

@@ -1,4 +1,7 @@
-"""H.264 encoder for stage.render: hardware that passes a test encode, otherwise libx264.
+"""Picture encoder for stage.render: hardware that passes a test encode, otherwise libx264.
+
+At the default crf, hardware encodes at the delivery profile's bitrate: H.264 up to 1080p and HEVC
+above. Any other crf is a constant-quality H.264 encode.
 
 Written for Trove. The other scripts in this folder come from Leonxlnx/cinetic.
 """
@@ -13,9 +16,17 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    from .delivery_policy import target_mbps, vt_options
+except ImportError:
+    from delivery_policy import target_mbps, vt_options
+
 MAC = ("h264_videotoolbox",)
 OTHER = ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf")
 HARDWARE = MAC if sys.platform == "darwin" else OTHER
+HEVC_MAC = ("hevc_videotoolbox",)
+HEVC_OTHER = ("hevc_nvenc", "hevc_qsv", "hevc_amf")
+HEVC = HEVC_MAC if sys.platform == "darwin" else HEVC_OTHER
 # Media Foundation and older AMF builds leave the color description out of the stream.
 TAGS = (
     "h264_metadata=video_full_range_flag=0:colour_primaries=1"
@@ -23,11 +34,14 @@ TAGS = (
 )
 
 
-def options(encoder, width, height, fps, crf, threads):
+def options(encoder, width, height, fps, crf, threads, profile=None):
     """FFmpeg output options for one picture.
 
-    encoder is "auto", "libx264", a name in MAC or OTHER, or the tuple an earlier call returned.
-    "auto" warns when it falls back to libx264. A named encoder that fails its test raises.
+    encoder is "auto", "libx264", a name in MAC, OTHER, HEVC_MAC or HEVC_OTHER, or the tuple an
+    earlier call returned. "auto" warns when it falls back. A named encoder that fails its test
+    raises. A profile sets the bitrate and overrides crf for hardware H.264. HEVC always uses one,
+    balanced unless named. Left out, "auto" at crf 15 is balanced and a named H.264 encoder follows
+    crf. libx264 always follows crf.
     """
     if not isinstance(encoder, str):
         return tuple(encoder)
@@ -35,19 +49,26 @@ def options(encoder, width, height, fps, crf, threads):
     # At crf 0 libx264 is lossless, which none of the hardware encoders can match.
     if encoder == "libx264" or (encoder == "auto" and crf < 1):
         return software
-    if encoder not in ("auto", *MAC, *OTHER):
-        raise ValueError(f"Choose auto, libx264, {', '.join((*MAC, *OTHER))}.")
+    names = (*MAC, *OTHER, *HEVC_MAC, *HEVC_OTHER)
+    if encoder not in ("auto", *names):
+        raise ValueError(f"Choose auto, libx264, {', '.join(names)}.")
     faults = []
-    for name in HARDWARE if encoder == "auto" else (encoder,):
-        if name not in _built():
-            faults.append(f"{name}: not in this FFmpeg build")
-            continue
-        tests = _variants(name, width, height, fps, 15)
-        for test, chosen in zip(tests, _variants(name, width, height, fps, crf)):
-            fault = _fault(test, width, height, fps)
-            if not fault:
-                return chosen
-            faults.append(f"{name}: {fault}")
+    if encoder == "auto" and crf == 15 and width * height > 1920 * 1088:
+        chosen = _first(HEVC, width, height, fps, crf, profile, faults)
+        if chosen:
+            return chosen
+        warnings.warn(
+            f"No HEVC encoder passed its test at {width}×{height}. "
+            f"Using H.264, which makes larger files. {'; '.join(faults)}",
+            stacklevel=3,
+        )
+        faults = []
+    if encoder == "auto" and crf == 15:
+        profile = profile or "balanced"
+    wanted = HARDWARE if encoder == "auto" else (encoder,)
+    chosen = _first(wanted, width, height, fps, crf, profile, faults)
+    if chosen:
+        return chosen
     reasons = "; ".join(faults)
     if encoder != "auto":
         raise RuntimeError(f"Encoder test failed at {width}×{height}. {reasons}")
@@ -59,8 +80,25 @@ def options(encoder, width, height, fps, crf, threads):
     return software
 
 
+def _first(names, width, height, fps, crf, profile, faults):
+    """Options of the first encoder that passes its test, or None with the reasons in faults."""
+    for name in names:
+        if name not in _built():
+            faults.append(f"{name}: not in this FFmpeg build")
+            continue
+        # Test at a generous setting, so that a low one is not mistaken for a broken encoder.
+        generous = "master" if profile or name.startswith("hevc") else None
+        tests = _variants(name, width, height, fps, 15, generous)
+        for test, chosen in zip(tests, _variants(name, width, height, fps, crf, profile)):
+            fault = _fault(test, width, height, fps)
+            if not fault:
+                return chosen
+            faults.append(f"{name}: {fault}")
+    return None
+
+
 def one_header(paths):
-    """Joined parts share a single H.264 header. Refuse parts that were encoded with another."""
+    """Joined parts share a single video header. Refuse parts that were encoded with another."""
     headers = {
         sp.check_output(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_data_hash", "sha256"]
@@ -70,20 +108,47 @@ def one_header(paths):
     }
     if len(headers) > 1:
         raise RuntimeError(
-            "The saved parts have different H.264 headers, so the encoder or its driver changed. "
+            "The saved parts have different video headers, so the encoder or its driver changed. "
             "Render again with a new cache folder, or with encoder='libx264'."
         )
 
 
-def _variants(name, width, height, fps, crf):
+def _rate(name, mbps):
+    """Bitrate mode of one hardware encoder. The names end alike for H.264 and HEVC."""
+    peak = ("-maxrate", f"{2 * mbps}M", "-bufsize", f"{2 * mbps}M")
+    target = ("-b:v", f"{mbps}M")
+    if name.endswith("videotoolbox"):
+        return target
+    if name.endswith("nvenc"):
+        return ("-preset", "p5", "-tune", "hq", "-rc", "vbr", *target, *peak, "-spatial-aq", "1")
+    if name.endswith("qsv"):
+        return ("-preset", "medium", *target, *peak)
+    if name.endswith("amf"):
+        return ("-quality", "quality", "-rc", "vbr_peak", *target, *peak)
+    scenario = ("-hw_encoding", "1", "-scenario", "camera_record", "-rate_control", "pc_vbr")
+    return (*scenario, *target)
+
+
+def _hevc(name, width, height, fps, profile):
+    """Option sets for one hardware HEVC encoder, at the delivery profile's bitrate."""
+    mbps = target_mbps((width, height), fps, profile)
+    mode = (*_rate(name, mbps), *vt_options(name, profile))
+    head = ("-c:v", name, "-pix_fmt", "nv12", "-profile:v", "main", "-tag:v", "hvc1")
+    tags = TAGS.replace("h264_", "hevc_")
+    return [tuple(map(str, (*head, *mode, "-g", 250, "-bsf:v", tags)))]
+
+
+def _variants(name, width, height, fps, crf, profile=None):
     """Option sets for one hardware encoder, preferred first.
 
     Levels match libx264 at the same crf on dithered dark gradients. Banding shows there first,
     and an average such as PSNR hides it. Files come out larger than libx264's.
     """
+    if name.startswith("hevc"):
+        return _hevc(name, width, height, fps, profile or "balanced")
     qp = min(51, max(1, round(crf)))
     rate = round(min(3e8, 0.4 * width * height * fps * 2 ** ((15 - crf) / 6)))
-    profile = "high"
+    level_name = "high"
     if name == "h264_videotoolbox":
         # FFmpeg offers constant quality on Apple silicon only. Intel Macs take a bitrate.
         level = min(100, max(1, round(min(105 - crf, 120 - 2 * crf))))
@@ -99,13 +164,15 @@ def _variants(name, width, height, fps, crf):
     else:
         # Media Foundation stops at QP 16 and maps quality 70 to QP 24. FFmpeg 7.1 and later also
         # pass -global_quality as the QP. The scenario keeps the encoder from dropping frames.
-        profile = 100
+        level_name = 100
         level = min(100, max(1, round(100 - 3.75 * (crf - 16))))
         modes = [
             ("-hw_encoding", 1, "-scenario", "camera_record", "-rate_control", "quality")
             + ("-quality", level, "-global_quality", max(16, qp), "-b:v", rate)
         ]
-    head = ("-c:v", name, "-pix_fmt", "nv12", "-profile:v", profile)
+    if profile:
+        modes = [_rate(name, target_mbps((width, height), fps, profile, codec="h264"))]
+    head = ("-c:v", name, "-pix_fmt", "nv12", "-profile:v", level_name)
     return [tuple(map(str, (*head, *mode, "-g", 250, "-bsf:v", TAGS))) for mode in modes]
 
 

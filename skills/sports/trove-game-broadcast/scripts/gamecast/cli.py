@@ -72,10 +72,11 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument("--size", default="source", help="output size; defaults to the recording's resolution")
             command.add_argument("--fps", type=float, default=30)
             command.add_argument("--encoder", default="auto")
-            command.add_argument("--codec", choices=("h264", "hevc"), default="h264")
+            command.add_argument("--codec", choices=("h264", "hevc"),
+                                 help="default: HEVC, with H.264 where HEVC cannot encode")
             command.add_argument("--quality", choices=("draft", "standard", "high"), default="high")
         if verb in ("preview", "render", "qa", "build", "scan"):
-            command.add_argument("--hwaccel", choices=("auto", "none", "videotoolbox", "cuda", "qsv", "vaapi"), default="auto")
+            command.add_argument("--hwaccel", choices=("auto", "none", "videotoolbox", "cuda", "d3d11va", "qsv", "vaapi"), default="auto")
         if verb in ("mix", "qa"):
             command.add_argument("--video", type=Path)
         if verb == "mix":

@@ -364,11 +364,11 @@ function hardwareCandidates(norm, { cq, vtQuality, width, height, fps, platform 
  * `ffmpegArgs` includes the BT.709 conversion filter and must follow the inputs.
  */
 export function resolveCodec(
-  codec = 'h264',
+  codec = 'hevc',
   crfOverride = null,
-  { hwaccel = 'auto', platform = process.platform, width, height, fps } = {}
+  { hwaccel = 'auto', platform = process.platform, width, height, fps, profile = 'balanced' } = {}
 ) {
-  const raw = String(codec || 'h264').trim().toLowerCase();
+  const raw = String(codec || 'hevc').trim().toLowerCase();
   const norm = raw === 'avc' ? 'h264' : raw === 'h265' ? 'hevc' : raw;
   if (!['h264', 'hevc', 'prores'].includes(norm)) {
     throw new Error(`Unsupported codec "${codec}". Expected "h264", "hevc", or "prores".`);
@@ -380,6 +380,15 @@ export function resolveCodec(
     fps: Number(fps) || 30,
   };
   const hasCrf = crfOverride !== null && crfOverride !== undefined;
+  // Match the standalone delivery policy. Explicit CRF and ProRes bypass rate targeting.
+  const rates = {compact: [16, 24], balanced: [20, 32], high: [32, 52], master: [50, 100]};
+  if (!Object.hasOwn(rates, profile)) throw new Error(`Unknown delivery profile: ${profile}`);
+  const balancedUhd = profile === 'balanced' && size.width * size.height >= 3840 * 2160;
+  const targets = balancedUhd ? (norm === 'h264' ? [36, 58] : [22, 38]) : rates[profile];
+  const targetMbps = hasCrf || norm === 'prores' ? null : Math.max(2, Math.round(
+    targets[size.fps >= 48 ? 1 : 0] * ((size.width * size.height) / (3840 * 2160)) ** 0.7 *
+    Math.max(1, size.fps / 60) * (norm === 'h264' && !balancedUhd ? 1.5 : 1)));
+  const rateArgs = ['-b:v', `${targetMbps}M`];
   const cq = hasCrf ? Number(crfOverride) : norm === 'hevc' ? 20 : 18;
   const vtQuality = hasCrf ? Math.round(Math.max(35, Math.min(88, 100 - Number(crfOverride) * 1.7))) : 68;
 
@@ -403,13 +412,27 @@ export function resolveCodec(
   };
 
   if (useHw) {
-    for (const candidate of hardwareCandidates(norm, { cq, vtQuality, ...size, platform })) {
+    const candidates = hardwareCandidates(norm, { cq, vtQuality, ...size, platform });
+    if (targetMbps) {
+      const encoders = [...new Set(candidates.map(c => c.encoder))];
+      candidates.length = 0;
+      for (const encoder of encoders) {
+        if (encoder === 'hevc_videotoolbox' && ['compact', 'balanced'].includes(profile)) {
+          candidates.push({encoder, args: [...rateArgs, '-prio_speed', '1']});
+        }
+        const args = encoder === 'h264_videotoolbox'
+          ? ['-profile:v', 'high', '-level:v', h264LevelFor(size.width, size.height, size.fps), ...rateArgs]
+          : rateArgs;
+        candidates.push({encoder, args});
+      }
+    }
+    for (const candidate of candidates) {
       const encoderArgs = ['-c:v', candidate.encoder, ...candidate.args, ...outputArgs(true)];
       if (isEncoderUsable(candidate.encoder, [...BT709_SCALE_FILTER, ...encoderArgs], size)) {
         return {
           name: norm,
           encoder: candidate.encoder,
-          hardwareAccelerated: true,
+          hardwareAccelerated: true, targetMbps,
           ...meta,
           ffmpegArgs: [...BT709_SCALE_FILTER, ...encoderArgs],
         };
@@ -418,14 +441,14 @@ export function resolveCodec(
   }
 
   const software = {
-    h264: ['-c:v', 'libx264', '-profile:v', 'high', '-level:v', h264LevelFor(size.width, size.height, size.fps), '-crf', String(cq), '-preset', 'medium'],
-    hevc: ['-c:v', 'libx265', '-crf', String(cq), '-preset', 'medium'],
+    h264: ['-c:v', 'libx264', '-profile:v', 'high', '-level:v', h264LevelFor(size.width, size.height, size.fps), ...(targetMbps ? rateArgs : ['-crf', String(cq)]), '-preset', 'medium'],
+    hevc: ['-c:v', 'libx265', ...(targetMbps ? rateArgs : ['-crf', String(cq)]), '-preset', 'medium'],
     prores: ['-c:v', 'prores_ks', '-profile:v', '3'],
   }[norm];
   return {
     name: norm,
     encoder: software[1],
-    hardwareAccelerated: false,
+    hardwareAccelerated: false, targetMbps,
     ...meta,
     ffmpegArgs: [...BT709_SCALE_FILTER, ...software, ...outputArgs(false)],
   };
