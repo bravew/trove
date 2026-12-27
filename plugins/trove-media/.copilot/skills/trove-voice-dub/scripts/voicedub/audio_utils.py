@@ -23,13 +23,32 @@ def _require_bin(name: str) -> str:
     return path
 
 
+class HardwareDecodeError(RuntimeError):
+    """The input decoder could not initialise or obtain a hardware surface."""
+
+
+def subtitle_ffmpeg() -> str:
+    """Use Homebrew's full build for burn-in without changing other FFmpeg jobs."""
+    ffmpeg = _require_bin("ffmpeg")
+    for prefix in (Path("/opt/homebrew"), Path("/usr/local")):
+        full = prefix / "opt/ffmpeg-full/bin/ffmpeg"
+        if Path(ffmpeg) == prefix / "bin/ffmpeg" and full.is_file():
+            return str(full)
+    return ffmpeg
+
+
 def run_ffmpeg(args: list[str], *, capture: bool = True) -> subprocess.CompletedProcess[str]:
     """Execute ffmpeg with standard non-interactive flags."""
-    ffmpeg = _require_bin("ffmpeg")
+    ffmpeg = subtitle_ffmpeg() if any(arg.startswith("subtitles=") for arg in args) else _require_bin("ffmpeg")
     cmd = [ffmpeg, "-y", "-hide_banner", "-nostdin", *args]
     proc = subprocess.run(cmd, capture_output=capture, check=False, encoding="utf-8", errors="replace")
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
+        if "-hwaccel" in args and re.search(
+            r"hwaccel initiali[sz]ation|failed setup for format|device setup failed for decoder|"
+            r"no device available for decoder|failed to get hw surface", detail, re.I
+        ):
+            raise HardwareDecodeError(detail[-800:])
         raise RuntimeError(f"ffmpeg failed (rc={proc.returncode}): {detail[-800:]}")
     return proc
 
@@ -458,7 +477,6 @@ def compute_rms_envelope(path: str | Path, *, bins: int = 800) -> list[float]:
     if not samples or bins <= 0:
         return [0.0] * max(bins, 0)
     n = len(samples)
-    step = max(1, n // bins)
     env: list[float] = []
     for i in range(bins):
         start = min(n, int(i * n / bins))

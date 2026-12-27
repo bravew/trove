@@ -5,13 +5,14 @@ from __future__ import annotations
 import array
 import math
 import os
+import re
 import shutil
 import wave
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..audio_utils import measure_loudness, probe_media, run_ffmpeg
+from ..audio_utils import HardwareDecodeError, measure_loudness, probe_media, run_ffmpeg
 from ..delivery_policy import estimate_mb
 from ..video_encoder import video_args as choose_video_args
 from ..schemas import load_json, save_json
@@ -326,6 +327,23 @@ def _write_credits(proj: Path, dub_cfg: dict[str, Any]) -> Path:
     return credits_path
 
 
+def _burn(args: list[str], decode: str) -> str:
+    """Retry decoder failures only. Keep the requested encoder and subtitle filter."""
+    if decode == "auto":
+        try:
+            result = run_ffmpeg(["-hwaccel", "auto", "-loglevel", "verbose", *args])
+        except HardwareDecodeError:
+            pass
+        else:
+            log = result.stderr or ""
+            if "Auto hwaccel disabled" in log:
+                return "software"
+            match = re.search(r"Using auto hwaccel type (\w+)", log)
+            return match.group(1) if match else "auto"
+    run_ffmpeg(args)
+    return "software"
+
+
 def run_mix(
     *,
     project_dir: str | Path,
@@ -333,6 +351,7 @@ def run_mix(
     subtitles: str = "soft",
     profile: str = "balanced",
     codec: str = "hevc",
+    decode: str = "auto",
     out_path: str | Path | None = None,
     bgm_gain: float = 0.85,
     keep_original_track: bool = True,
@@ -574,7 +593,6 @@ def run_mix(
             audio_tracks_count = 2
 
         if subtitles == "hard" and has_srt:
-            inputs[:0] = ["-hwaccel", "auto"]
             encoding = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]
             if target_out.suffix.lower() in (".mp4", ".mov", ".m4v"):
                 video = media_info["video"]
@@ -604,21 +622,16 @@ def run_mix(
             video_args = ["-c:v", "copy"]
             sub_args = []
 
-        run_ffmpeg(
-            [
-                *inputs,
-                *maps,
-                *video_args,
-                "-c:a",
-                track_codec,
-                "-b:a",
-                track_bitrate,
-                *audio_meta,
-                *sub_args,
-                *_movflags(target_out),
-                str(target_out),
-            ]
-        )
+        mux_args = [
+            *inputs, *maps, *video_args, "-c:a", track_codec, "-b:a", track_bitrate,
+            *audio_meta, *sub_args, *_movflags(target_out), str(target_out),
+        ]
+        if effective_subtitles == "hard":
+            decoder = _burn(mux_args, decode)
+            if delivery:
+                delivery["decode"] = decoder
+        else:
+            run_ffmpeg(mux_args)
 
     loudness = measure_loudness(mix_wav)
     credits_path = _write_credits(proj, dub_cfg)

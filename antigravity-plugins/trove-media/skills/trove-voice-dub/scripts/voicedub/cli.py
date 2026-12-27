@@ -135,6 +135,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_mix.add_argument("--video", default=None, help="Optional base/override video (e.g. lip-synced or existing multilang mp4).")
     p_mix.add_argument("--profile", choices=("compact", "balanced", "high", "master"), default="balanced", help="burned MP4 subtitles only")
+    p_mix.add_argument("--decode", choices=("auto", "software"), default="auto", help="video decoder for hard subtitles")
     p_mix.add_argument("--codec", choices=("hevc", "h264"), default="hevc", help="burned MP4 subtitles only")
     p_mix.add_argument("--subtitles", choices=["soft", "hard", "none"], default="soft")
     p_mix.add_argument(
@@ -265,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                 project_dir=args.dir,
                 video_override=args.video,
                 subtitles=args.subtitles,
-                profile=args.profile, codec=args.codec,
+                profile=args.profile, codec=args.codec, decode=args.decode,
                 out_path=args.out,
                 keep_original_track=not args.no_original_track,
                 output_mode=args.output_mode,
