@@ -385,7 +385,13 @@ def relay(
         if role == "camera":
             track["items"] = _follow_angle(track["items"], old_main, new_by, media, rate, all_ids(timeline))
         elif role == "music":
-            track["items"] = _fit_music(track["items"], media, rate, old_end, cursor, notes)
+            last = main[-1].get("bookend", {}) if main else {}
+            if last.get("kind") == "outro" and last.get("music") == "natural":
+                track["items"] = _fit_music(track["items"], media, rate, old_main[-1]["at"], main[-1]["at"], notes)
+            elif old_end != cursor and any(i.get("bookend") == "outro" for i in track["items"]):
+                raise RoughCutError("Remove the dedicated outro before changing the film length, then reapply it.")
+            else:
+                track["items"] = _fit_music(track["items"], media, rate, old_end, cursor, notes)
         else:
             kept = []
             for item in track["items"]:

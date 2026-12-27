@@ -69,3 +69,8 @@ grade it again, so compare it with its neighbours.
 
 `npm run render` writes the whole cut to `out/cut.mp4` for checking. Its sound is
 the preview mix, not loudness-normalised.
+
+
+## Opening and closing scenes
+
+In a fresh project `src/bookend.js` draws each scene from the title item's `bookend` data. Change the item's `text` for the main title. Change `theme`, `variant`, `subtitle`, `motion`, `accent` and `sections` inside `bookend` to edit its treatment. The project contains upright stills and silent video extracts. The film mix carries the soundtrack. Refresh the export after changing the chosen media, cover or timing in the job. A project with older renderer code keeps its customizations and shows a plain title instead. Export to a new directory to get the new renderer.

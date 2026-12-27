@@ -1,5 +1,11 @@
 // The frame rules of the ffmpeg preview (picture.py and soundtrack.py), ported.
 // A test compares the two, so change them together.
+import type {BookendPick as ScenePick, BookendSpec as Scene} from './bookend.js';
+
+// An opening or closing scene on a main-track title. bookend.js draws it.
+// A pick also says which footage it is, so that the export can copy it.
+export type BookendPick = ScenePick & {media: string; start: number};
+export type BookendSpec = Omit<Scene, 'picks'> & {cover_id?: string; picks: BookendPick[]};
 
 export type Item = {
   id: string;
@@ -9,6 +15,7 @@ export type Item = {
   media?: string;
   in?: string | number;
   text?: string;
+  bookend?: BookendSpec;
   treatment?: string;
   move?: string;
   focus?: [number, number] | null;
@@ -164,6 +171,12 @@ export const soundSignature = (timeline: Timeline): unknown[] => {
   );
   return [programmeFrames(timeline), items];
 };
+
+// What decides a scene's copied media. Words, theme and motion are drawn live.
+export const bookendSignature = (spec: BookendSpec): unknown[] => [
+  spec.cover ? (spec.cover_id ?? null) : null,
+  spec.picks.map((p) => [p.media, p.kind, p.start, p.seconds]),
+];
 
 // For each snapshot, the main shot and programme frame that freeze behind it.
 export const beneath = (timeline: Timeline, item: Item): {item: Item; frame: number} | null => {

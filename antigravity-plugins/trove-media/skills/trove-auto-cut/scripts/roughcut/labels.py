@@ -143,7 +143,7 @@ def dress(timeline: dict) -> dict:
     subtitles = [i for t in timeline["tracks"] for i in t.get("items", []) if i.get("style") == "subtitle"]
 
     def dressed(item: dict) -> dict:
-        if item["type"] != "title" or item.get("style") == "subtitle":
+        if item["type"] != "title" or item.get("bookend") or item.get("style") == "subtitle":
             return item
         card = item["id"] in cards
         style = style_of(item, features, card)

@@ -588,6 +588,9 @@ def commit(job: Job, timeline: dict, media_doc: dict, places: Optional[dict], *,
         from .angles import rebuild
 
         rebuild(timeline, media_doc)
+    for item in main_track(timeline)["items"]:
+        if item.get("bookend"):
+            item["bookend"]["title"] = item["text"]
     record_colour(job, timeline)
     labels.sample(job, timeline, media_doc)
     validate_timeline(timeline, media=media_doc, places=places)
@@ -618,6 +621,8 @@ def _retime(item: dict, entry: Optional[dict], rate: Fraction, cells: dict, pref
     if item["type"] in ("photo", "title"):
         if "In" in typed or "Out" in typed:
             raise ValueError("a still has no In or Out; change its Length")
+        if item.get("bookend"):
+            raise ValueError("Use scenes intro/outro --seconds with --apply to retime the scene and its music together")
         item["frames"] = round_frames(typed["Length"], rate)
         return None
     was_in = parse_fraction(item["in"])
@@ -979,6 +984,11 @@ def apply_diff(
     if problems or questions:
         return {"problems": problems, "questions": questions, "changes": changes}
 
+    for item_id in leaving:
+        if items[item_id].get("bookend"):
+            side = items[item_id]["bookend"]["kind"]
+            return {"problems": [f"Undo this row deletion and use scenes {side} --remove to restore music timing"],
+                    "questions": [], "changes": changes}
     stays = [i for i in order if i not in leaving]
     if not stays and main["items"]:
         return {"problems": ["nothing would be left in the cut"], "questions": [], "changes": changes}

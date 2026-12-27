@@ -7,6 +7,8 @@ photos, the mixed sound and the snapshot clips.  ``assets/remotion`` holds the
 code; its ``src/timeline.ts`` and ``src/photo.ts`` port the preview's rules.
 A curated gallery stays editable: its photos are copied and ``src/album.js``,
 which the MP4 capture page also uses, draws them.  Other galleries are clips.
+Opening and closing scenes stay editable too: ``src/bookend.js`` draws them
+over stills, exact video ranges and the chosen cover copied here.
 """
 from __future__ import annotations
 
@@ -18,18 +20,55 @@ import shutil
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
 from PIL import Image, ImageOps
 
 from . import decode, soundtrack
-from .common import Job, RoughCutError, ensure_within, frac_str, frames_to_seconds, parse_fraction, parse_rate, read_json, utc_now, write_json
+from .common import (
+    Job,
+    RoughCutError,
+    ensure_within,
+    frac_str,
+    frames_to_seconds,
+    parse_fraction,
+    parse_rate,
+    read_json,
+    utc_now,
+    write_json,
+)
 from .labels import styled_titles
-from .photoclip import _gallery, _write_ground, _write_pictures, can_draw, gallery_notes, gallery_turn
-from .picture import WORKERS, Canvas, Segment, flatten, held_frames, load_photo, reach, render_segment, snapshot_backgrounds
+from .photoclip import (
+    _gallery,
+    _write_ground,
+    _write_pictures,
+    can_draw,
+    gallery_notes,
+    gallery_turn,
+)
+from .picture import (
+    WORKERS,
+    Canvas,
+    Segment,
+    flatten,
+    held_frames,
+    load_photo,
+    reach,
+    render_segment,
+    snapshot_backgrounds,
+)
 from .preview import FULL_LONG_SIDE, make_canvas, mix_sound, output_size
-from .timeline import GROUPS, items_by_id, main_track, timeline_length_frames, visible_tracks
+from .scene_assets import check_bookends, cover_file
+from .timeline import (
+    GROUPS,
+    items_by_id,
+    main_track,
+    timeline_length_frames,
+    visible_tracks,
+)
 
 SKILL = Path(__file__).resolve().parents[2]
 TEMPLATE = SKILL / "assets" / "remotion"
@@ -121,9 +160,13 @@ def _video_copy(canvas: Canvas, timeline: dict, item: dict, folder: Path) -> dic
 
 def _baked(canvas: Canvas, timeline: dict, item: dict, folder: Path) -> dict:
     head, tail = reach(timeline).get(item["id"], (0, 0))
+    under = canvas.beneath.get(item["id"])
+    scene = items_by_id(timeline)[under[0]].get("bookend") if under else None
     return {
         "file": _movie(canvas, item, head, tail, folder), "head": head, "frames": head + item["frames"] + tail,
-        "signature": snapshot_signature(timeline, item, canvas.beneath.get(item["id"])),
+        "signature": snapshot_signature(timeline, item, under),
+        # A snapshot over an opening or closing scene also freezes that scene.
+        **({"bookend": scene} if scene else {}),
     }
 
 
@@ -186,6 +229,73 @@ def _album_copy(canvas: Canvas, timeline: dict, item: dict, made: dict, folder: 
             "signature": snapshot_signature(timeline, item, None)}
 
 
+# ── opening and closing scenes ───────────────────────────────────────────────
+
+def _bookends(timeline: dict) -> list[dict]:
+    return [i for i in main_track(timeline).get("items", []) if i.get("type") == "title" and i.get("bookend")]
+
+
+def bookend_signature(spec: dict) -> list:
+    """The same list as ``bookendSignature`` in timeline.ts: what decides the copied media."""
+    return [spec.get("cover_id") if spec.get("cover") else None,
+            [[p["media"], p["kind"], p["start"], p["seconds"]] for p in spec["picks"]]]
+
+
+def _still_copy(picture: Image.Image, prefix: str, folder: Path) -> str:
+    with tempfile.TemporaryDirectory(dir=folder) as temporary:
+        partial = Path(temporary) / "still.jpg"
+        picture.convert("RGB").save(partial, "JPEG", quality=95)
+        name = f"{prefix}-{hashlib.sha256(partial.read_bytes()).hexdigest()[:16]}.jpg"
+        partial.replace(folder / name)
+    return f"media/{name}"
+
+
+def _pick_movie(canvas: Canvas, timeline: dict, item: dict, number: int, pick: dict, folder: Path) -> dict:
+    """Exactly the chosen range as H.264, with no spare footage: what lies outside it may be left out."""
+    rate = canvas.rate
+    entry = canvas.media[pick["media"]]
+    start = Fraction(str(pick["start"]))
+    left = int((parse_fraction(entry["duration"]) - start) * rate)
+    length = max(1, min(int(Fraction(str(pick["seconds"])) * rate), left))
+    # The shot the range came from, so the copy has that shot's colour trim.
+    shot = next((
+        other for track in visible_tracks(timeline, "video") for other in track.get("items", [])
+        if other.get("media") == entry["id"] and other["type"] in ("clip", "broll", "map")
+        and 0 <= start - parse_fraction(other.get("in") or "0/1") < frames_to_seconds(other["frames"], rate)
+    ), {"id": f"{item['id']}-k{number}", "type": "clip"})
+    wanted = {**shot, "media": entry["id"], "in": frac_str(start), "at": 0, "frames": length}
+    wanted.pop("transition", None)
+    own = replace(canvas, items={**canvas.items, wanted["id"]: wanted})
+    return {"video": _movie(own, wanted, 0, 0, folder), "frames": length}
+
+
+def _bookend_copy(canvas: Canvas, timeline: dict, media: dict, item: dict, folder: Path) -> dict:
+    """What ``bookend.js`` names by index: a still of every pick, the video ranges and the cover."""
+    spec = item["bookend"]
+    picks = []
+    for number, pick in enumerate(spec["picks"]):
+        from . import covers
+
+        still = covers.pick_image(canvas.job, media, pick, canvas.size)
+        copy = {"file": _still_copy(still, f"{item['id']}-p{number}", folder)}
+        if pick["kind"] == "video":
+            copy.update(_pick_movie(canvas, timeline, item, number, pick, folder))
+        picks.append(copy)
+    made = {"picks": picks, "signature": bookend_signature(spec)}
+    if spec.get("cover"):
+        with Image.open(cover_file(canvas.job, spec)) as cover:
+            made["cover"] = _still_copy(cover, f"{item['id']}-cover", folder)
+    return made
+
+
+def _draws_bookends(project: Path) -> bool:
+    """A refresh keeps the code an earlier export wrote, which may know nothing of these scenes."""
+    needed = {"bookend.js": "bookend", "components/Bookend.tsx": "bookend(", "checks.ts": "bookendOf",
+              "Layer.tsx": "bookendOf(", "Shot.tsx": "bookendOf("}
+    return all((project / "src" / name).is_file() and word in (project / "src" / name).read_text("utf-8")
+               for name, word in needed.items())
+
+
 def _sound(canvas: Canvas, timeline: dict, total: int, out: Path) -> None:
     """The preview's mix as one WAV, exactly as long as the programme."""
     rate = canvas.rate
@@ -207,7 +317,8 @@ def _sound(canvas: Canvas, timeline: dict, total: int, out: Path) -> None:
         partial.replace(out)
 
 
-def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path, albums: dict[str, dict]) -> dict:
+def _prepare(canvas: Canvas, timeline: dict, media: dict, total: int, public: Path, albums: dict[str, dict],
+             bookends: list[dict]) -> dict:
     folder = public / "media"
     folder.mkdir(parents=True, exist_ok=True)
     items = [item for track in visible_tracks(timeline, "video") for item in track.get("items", []) if item.get("media")]
@@ -226,6 +337,8 @@ def _prepare(canvas: Canvas, timeline: dict, total: int, public: Path, albums: d
             made[kind][item_id] = copy
             if done == len(items) or done % 10 == 0:
                 print(f"prepared {done} of {len(items)} items", file=sys.stderr, flush=True)
+    if bookends:  # after the pool, so no two threads write the same copy
+        made["bookends"] = {item["id"]: _bookend_copy(canvas, timeline, media, item, folder) for item in bookends}
     _sound(canvas, timeline, total, public / SOUND)
     made["sound"] = {"file": SOUND, "signature": sound_signature(timeline)}
     return made
@@ -237,6 +350,9 @@ def _files(manifest: dict) -> set[str]:
         scene = album["scene"]
         names |= {photo["src"] for photo in scene["photos"]}
         names |= {scene["background"]["src"]} if scene["background"].get("src") else set()
+    for bookend in manifest.get("bookends", {}).values():
+        names |= {pick[key] for pick in bookend["picks"] for key in ("file", "video") if key in pick}
+        names |= {bookend["cover"]} if bookend.get("cover") else set()
     if not all(re.fullmatch(r"media/[a-zA-Z0-9_-]+-(?:[0-9a-f]{16}\.jpg|[0-9a-f]{24}\.mp4)", name) for name in names):
         raise RoughCutError("invalid generated media name in Remotion manifest")
     return names
@@ -296,7 +412,7 @@ def _loss_report(canvas: Canvas, timeline: dict, albums: dict[str, dict]) -> dic
             lost.append({"kind": "transition_style", "item": i["id"], "style": style,
                          "detail": f"the {style} transition on {i['id']} is drawn as a plain cross fade; "
                                    "use the MP4 export to keep it"})
-    looks = [i["id"] for i in styled_titles(timeline)]
+    looks = [i["id"] for i in styled_titles(timeline) if not i.get("bookend")]
     if looks:
         lost.append({"kind": "title_style", "detail": f"these titles are drawn plain, without their style and motion: {', '.join(looks)}; "
                                                       "use the MP4 export to keep them"})
@@ -346,6 +462,8 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     items = [item for track in visible_tracks(timeline, "video") for item in track.get("items", []) if item.get("media")]
     for item in items:
         canvas.photos(item)  # stops on a missing file
+    bookends = _bookends(timeline)
+    check_bookends(canvas, bookends)
 
     for subdir in ("public/media", "public/audio", "src/generated"):
         ensure_within(out_dir, out_dir / subdir)
@@ -355,9 +473,12 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     older = sorted(albums) if albums and not _draws_albums(out_dir) else []
     if older:
         albums = {}
+    plain = [i["id"] for i in bookends] if bookends and not _draws_bookends(out_dir) else []
+    if plain:
+        bookends = []
     manifest_file = out_dir / MANIFEST
     old = _files(read_json(manifest_file)) if manifest_file.is_file() else set()
-    made = _prepare(canvas, timeline, total, out_dir / "public", albums)
+    made = _prepare(canvas, timeline, media, total, out_dir / "public", albums, bookends)
     manifest_file.parent.mkdir(parents=True, exist_ok=True)
     write_json(manifest_file, {
         "_note": "Written by roughcut; do not edit. Run 'npm run refresh'.",
@@ -377,6 +498,13 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     if older:
         report["notes"].append(f"{', '.join(older)}: made as video clips, because this project's code is older than editable albums; "
                                "export into a new folder to get them")
+    if bookends:
+        report["notes"].append(f"these opening and closing scenes are drawn in the project by src/bookend.js: "
+                               f"{', '.join(i['id'] for i in bookends)}; a change to their pictures, video ranges or cover needs a refresh")
+    if plain:
+        report["lost"] += [{"kind": "bookend_scene", "item": item_id, "detail": "drawn as a plain title card, because this "
+                            "project's code is older than editable opening and closing scenes; export into a new folder"}
+                           for item_id in plain]
     if kept:
         report["notes"].append(f"these files differ from the skill's template and were kept: {', '.join(kept)}")
     write_json(out_dir / "loss-report.json", report)
