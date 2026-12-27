@@ -218,19 +218,16 @@ write a wish in plain words under "Requests".
 
 ## 5. Optional steps
 
-Run only what the user said yes to. Read its reference first, and render the
-preview again afterwards.
+Only run approved steps. Read the reference first and preview afterwards.
+
+**Opening, ending and cover** (`references/scenes.md`). After full analysis,
+review and an applied storyboard, run `scenes plan`. Offer intro, outro and
+cover catalogues. Confirm content and preview with music before applying.
 
 **Photos** (`references/photos.md`). `photos plan` draws sheets, marks the
 sharpest of a burst and offers snapshots over the clip a photo was taken during.
 The user edits a gallery's photos in one row: `a.jpg + b.jpg`. Without Node.js and
 Chrome it shows as collages. Join photos with smooth transitions, not hard cuts.
-
-```sh
-... photos plan --job JOB
-... photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
-... photos set --item p008 --treatment gallery --layout wall --job JOB
-```
 
 `photos theme` changes every gallery at once: `--theme NAME`, one part of it, or
 the user's own design with `--template FILE`. `photos clip` makes a fixed clip with

@@ -339,3 +339,8 @@ that pair; a copy of `color.json` is kept as `revisions/rNNN.color.json`.
   still under `photos/`, or its colour is in the baked clip.
 
 Each export folder holds the export file, `loss-report.json` and `export.json`.
+
+
+### Opening and closing scenes
+
+`scenes intro` and `scenes outro` place a `title` at the corresponding end of the main track. `text` holds the words. `bookend` edition 1 holds `kind`, `theme`, `variant` (1–3), `motion`, ordered `sections`, local `beats` in frames, `music`, `picks` and optional `cover_id`. A pick names an existing `shot`, `media` id, source signature and caption. Video `start` and `seconds` are source seconds. A cover id is the SHA-256 of a saved clean PNG. `cover_picks` records reviewed sources used to make that image. Dedicated music items carry a `bookend` string naming their side. Use the scene command to change timing so it can update the music track. Older titles have no `bookend`.

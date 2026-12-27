@@ -353,6 +353,14 @@ def validate_timeline_doc(
                     errors.append(f"{iwhere}: duplicate item id {item_id!r}")
                 seen_item_ids.add(item_id)
             kind = item.get("type")
+            if "bookend" in item and track.get("kind") == "video":
+                spec = item["bookend"]
+                if kind != "title" or not isinstance(spec, dict) or spec.get("kind") not in ("intro", "outro"):
+                    errors.append(f"{iwhere}.bookend: expected an opening or closing title")
+                elif spec.get("edition") == 1:
+                    from .scenes import valid_scene
+                    if not valid_scene(spec, media_by_id) or (i_index != (0 if spec["kind"] == "intro" else len(items)-1)):
+                        errors.append(f"{iwhere}.bookend: invalid scene or position. Reapply with scenes {spec['kind']}.")
             if kind not in ITEM_TYPES:
                 errors.append(f"{iwhere}.type: must be one of {', '.join(ITEM_TYPES)}, got {kind!r}")
             at = item.get("at")

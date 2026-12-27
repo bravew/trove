@@ -848,13 +848,22 @@ def _gallery_frames(canvas: Canvas, item: dict, first: int, count: int) -> Itera
     """Frames of a gallery out of the video its page was drawn to."""
     from .photoclip import gallery_film
 
-    path, handle = gallery_film(canvas, item)
+    if item.get("bookend"):
+        from .scene_film import scene_film
+
+        path, handle = scene_film(canvas, item)
+        first = min(first, item["frames"] - 1)
+    else:
+        path, handle = gallery_film(canvas, item)
     width, height = canvas.size
     begin = max(0, handle + first)
     # Half a frame early, so rounding never lands on the next picture.
     seek = max(Fraction(0), frames_to_seconds(begin, canvas.rate) - 1 / (2 * canvas.rate))
     pixels = "rgb24" if canvas.space.hdr else canvas.space.planar
     chain = f"scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format={pixels}" if canvas.space.hdr else f"format={pixels}"
+    if item.get("bookend") and (first < 0 or first + count > item["frames"]):
+        # The same held edges as Remotion when a transition reaches past the scene.
+        chain += f",tpad=start={max(0, -first)}:start_mode=clone:stop=-1:stop_mode=clone"
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", *decode.hwaccel_args(), *([] if begin == 0 else ["-ss", f"{float(seek):.6f}"]), "-i", str(path),
                "-map", "0:v:0", "-vf", chain, "-frames:v", str(count), "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]
     if canvas.space.hdr:
@@ -893,6 +902,9 @@ def item_frames(canvas: Canvas, item_id: Optional[str], start: int, count: int) 
         return
     item = canvas.items[item_id]
     first = start - item["at"]
+    if item.get("bookend"):
+        yield from _gallery_frames(canvas, item, first, count)
+        return
     if item["type"] == "title" and item.get("look"):
         yield from _label_card(canvas, item, first, count)
         return
@@ -1008,6 +1020,10 @@ def _key(canvas: Canvas, segment: Segment) -> str:
         part = {k: item.get(k) for k in ("type", "in", "text", "treatment", "move", "layout", "focus")}
         if item["type"] == "title":
             part["style"] = [item.get("style", "plain"), TITLE_RENDERER]
+            if item.get("bookend"):
+                from .scene_film import scene_name
+
+                part["bookend"] = scene_name(canvas, item)
         if item.get("look"):
             from .labelfilm import CARD_RENDERER, label_name
 

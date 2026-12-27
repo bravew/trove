@@ -448,3 +448,12 @@ not re-render photos another way: that breaks the match with the preview.
 
 Every export keeps `item["frames"]` exactly. Tests check OTIO, Resolve,
 Premiere, XML (including items next to dissolves) and the MP4 frame count.
+
+
+## Example photo edits
+
+```sh
+roughcut photos plan --job JOB
+roughcut photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
+roughcut photos set --item p008 --treatment gallery --layout wall --job JOB
+```

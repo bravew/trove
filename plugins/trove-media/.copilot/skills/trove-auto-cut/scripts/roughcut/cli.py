@@ -569,6 +569,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--maps", dest="maps", action="store_true", default=None, help="grade map clips in this group too")
     p.add_argument("--no-maps", dest="maps", action="store_false", help="leave map clips ungraded (default)")
 
+    from .scene_args import add_cover, add_scenes, cmd_cover, cmd_scenes
+
+    add_cover(add("cover", cmd_cover, "preview and export film covers"))
+    add_scenes(add("scenes", cmd_scenes, "plan, compare or apply opening and ending scenes"))
     p = add("photos", cmd_photos, "photo treatments, bursts and layouts")
     p.add_argument("action", choices=["plan", "bake", "bursts", "set", "film", "clip", "theme"], default="plan", nargs="?")
     p.add_argument("--best-of-burst", action="store_true", help="keep only the sharpest of near-identical burst photos (film)")
@@ -664,6 +668,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
 def _print_human(result: dict) -> None:
     command = result.get("command", "")
+    if command in ("cover", "scenes"):
+        print(result["output"])
+        for note in result.get("notes", []):
+            print(note)
+        return
     if command in ("export", "check") and result.get("mode"):
         print(result["mode"])
     if command == "rally" and "ranges" in result:

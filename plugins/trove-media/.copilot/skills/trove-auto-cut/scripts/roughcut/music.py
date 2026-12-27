@@ -911,6 +911,10 @@ def _run_cues(args: argparse.Namespace, job: Job, stored: dict, settings: dict) 
 
 def run_music_command(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
+    if args.apply and job.timeline_file.is_file() and any(
+        item.get("bookend") for item in main_track(read_json(job.timeline_file))["items"]
+    ):
+        raise RoughCutError("Remove opening and ending scenes before replacing music, then reapply them to sync the new beats.")
     stored = read_json(job.music_file) if job.music_file.is_file() else {}
     settings = _settings(args, stored)
     track, mode = settings["track"], settings["mode"]
