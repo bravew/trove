@@ -644,6 +644,50 @@ def test_a_quiet_song_is_turned_up_to_match_the_first_without_clipping(tmp_path,
     assert soundtrack.headroom(np.full((4, 2), 0.5, np.float32))[1] == 0.0
 
 
+def _quiet_end(path: Path, sound: float, silence: float) -> Path:
+    """A tone followed by silence, as many song files are."""
+    _ffmpeg("-f", "lavfi", "-i", f"sine=frequency=220:sample_rate=44100:duration={sound}",
+            "-af", f"apad=pad_dur={silence}", "-c:a", "pcm_s16le", str(path))
+    return path
+
+
+def test_the_last_sound_of_an_end_cue_falls_on_the_last_frame(tmp_path, footage):
+    job, _ = project(tmp_path, footage, _three_scenes())  # 360 frames, 12.012 s
+    first = song_file(tmp_path / "first.m4a", 20.0)
+    last = _quiet_end(tmp_path / "last.wav", 5.0, 3.0)
+    where = ("--job", str(job.directory))
+    result = run_cli("music", "--cue", f"{first}@sc001", "--cue", f"{last}@end", "--apply", *where)
+    assert not any("silent" in n or "before the" in n for n in result["notes"])
+    items = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"]
+    heard = round(5 * RATE)
+    assert abs(items[1]["at"] - (360 - heard)) <= 3 and items[1]["at"] + items[1]["frames"] == 360
+    assert items[1]["in"] == "0/1" and items[1]["ends"] == "film"
+    assert items[0]["at"] + items[0]["frames"] == items[1]["at"]
+    # Asked for again without cues, it is worked out again.
+    again = run_cli("music", "--apply", *where)
+    assert [c["from"] for c in again["cues"]] == [c["from"] for c in result["cues"]]
+
+
+def test_a_song_longer_than_the_film_is_joined_partway_to_end_with_it(tmp_path, footage):
+    job, _ = project(tmp_path, footage, _three_scenes())
+    song = _quiet_end(tmp_path / "long.wav", 20.0, 4.0)
+    run_cli("music", "--cue", f"{song}@end", "--apply", "--job", str(job.directory))
+    item = next(t for t in json.loads(job.timeline_file.read_text())["tracks"] if t.get("role") == "music")["items"][0]
+    assert (item["at"], item["frames"]) == (0, 360)
+    assert abs(float(parse_fraction(item["in"])) - (20 - 360 / float(RATE))) < 0.15
+
+
+def test_a_song_that_stops_in_silence_is_reported_and_end_cues_are_checked(tmp_path, footage):
+    job, _ = project(tmp_path, footage, _three_scenes())
+    song = _quiet_end(tmp_path / "tail.wav", 9.0, 6.0)
+    where = ("--job", str(job.directory))
+    result = run_cli("music", "--cue", f"{song}@sc001", *where)
+    assert any("falls silent" in n and "@end" in n for n in result["notes"])
+    for argv in (("--cue", f"{song}@end", "--cue", f"{song}@sc002"), ("--cue", f"{song}@sc003", "--cue", f"{song}@end"),
+                 ("--cue", f"{song}@end+9.5")):
+        assert cli_main(["music", *argv, *where]) != 0, argv
+
+
 def test_a_song_that_runs_out_is_reported_and_wrong_cues_are_refused(tmp_path, footage, capsys):
     job, _ = project(tmp_path, footage, _three_scenes())
     short = beat_song(tmp_path / "short.wav", 0.0, 0.5, 4.0)

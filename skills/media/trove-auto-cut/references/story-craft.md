@@ -160,8 +160,10 @@ scene (`"mute": true`), and lift the quiet voices that matter (`"gain": 6`).
 Loud peaks are limited where they happen. See "Music and the camera's own
 sound" in `music.md`.
 
-`derive` makes a new clip from a source range: `--freeze`, `--speed`, or
-`--zoom 1:1.6 --focus 0.4,0.3` to move closer. Only a closer view keeps sound.
+`derive` makes a new clip from a source range: `--freeze`, `--speed`,
+`--zoom 1:1.6 --focus 0.4,0.3` to move closer, or `--title` for an opening
+title behind the skyline (see `scenes.md`). Only a closer view and a title
+keep sound.
 Give each effect a reason: a freeze for a punchline, speed for a dull walk, a
 slow move closer for a reaction. A film in which every shot has one looks
 restless.

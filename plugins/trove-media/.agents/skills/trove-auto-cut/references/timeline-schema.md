@@ -148,7 +148,9 @@ entry with `photo_clip` was made by `photos clip`. It names the look, the photos
 the page it was drawn from and `use`, the range between the spare frames at both
 ends, which a new item takes when In, Out and Length are empty. A clip made by
 `derive` is an ordinary media entry with `origin: "derived"`, and its `derived`
-field names the source, the range and the effect.
+field names the source, the range and the effect. A music item placed by
+`--cue SONG@end` carries `ends: "film"`, so that it keeps ending the film when
+opening or ending scenes are added or removed.
 
 Every item has an `id` that never changes. IDs are lowercase letters, digits,
 `-` or `_`, up to 32 characters, and are unique across items and rejected

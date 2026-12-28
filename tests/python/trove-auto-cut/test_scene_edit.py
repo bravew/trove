@@ -66,6 +66,27 @@ def test_insert_replace_and_remove_both_ends(tmp_path):
     assert same == none and notes == ['there is no outro to remove']
 
 
+def test_a_song_timed_to_the_end_still_ends_the_film_with_scenes(tmp_path):
+    job, timeline, media = film(tmp_path)
+    music = next(t for t in timeline['tracks'] if t.get('role') == 'music')
+    music['items'] = [
+        {'id': 'mu001', 'type': 'clip', 'media': 'song', 'in': '0/1', 'at': 0, 'frames': 150},
+        {'id': 'mu002', 'type': 'clip', 'media': 'own', 'in': '0/1', 'at': 150, 'frames': 120, 'ends': 'film'},
+    ]
+    ended, _ = apply(job, timeline, media, 'outro', {'title': 'Home'}, 60)
+    assert songs(ended) == [('song', 0, 210, '0/1'), ('own', 210, 120, '0/1')]
+    back, _ = apply(job, ended, media, 'outro', None)
+    assert songs(back) == songs(timeline)
+
+
+def test_one_end_timed_song_reaches_back_to_cover_a_new_outro(tmp_path):
+    job, timeline, media = film(tmp_path)
+    item = next(t for t in timeline['tracks'] if t.get('role') == 'music')['items'][0]
+    item.update({'in': '50/1', 'ends': 'film'})
+    longer, _ = apply(job, timeline, media, 'outro', {'title': 'Home'}, 60)
+    assert songs(longer) == [('song', 0, 330, '48/1')]
+
+
 def test_natural_music_stays_on_the_cut_and_keeps_beats(tmp_path):
     job, timeline, media = film(tmp_path)
     main_track(timeline)['items'][1]['beat'] = {'n': 3, 'error_frames': 0}

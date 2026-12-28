@@ -22,6 +22,22 @@ roughcut scenes intro --compare road-trip-journal cinematic-destination memory-b
 roughcut scenes outro --theme final-postcard --title 'Until next time' --seconds 4 --job JOB
 ```
 
+## A title that rises behind the skyline
+
+For a film that opens on scenery, `derive` writes the title into the shot itself. The letters rise from behind hills or roofs, which pass in front of them while the camera moves. Pick a reviewed wide shot with a bright sky above a darker skyline: a drone shot, a drive or a slow pan.
+
+```sh
+roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --job JOB
+```
+
+- `--title` is one line. `--caption` adds up to three lines in the lower left under a short rule. Use only words the user confirmed.
+- `--place X,Y` puts the middle of the title and its baseline (default `0.5,0.18`). Move it so the skyline covers only the foot of a few letters.
+- `--font PATH` draws with a font file whose licence allows it. Without it the film's title fonts are used, and else the system's.
+- `--sky-level` is the brightness above which a pixel counts as sky (default 0.53). Lower it for a grey or evening sky. `--front` draws the title over everything when there is no skyline to hide behind.
+- The command refuses when less than half of the title would be in view. It needs at least four seconds of footage.
+
+The result is a new clip with the sound of its source. Put its media id first in the draft or in a new storyboard row, and look at it with `sheet ID` before showing the user. If colour is on, run `color plan` again. Give the film no other opening title or `scenes intro` on top of it. A still sky works best; footage that was already graded to a dark sky may need `--sky-level`.
+
 ## Make a background or poster
 
 ```sh

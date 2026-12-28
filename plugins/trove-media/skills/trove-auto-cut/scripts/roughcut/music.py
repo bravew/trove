@@ -23,7 +23,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import metadata, speech
+from . import decode, metadata, speech
 from .common import (
     Job,
     RoughCutError,
@@ -65,6 +65,7 @@ SHORTEST_SHOT_S = Fraction(1, 2)
 FLASH_FRAMES = 6  # the preview reports anything shorter
 POINTS, POINT_GAP_S = 6, 3.0
 SILENT_LUFS = -60.0
+SILENT_RMS = 10 ** (-50 / 20)  # quieter than this, the end of a song file is silence
 MATCH_DB = 15  # the most one song is turned up or down to match the first
 CUE_FADE_S = Fraction(1)  # one song turns into the next over this long
 STILLS = ("photo", "title")
@@ -620,7 +621,33 @@ def media_entry(job: Job, media_doc: dict, path: Path) -> dict:
     return entry
 
 
-def place(timeline: dict, entry: dict) -> list[str]:
+def audible_seconds(path: Path, duration: Fraction) -> Fraction:
+    """Where the sound of a song ends.  Many files run on in silence."""
+    total, window = float(duration), 800  # a tenth of a second at 8 kHz
+    for back in (min(60.0, total), total):
+        start = total - back
+        samples = decode.read_sound(path, start, back, 8000, 1)[:, 0]
+        samples = np.pad(samples, (0, -len(samples) % window)).reshape(-1, window)
+        loud = np.flatnonzero(np.sqrt(np.mean(np.square(samples), axis=1)) > SILENT_RMS)
+        if loud.size:
+            return min(duration, fraction_from_float(start + (int(loud[-1]) + 1) / 10))
+        if start <= 0:
+            break
+    return duration  # silent throughout: leave it as it is
+
+
+def _silent_tail(name: str, frames: int, skip: Fraction, audible: Optional[Fraction], rate: Fraction) -> Optional[str]:
+    """What to say when a song is placed with more than a second of silence at its end."""
+    if audible is None:
+        return None
+    silent = frames - max(0, floor_frames(audible - skip, rate))
+    if silent <= rate:
+        return None
+    return (f"{name} falls silent {float(frames_to_seconds(silent, rate)):.1f} s before it stops; "
+            "--cue SONG@end times the last sound of a song to the end of the film")
+
+
+def place(timeline: dict, entry: dict, audible: Optional[Fraction] = None) -> list[str]:
     """One music item over the whole programme, as far as the song reaches."""
     rate = parse_rate(timeline["rate"])
     length = max((i["at"] + i["frames"] for t in visible_tracks(timeline, "video") for i in t["items"]), default=0)
@@ -643,15 +670,18 @@ def place(timeline: dict, entry: dict) -> list[str]:
     if old and old.get("gain"):
         item["gain"] = old["gain"]
     track.update(enabled=True, items=[item])
+    notes = []
     if frames < length:
-        return [f"the song ends {float(frames_to_seconds(length - frames, rate)):.1f} s before the picture and fades out there"]
-    return []
+        notes.append(f"the song ends {float(frames_to_seconds(length - frames, rate)):.1f} s before the picture and fades out there")
+    silent = _silent_tail(Path(entry["path"]).name, frames, start, audible, rate)
+    return notes + ([silent] if silent else [])
 
 
 def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]:
     """One music item for each cue, from its scene to the next cue or the end of the song.
 
-    ``cues`` hold a media ``entry``, a ``scene`` id and ``skip`` seconds into the song.
+    ``cues`` hold a media ``entry``, a ``scene`` id and ``skip`` seconds into the song, and may say how many
+    seconds of the song are ``audible``.  The scene ``end`` puts the last sound of the song on the last frame.
     Returns the items in cue order and what the user should know.
     """
     rate = parse_rate(timeline["rate"])
@@ -661,12 +691,30 @@ def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]
     starts: dict[str, int] = {}
     for item in main_track(timeline)["items"]:
         starts.setdefault(item.get("scene") or "", item["at"])
-    unknown = [c["scene"] for c in cues if c["scene"] not in starts]
+    if any(c["scene"] == "end" for c in cues[:-1]):
+        raise RoughCutError("only the last cue can be at the end")
+    ending = cues[-1] if cues[-1]["scene"] == "end" else None
+    scened = cues[:-1] if ending else cues
+    unknown = [c["scene"] for c in scened if c["scene"] not in starts]
     if unknown:
         raise RoughCutError(f"there is no scene {', '.join(unknown)} with a shot in it; see the storyboard for the scene order")
-    at = [starts[c["scene"]] for c in cues]
+    at = [starts[c["scene"]] for c in scened]
     if any(b <= a for a, b in zip(at, at[1:])):
         raise RoughCutError("give the cues in the order of the film, one for each scene")
+    if ending:
+        heard = floor_frames(ending.get("audible", parse_fraction(ending["entry"]["duration"])) - ending["skip"], rate)
+        name = Path(ending["entry"]["path"]).name
+        if heard < 1:
+            raise RoughCutError(f"{name} has no sound left {float(ending['skip']):g} s into the song")
+        begin = length - heard
+        if at and begin <= at[-1]:
+            raise RoughCutError(
+                f"{name} has {float(frames_to_seconds(heard, rate)):.0f} s of sound, more than is left after "
+                f"{scened[-1]['scene']}; start it later in the song with @end+SECONDS")
+        if begin < 0:  # longer than the film: join it partway through
+            cues = [*scened, {**ending, "skip": ending["skip"] + frames_to_seconds(-begin, rate)}]
+            begin = 0
+        at.append(begin)
     track = next((t for t in timeline["tracks"] if t.get("role") == "music"), None)
     if track is None:
         taken = {t["id"] for t in timeline["tracks"]}
@@ -692,6 +740,8 @@ def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]
         taken_ids.add(item["id"])
         if old and old.get("gain"):
             item["gain"] = old["gain"]
+        if cue["scene"] == "end":
+            item["ends"] = "film"  # scenes added later move it, so that it still ends the film
         before = track["items"][-1] if track["items"] else None
         if before and before["at"] + before["frames"] == item["at"]:
             fade = min(round_frames(CUE_FADE_S, rate), before["frames"], frames)
@@ -700,6 +750,9 @@ def place_cues(timeline: dict, cues: list[dict]) -> tuple[list[dict], list[str]]
             gap = float(frames_to_seconds(end - at[index] - frames, rate))
             what = "the next song" if index + 1 < len(cues) else "the picture does"
             notes.append(f"{name} ends {gap:.1f} s before {what}")
+        silent = _silent_tail(name, frames, cue["skip"], cue.get("audible"), rate)
+        if silent:
+            notes.append(silent)
         track["items"].append(item)
     if at[0] > 0:
         notes.append(f"there is no music for the first {float(frames_to_seconds(at[0], rate)):.1f} s")
@@ -856,7 +909,10 @@ def _run_cues(args: argparse.Namespace, job: Job, stored: dict, settings: dict) 
     edited = undo(timeline, stored.get("moves", []))
     if edited:
         notes.append(f"changed since the last match, so left where they are: {', '.join(edited)}")
-    items, said = place_cues(timeline, [{**c, "entry": media_entry(job, media_doc, c["track"])} for c in cues])
+    wanted = [{**c, "entry": media_entry(job, media_doc, c["track"])} for c in cues]
+    for cue in wanted:
+        cue["audible"] = audible_seconds(cue["track"], parse_fraction(cue["entry"]["duration"]))
+    items, said = place_cues(timeline, wanted)
     notes += said + match_loudness(items, [c["track"] for c in cues], rate)
     unknown = [s for s in settings["scenes"] if s not in {x["id"] for x in timeline.get("scenes", [])}]
     if unknown:
@@ -958,7 +1014,7 @@ def run_music_command(args: argparse.Namespace) -> dict:
             notes.append(f"changed since the last match, so left where they are: {', '.join(edited)}")
         entry = media_entry(job, media_doc, track)
         media_id = entry["id"]
-        notes += place(timeline, entry)
+        notes += place(timeline, entry, audible_seconds(track, parse_fraction(entry["duration"])))
         rate = parse_rate(timeline["rate"])
         song = next(i for t in timeline["tracks"] if t.get("role") == "music" for i in t["items"])
         song_at = frames_to_seconds(song["at"], rate) - parse_fraction(song["in"])

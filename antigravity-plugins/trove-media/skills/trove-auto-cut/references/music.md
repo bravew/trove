@@ -118,6 +118,12 @@ Ask before choosing one. Give each song a cue:
 - `notes` says when a song ends before the next one. Move a cue, start earlier
   in the song, or keep the gap for a moment of real sound.
 - Give the cues in the order of the film, one for each scene.
+- **End the film with the end of a song.** `--cue "home.mp3@end"`, as the last cue, puts the last sound of
+  the song on the last frame. The silence many files finish with is left out. The song starts where that
+  puts it, and the song before plays up to it. `@end+40` starts no earlier than 40 s into the song. A song
+  longer than the film is joined partway through. Scenes added afterwards move it so that it still ends
+  the film.
+- `notes` says when a song falls silent before it stops, because its file ends in silence.
 - `music --apply` alone uses the same cues again. Run it after scenes change
   length, because the songs do not move with them. One plain `music SONG` drops
   the cues.
