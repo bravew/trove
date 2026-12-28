@@ -1158,7 +1158,7 @@
           vehicleGroup.rotation.y = -(headingDeg || 0) * DEG;
         }
 
-        const tiltRad = clamp(cameraTiltDeg || 46, 10, 62) * DEG;
+        const tiltRad = clamp(cameraTiltDeg || 46, 10, 75) * DEG;
         camera.position.set(0, CAM_DIST * Math.cos(tiltRad), CAM_DIST * Math.sin(tiltRad));
         camera.lookAt(0, mode === 'train' ? 0.05 : 0.20, 0);
 

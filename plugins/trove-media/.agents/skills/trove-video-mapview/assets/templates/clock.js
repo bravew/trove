@@ -386,9 +386,27 @@
     };
   }
 
+  /** The low drive camera: `route.mjs` computed its keyframes (see `scripts/lib/chase.mjs`). */
+  function chaseCameraForLeg(leg, u, pt) {
+    const frames = leg.chase.frames;
+    const x = u * (frames.length - 1);
+    const i = Math.min(frames.length - 2, Math.floor(x));
+    const [lat, lng, ground, range, tilt, heading, vehicleAlt] = frames[i].map((v, k) =>
+      lerp(v, frames[i + 1][k], x - i)
+    );
+    return {
+      center: { lat, lng: ((((lng + 180) % 360) + 360) % 360) - 180, altitude: ground },
+      range,
+      tilt,
+      heading: ((heading % 360) + 360) % 360,
+      vehicle: { ...pt, pitch: 0, altitude: vehicleAlt },
+    };
+  }
+
   function cameraForLeg(leg, u) {
     const clampedU = clamp(u, 0, 1);
     const pt = sampleLegPoint(leg, clampedU);
+    if (leg.chase && leg.view !== 'globe') return chaseCameraForLeg(leg, clampedU, pt);
     const bell = Math.sin(Math.PI * clampedU);
 
     if (leg.view === 'globe') {
@@ -484,6 +502,33 @@
     const deg = (northShiftM / 6371008.8) * RAD_TO_DEG;
     const baseLat = Number(cam && cam.center && cam.center.lat) || 0;
     return clamp(baseLat + deg, -85, 85) - baseLat;
+  }
+
+  /** Part of the way from one leg's camera to another's. */
+  function blendCameras(a, b, u) {
+    let lng = lerp(a.center.lng, unwrapPairLng(a.center.lng, b.center.lng), u);
+    lng = ((lng + 180) % 360 + 360) % 360 - 180;
+    return {
+      center: {
+        lat: lerp(a.center.lat, b.center.lat, u),
+        lng,
+        altitude: lerp(a.center.altitude || 0, b.center.altitude || 0, u),
+      },
+      range: Math.exp(lerp(Math.log(a.range), Math.log(b.range), u)),
+      tilt: lerp(a.tilt, b.tilt, u),
+      heading: interpolateAngleDeg(a.heading || 0, b.heading || 0, u),
+    };
+  }
+
+  /** The camera centre moved so the picture slides down by `latOffset` degrees of ground. */
+  function shiftUpScreen(cam, latOffset) {
+    const h = (cam.heading || 0) * DEG_TO_RAD;
+    const cos = Math.max(0.15, Math.cos(cam.center.lat * DEG_TO_RAD));
+    return {
+      lat: cam.center.lat + latOffset * Math.cos(h),
+      lng: cam.center.lng + (latOffset * Math.sin(h)) / cos,
+      altitude: cam.center.altitude || 0,
+    };
   }
 
   /** A pin scene: the camera settles over the places while their pins drop in one after another. Nothing travels. */
@@ -608,7 +653,7 @@
         finishBadgeOpacity: 0,
         outroSummaryOpacity: 0,
         ...vis,
-        camera: { ...cam, heading: 0 },
+        camera: { ...cam },
         vehicle: cam.vehicle,
         traveledKm: 0,
       };
@@ -673,12 +718,7 @@
           ...vis,
           camera: {
             ...endCam,
-            center: {
-              lat: endCam.center.lat + latOffset * nudge,
-              lng: endCam.center.lng,
-              altitude: endCam.center.altitude || 0,
-            },
-            heading: 0,
+            center: shiftUpScreen(endCam, latOffset * nudge),
           },
           vehicle: endCam.vehicle,
           traveledKm: route.totalDistanceKm,
@@ -687,16 +727,20 @@
 
       const afterPause = elapsed - pauseEnd;
       const pullDur = Math.max(0.001, dur - pauseEnd);
-      const moveDur = pullDur > 2.2 ? Math.min(pullDur, 1.85) : pullDur;
+      // A low camera takes longer when it has far to turn.
+      const turnSec = leg.chase
+        ? Math.abs((((((route.outroCamera && Number(route.outroCamera.heading)) || 0) - endCam.heading) % 360) + 540) % 360 - 180) / 50
+        : 0;
+      const moveDur = pullDur > 2.2 ? Math.min(pullDur, Math.max(1.85, turnSec)) : pullDur;
       const pullRaw = clamp(afterPause / moveDur, 0, 1);
       const pullU = easeInOutCubic(pullRaw);
-      const startLat = endCam.center.lat + latOffset;
+      const startCenter = shiftUpScreen(endCam, latOffset);
       const targetCenter =
         (route.outroCamera && route.outroCamera.center) ||
         (route.bounds && route.bounds.center) ||
         endCam.center;
-      const bLng = unwrapPairLng(endCam.center.lng, targetCenter.lng);
-      let cLng = lerp(endCam.center.lng, bLng, pullU);
+      const bLng = unwrapPairLng(startCenter.lng, targetCenter.lng);
+      let cLng = lerp(startCenter.lng, bLng, pullU);
       cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
 
       const fullRange =
@@ -765,13 +809,13 @@
         ...vis,
         camera: {
           center: {
-            lat: lerp(startLat, targetCenter.lat, pullU),
+            lat: lerp(startCenter.lat, targetCenter.lat, pullU),
             lng: cLng,
-            altitude: 0,
+            altitude: lerp(startCenter.altitude, 0, pullU),
           },
           range: Math.exp(lerp(Math.log(endCam.range), Math.log(Math.max(endCam.range, fullRange)), pullU)),
           tilt: lerp(endCam.tilt, targetTilt, pullU),
-          heading: interpolateAngleDeg(0, targetHeading, pullU),
+          heading: interpolateAngleDeg(endCam.heading || 0, targetHeading, pullU),
         },
         vehicle: endCam.vehicle,
         traveledKm: route.totalDistanceKm,
@@ -795,9 +839,6 @@
         const inStop = elapsed < stopDur;
         const turnRaw = inStop ? 0 : clamp((elapsed - stopDur) / turnDur, 0, 1);
         const turnU = easeInOutCubic(turnRaw);
-        const bLng = unwrapPairLng(cA.center.lng, cB.center.lng);
-        let cLng = lerp(cA.center.lng, bLng, turnU);
-        cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
         const nextStopFade = inStop ? 0 : clamp(turnRaw / 0.70, 0, 1);
         const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
         const heading = interpolateAngleDeg(cA.vehicle.heading || 0, cB.vehicle.heading || 0, turnU);
@@ -824,15 +865,10 @@
           outroSummaryOpacity: 0,
           outroSummaryElapsed: 0,
           ...vis,
-          camera: {
-            center: { lat: lerp(cA.center.lat, cB.center.lat, turnU), lng: cLng, altitude: 0 },
-            range: Math.exp(lerp(Math.log(cA.range), Math.log(cB.range), turnU)),
-            tilt: lerp(cA.tilt, cB.tilt, turnU),
-            heading: 0,
-          },
+          camera: blendCameras(cA, cB, turnU),
           vehicle: {
             ...cA.vehicle,
-            altitude: 0,
+            altitude: fromLeg.chase ? cA.vehicle.altitude : 0,
             altitudeNorm: 0,
             pitch: 0,
             heading,
@@ -873,7 +909,7 @@
           outroSummaryOpacity: 0,
           outroSummaryElapsed: 0,
           ...vis,
-          camera: { ...cA, heading: 0 },
+          camera: { ...cA },
           vehicle: cA.vehicle,
           traveledKm: fromLeg.endCumulativeKm,
         };
@@ -883,9 +919,6 @@
       const blendDur = Math.max(0.001, dur - pauseEnd);
       const blendRaw = clamp(afterPause / blendDur, 0, 1);
       const blendU = easeInOutCubic(blendRaw);
-      const bLng = unwrapPairLng(cA.center.lng, cB.center.lng);
-      let cLng = lerp(cA.center.lng, bLng, blendU);
-      cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
       const nextStopFade = clamp(blendRaw / 0.65, 0, 1);
       const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
       const labelOpacities = { ...vis.stopOpacities };
@@ -927,12 +960,7 @@
         outroSummaryOpacity: 0,
         outroSummaryElapsed: 0,
         ...vis,
-        camera: {
-          center: { lat: lerp(cA.center.lat, cB.center.lat, blendU), lng: cLng, altitude: 0 },
-          range: Math.exp(lerp(Math.log(cA.range), Math.log(cB.range), blendU)),
-          tilt: lerp(cA.tilt, cB.tilt, blendU),
-          heading: 0,
-        },
+        camera: blendCameras(cA, cB, blendU),
         vehicle: blendU < 0.5 ? cA.vehicle : cB.vehicle,
         traveledKm: fromLeg.endCumulativeKm,
       };
@@ -1010,7 +1038,7 @@
       outroSummaryOpacity: 0,
       outroSummaryElapsed: 0,
       ...vis,
-      camera: { ...cam, heading: 0 },
+      camera: { ...cam },
       vehicle: cam.vehicle,
       traveledKm,
     };

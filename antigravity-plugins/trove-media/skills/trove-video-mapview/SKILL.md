@@ -122,6 +122,9 @@ script for bilingual labels.
 - **High-speed rail waypoints:** Give every `train` leg its major intermediate
   stations as `waypoints` so the path follows the real line when live rail
   routing is unavailable.
+- **Scenic drives:** add `"camera": "chase"` (on the trip or one car leg) for a low camera over
+  3D terrain that turns gradually. Offer it for mountain or coast roads; see
+  `references/camera-grammar.md`.
 - **Layover vs. illustrated stops:** Put optional PNG landmark stickers inside
   `PROJECT/city-icons/` and set `stop.icon` / `stop.iconUrl`. Omit `icon` on a
   same-mode layover stop (e.g., an intermediate connecting airport) so the plane
