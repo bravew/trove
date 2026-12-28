@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 from PIL.TiffImagePlugin import IFDRational as R
 
-from roughcut import color_probe, ingest, metadata, places
+from roughcut import color_probe, ingest, metadata, music, places
 from roughcut.common import Job, RoughCutError, read_json, write_json
 from roughcut.timeline import validate_places_doc
 
@@ -554,6 +554,29 @@ def test_reingest_keeps_ids_and_user_edited_place_names(tmp_path):
     assert refreshed["places"][0]["name"] == "Old Port steps"
     assert refreshed["places"][0]["visibility"] == "hidden"
     assert read_json(job / "media.json")["files"][0]["id"] == entry_id
+
+
+def test_reingest_keeps_external_soundtrack_out_of_device_clock(tmp_path: Path) -> None:
+    media, job = tmp_path / "trip", Job(tmp_path / "job")
+    media.mkdir()
+    _clip(media / "camera.mp4", 1, creation_time="2026-10-03T14:05:09Z")
+    _ingest(media, job.directory, no_places=True)
+    doc = read_json(job.media_file)
+    clip = doc["files"][0]
+    song = tmp_path / "song.wav"
+    _ffmpeg(["-f", "lavfi", "-i", "sine=duration=1", str(song)])
+    track = music.media_entry(job, doc, song.resolve())
+    write_json(job.media_file, doc)
+    ingest.clock_correction(argparse.Namespace(job=str(job.directory), device=clip["device"], offset="-4s", from_media=None))
+    assert not job.load()["clocks"][clip["device"]].get("media")
+
+    _photo(media / "arrival.jpg")
+    _ingest(media, job.directory, no_places=True)
+    files = {e["path"]: e for e in read_json(job.media_file)["files"]}
+    assert "arrival.jpg" in files
+    assert files[clip["path"]]["id"] == clip["id"]
+    assert files[clip["path"]]["captured"]["utc"] == "2026-10-03T14:05:05Z"
+    assert files[track["path"]] == track
 
 
 def test_clock_correction_shifts_device_media_and_records_the_change(tmp_path):

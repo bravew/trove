@@ -459,7 +459,8 @@ def ingest_folder(args) -> dict:
     # are stored by physical device, because names can shift when files arrive.
     for clock in (job_doc.get("clocks") or {}).values():
         ids = clock.get("media")
-        affected = [e for e in entries if (e["id"] in ids if ids else e["device_key"] == clock.get("device_key"))]
+        # Only scanned files have camera clocks, never retained soundtracks or generated clips.
+        affected = [e for e, key in pending_device if (e["id"] in ids if ids else key == clock.get("device_key"))]
         if clock.get("utc_offset"):
             _apply_utc_offset(affected, clock["utc_offset"])
         if clock.get("offset_s"):
