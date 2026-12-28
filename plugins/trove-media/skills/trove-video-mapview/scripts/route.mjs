@@ -22,6 +22,8 @@ import {
   recommendedFullRouteRangeM,
   resamplePath,
 } from './lib/geo.mjs';
+import { buildChaseCamera } from './lib/chase.mjs';
+import { createElevationSampler } from './lib/terrain.mjs';
 import { getHudStrings, normalizeLocale, resolveUnits } from './lib/i18n.mjs';
 import {
   DEFAULT_GLOBE_THRESHOLD_KM,
@@ -449,6 +451,41 @@ function pinCamera(trip, stops, bounds, { aspect, cliView, globeThresholdKm }) {
 /**
  * Resolve trip.json into deterministic route.json (and scaffold index.html if needed).
  */
+const LEG_CAMERAS = new Set(['overview', 'chase']);
+
+/** The compass direction the camera looks at one end of a leg (`index` 0 or -1). */
+const chaseHeading = (leg, index) => (leg.chase ? leg.chase.frames.at(index)[5] : 0);
+
+/** Seconds for a low camera to swing between two headings; eased, it peaks near 150° a second. */
+function chaseTurnSec(from, to, chasing) {
+  if (!chasing) return 0;
+  return Math.abs((((to - from) % 360) + 540) % 360 - 180) / 50;
+}
+
+/** Give each drive that asks for `"camera": "chase"` its low camera path. */
+async function addChaseCameras(resolvedLegs, rawLegs, trip, { offline, mapStyle, quiet }) {
+  const wanted = resolvedLegs.filter((leg, i) => {
+    const camera = String(rawLegs[i].camera || trip.camera || 'overview').toLowerCase();
+    if (!LEG_CAMERAS.has(camera)) {
+      throw new Error(`Unsupported camera "${camera}". Expected "overview" or "chase".`);
+    }
+    return camera === 'chase' && leg.mode === 'car' && leg.view === 'terrain';
+  });
+  if (!wanted.length) return;
+  if (offline || mapStyle === 'classic-terrain') {
+    if (!quiet) console.warn('⚠️ The chase camera needs a 3D engine and online terrain. Using the overview camera.');
+    return;
+  }
+  const elevationAt = createElevationSampler();
+  for (const leg of wanted) {
+    try {
+      leg.chase = await buildChaseCamera(leg, elevationAt);
+    } catch (error) {
+      if (!quiet) console.warn(`⚠️ No terrain for ${leg.id} (${error.message}). Using the overview camera.`);
+    }
+  }
+}
+
 export async function buildRoute({
   tripPath,
   outDir,
@@ -598,6 +635,8 @@ export async function buildRoute({
     });
   }
 
+  await addChaseCameras(resolvedLegs, normalized.legs, trip, { offline, mapStyle, quiet });
+
   const introDurationSec = Number(
     Number.isFinite(Number(trip.introDurationSec)) ? Number(trip.introDurationSec) : 1.0
   );
@@ -664,7 +703,12 @@ export async function buildRoute({
 
     if (i < resolvedLegs.length - 1 && transitionDurationSec > 0) {
       const trStart = Number(cursor.toFixed(3));
-      const trEnd = Number((cursor + transitionDurationSec).toFixed(3));
+      // A low camera that has to swing round gets the time to do it gently.
+      const next = resolvedLegs[i + 1];
+      const turnSec = chaseTurnSec(chaseHeading(leg, -1), chaseHeading(next, 0), leg.chase || next.chase);
+      const stopSec = turnSec ? turnSec + (stopMap.get(leg.toId)?.icon ? 1.55 : 1.0) : 0;
+      const durationSec = Number(Math.max(transitionDurationSec, stopSec).toFixed(3));
+      const trEnd = Number((cursor + durationSec).toFixed(3));
       segments.push({
         id: `transition-${i + 1}`,
         type: 'transition',
@@ -673,22 +717,27 @@ export async function buildRoute({
         legIndex: i + 1,
         start: trStart,
         end: trEnd,
-        duration: transitionDurationSec,
+        duration: durationSec,
       });
       cursor = trEnd;
     }
   }
 
   if (!isPins && outroDurationSec > 0) {
+    const last = resolvedLegs[resolvedLegs.length - 1];
+    const pauseSec = 0.55 + (outroPauseSec ?? 1.0);
+    const turnSec = chaseTurnSec(chaseHeading(last, -1), Number(trip.outroCamera?.heading) || 0, last.chase);
+    // Only a trip that already pulls back is lengthened.
+    const outroSec = outroDurationSec > pauseSec ? Math.max(outroDurationSec, pauseSec + turnSec) : outroDurationSec;
     const outStart = Number(cursor.toFixed(3));
-    const outEnd = Number((cursor + outroDurationSec).toFixed(3));
+    const outEnd = Number((cursor + outroSec).toFixed(3));
     segments.push({
       id: 'outro',
       type: 'outro',
       legIndex: resolvedLegs.length - 1,
       start: outStart,
       end: outEnd,
-      duration: outroDurationSec,
+      duration: outroSec,
     });
     cursor = outEnd;
   }

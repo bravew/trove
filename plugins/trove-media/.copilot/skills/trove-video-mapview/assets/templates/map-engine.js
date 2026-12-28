@@ -349,7 +349,8 @@
     const hRad = (Number(cam.heading) || 0) * DEG;
     const dx = eastM * Math.cos(hRad) - northM * Math.sin(hRad);
     const dy = eastM * Math.sin(hRad) + northM * Math.cos(hRad);
-    const dz = (target.altitude || 0) - (cam.center.altitude || 0);
+    // A place given without a height is taken to stand at the camera target's height.
+    const dz = (target.altitude ?? cam.center.altitude ?? 0) - (cam.center.altitude || 0);
 
     const tiltRad = (cam.tilt || 0) * DEG;
     const cosT = Math.cos(tiltRad);
@@ -774,6 +775,8 @@
       const forceSettle =
         isFirstFrame ||
         phaseChanged ||
+        // A low camera sees new tiles every frame.
+        Boolean(route.legs[state.legIndex]?.chase) ||
         jumpDist > 0.35 ||
         relRangeDiff > 0.12 ||
         framesSinceSettle >= 24;
@@ -882,7 +885,7 @@
           x: vScreen.x,
           y: vScreen.y,
           mode: activeLeg.mode,
-          headingDeg: v.heading || 0,
+          headingDeg: (v.heading || 0) - (cam.heading || 0),
           pitchDeg: v.pitch || 0,
           altitudeNorm: v.altitudeNorm || 0,
           cameraTiltDeg: cam.tilt || 46,
@@ -1089,6 +1092,7 @@
    * Tier 2: Zero-Key Online MapLibre GL JS v5 (OpenFreeMap Liberty + AWS Terrarium 3D DEM + Globe Projection).
    */
   function createMapLibre3DAdapter(container, route, config) {
+    const hasChase = (route.legs || []).some((leg) => leg.chase);
     let map = null;
     let currentProj = null;
     let vehicleOverlay = null;
@@ -1186,6 +1190,7 @@
           : rangeToZoom(route.legs[0].cameraHints.endpointRangeM || 50000),
         pitch: route.pins ? route.pins.tilt : route.legs[0].view === 'globe' ? 18 : 54,
         bearing: 0,
+        ...(hasChase ? { maxPitch: 75 } : {}),
         fadeDuration: 0,
         interactive: false,
         attributionControl: false, // Video renders place OpenStreetMap/OpenFreeMap attribution in end credits or description
@@ -1213,7 +1218,8 @@
         encoding: 'terrarium',
         maxzoom: 15,
       });
-      map.setTerrain({ source: 'terrarium-dem', exaggeration: 1.5 });
+      // The chase camera's line of sight was computed against true heights.
+      map.setTerrain({ source: 'terrarium-dem', exaggeration: hasChase ? 1 : 1.5 });
 
       const style = map.getStyle();
       const layers = style && Array.isArray(style.layers) ? style.layers : [];
@@ -1577,7 +1583,7 @@
             x: pt.x,
             y: pt.y,
             mode: activeLeg.mode,
-            headingDeg: state.vehicle.heading || 0,
+            headingDeg: (state.vehicle.heading || 0) - (state.camera.heading || 0),
             pitchDeg: state.vehicle.pitch || 0,
             altitudeNorm: state.vehicle.altitudeNorm || 0,
             cameraTiltDeg: state.camera.tilt || 46,
@@ -1595,7 +1601,7 @@
           vehicleOverlay.style.display = 'block';
           const pt = map.project([state.vehicle.lng, state.vehicle.lat]);
           vehicleOverlay.innerHTML = window.TravelMapVehicles.svgForMode(activeLeg.mode, activeLeg.color);
-          const rot = state.vehicle.heading || 0;
+          const rot = (state.vehicle.heading || 0) - (state.camera.heading || 0);
           vehicleOverlay.style.transform = `translate3d(${pt.x.toFixed(2)}px, ${pt.y.toFixed(2)}px, 0) translate(-50%, -50%) rotate(${rot.toFixed(1)}deg)`;
         }
       }

@@ -6,6 +6,10 @@ release process.
 
 ## Unreleased
 
+- **`trove-video-mapview` has a low drive camera.** `"camera": "chase"` on a trip or car leg
+  follows the road low over 3D terrain, turns gradually, and rises only where a mountain would
+  hide the road. It reads public Terrain Tiles on AWS. Without it, renders are unchanged.
+
 ### Behavior changes — read before upgrading
 
 - **`trove-rough-cut` is now `trove-auto-cut`.** Call it by the new name; the old
