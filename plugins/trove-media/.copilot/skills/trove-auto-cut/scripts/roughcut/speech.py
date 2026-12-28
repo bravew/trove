@@ -22,6 +22,7 @@ HOP = 160  # 10 ms
 WINDOW = 640  # 40 ms
 SPECTRUM = 2048
 JOIN_GAP_S = 0.30
+SILENT_RMS = 10 ** (-55 / 20)  # no voice is this quiet
 MIN_SPEECH_S = 0.20
 EDGE_S = 0.06
 VOICE_ON, VOICE_OFF = 0.5, 0.35
@@ -151,11 +152,35 @@ def transcript(job: Job, media_id: str) -> Optional[Ranges]:
     return None if lines is None else [(start, end) for start, end, _ in lines]
 
 
+def _with_sound(job: Job, entry: dict, source: Path, ranges: Ranges) -> Ranges:
+    """Without the sentences that lie over silence: engines write words where nobody speaks."""
+    if not ranges or not entry.get("has_audio"):
+        return ranges
+    first = max(0.0, min(a for a, _ in ranges))
+    last = max(b for _, b in ranges)
+    wav = job.audio_dir / f"{entry['id']}.wav"
+    samples, rate = decode.read_wav(wav) if wav.is_file() else (None, 0)
+    if rate == RATE:
+        samples = np.asarray(samples[int(first * rate):int(last * rate) + 1]).reshape(-1)
+    else:
+        samples = decode.read_sound(source, first, last - first, RATE, 1)[:, 0]
+    window = RATE // 10
+
+    def heard(start: float, end: float) -> bool:
+        part = samples[max(0, int((start - first) * RATE)):int((end - first) * RATE)]
+        if not len(part):
+            return True  # nothing to measure, so the transcript stands
+        part = np.pad(part, (0, -len(part) % window)).reshape(-1, window)
+        return bool(np.sqrt(np.mean(np.square(part), axis=1)).max() > SILENT_RMS)
+
+    return [(a, b) for a, b in ranges if heard(a, b)]
+
+
 def ranges_near(job: Job, entry: dict, source: Path, start: float, end: float) -> tuple[Ranges, str]:
     """Speech in one source between two times, and where that knowledge comes from."""
     known = transcript(job, entry["id"])
     if known is not None:
-        return [r for r in known if r[1] > start and r[0] < end], "transcript"
+        return _with_sound(job, entry, source, [r for r in known if r[1] > start and r[0] < end]), "transcript"
     start = max(0.0, start)
     wav = job.audio_dir / f"{entry['id']}.wav"
     samples, rate = decode.read_wav(wav) if wav.is_file() else (None, 0)

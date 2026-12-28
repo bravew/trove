@@ -430,7 +430,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("music", cmd_music, "build music.json from a soundtrack, and match cuts to its beat")
     p.add_argument("track", nargs="?", help="soundtrack file")
     p.add_argument("--cue", action="append", default=None, metavar="SONG@SCENE[+SECONDS]",
-                   help="start a song at a scene, that many seconds into the song; repeat it for each song")
+                   help="start a song at a scene, that many seconds into the song; repeat it for each song. "
+                        "SONG@end puts the last sound of the last song on the last frame")
     p.add_argument("--mode", choices=["key-moments", "full-rhythm", "background"], default=None)
     p.add_argument("--apply", action="store_true", help="place the soundtrack and move cuts to the rhythm")
     p.add_argument("--scenes", nargs="*", help="limit beat matching to these scene ids")
@@ -472,7 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--stills", action="store_true", help="draw a sheet of the styles and change nothing")
     p.add_argument("--text", help="the words on the sheet (default: the film's own titles)")
 
-    p = add("derive", cmd_derive, "make a freeze frame, another speed or a closer view as a new clip")
+    p = add("derive", cmd_derive, "make a freeze frame, another speed, a closer view or an opening title as a new clip")
     p.add_argument("media", help="media id of the footage")
     p.add_argument("--from", dest="start", help="start in source seconds")
     p.add_argument("--to", dest="end", help="end in source seconds")
@@ -481,6 +482,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--focus", metavar="X,Y", help="what stays in view, as shares of the picture from its top left (default 0.5,0.5)")
     p.add_argument("--freeze", metavar="SECONDS", help="hold the picture at this source time")
     p.add_argument("--hold", metavar="SECONDS", help="how long a freeze lasts (default 2)")
+    p.add_argument("--title", help="an opening title that rises from behind the skyline of a scenery shot")
+    p.add_argument("--caption", action="append", help="a line in the lower left under a rule; up to three, needs --title")
+    p.add_argument("--place", metavar="X,Y", help="middle of the title and its baseline, as shares of the picture (default 0.5,0.18)")
+    p.add_argument("--font", metavar="PATH", help="font file for the title and captions (default: the film's title fonts)")
+    p.add_argument("--theme", help="type for the kind of film: expedition, heritage, classic, coast, city or journal")
+    p.add_argument("--catalog", action="store_true", help="draw every theme on the shot as one sheet, and make no clip")
+    p.add_argument("--ink", metavar="COLOUR", help="title colour: auto (from the sky, the default), light, dark or #RRGGBB")
+    p.add_argument("--accent", metavar="COLOUR", help="rule over the captions: footage (default) or #RRGGBB")
+    p.add_argument("--sky-level", type=float, metavar="0-1", help="brightness above which a pixel counts as sky (default 0.53)")
+    p.add_argument("--front", action="store_true", help="draw the title over everything, not behind the skyline")
 
     p = add("pins", cmd_pins, "map pin settings")
     p.add_argument("action", choices=["on", "off", "add", "set", "hide", "list"])

@@ -36,7 +36,7 @@ from .sheets import picture_source, viewing_filters
 from .timeline import GROUPS, main_track, shown_media, visible_tracks
 from .transitions import blend
 
-RENDERER = 3  # raise it when the same input would give a different picture
+RENDERER = 4  # raise it when the same input would give a different picture
 WORKERS = 3
 # Each gallery is drawn by its own browser, one screenshot at a time, which leaves most cores idle.
 GALLERY_WORKERS = max(1, min(6, (os.cpu_count() or 2) // 2))
@@ -451,7 +451,7 @@ TITLE_BREAK = " // "  # between the main line of a title and its second line
 ACCENT = (255, 196, 61, 255)
 FADES_S = {"big": (Fraction(1, 5), Fraction(1, 5)), "poster": (Fraction(1, 10), Fraction(1, 5)), "label": (Fraction(3, 10), Fraction(3, 10))}
 LANDS = ("big", "poster")  # styles that arrive with a small zoom
-TITLE_RENDERER = 3  # raise it when styled text is drawn differently, so no old picture is reused
+TITLE_RENDERER = 4  # raise it when styled text is drawn differently, so no old picture is reused
 
 
 def _fit(draw: ImageDraw.ImageDraw, text: str, points: int, box: tuple[int, int], bold: bool,
@@ -815,12 +815,18 @@ def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int
         early = source_frame / 2 if how == "nearest" and clip_rate(entry) >= 2 * rate else source_frame / 4
         timing = [f"setpts=PTS-{float(start - seek + early):.9f}/TB",
                   f"fps={rate.numerator}/{rate.denominator}:start_time=0:round=up", *small]
+    looks = canvas.look(item, entry, source)
+    stated = ""
+    # Without a name in the file, the scaler takes YUV for BT.601 and shifts the colours of HD footage.
+    # Frames that a grade or LUT has made already say what they are.
+    if not looks and (info.get("hdr") or {}).get("space") in (None, "unknown"):
+        stated = f":in_color_matrix={cm.matrix_name(None, int(info['size'][1]))}"
     chain = [
         *timing,
         *_TURNS.get(int(entry.get("rotate_fix") or 0) % 360, ()),
-        *canvas.look(item, entry, source),
+        *looks,
         f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags={scaler}"
-        f":out_color_matrix={canvas.space.matrix}:out_range=tv",
+        f"{stated}:out_color_matrix={canvas.space.matrix}:out_range=tv",
         f"format={canvas.space.planar}",
         *sharpen,
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",

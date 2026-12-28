@@ -6,6 +6,15 @@ release process.
 
 ## Unreleased
 
+- **`trove-auto-cut` can open a film on a title behind the skyline.** `derive --title` writes the title into
+  a scenery shot, so hills and roofs pass in front of the letters, with optional caption lines below. Six themes
+  give type that suits the trip, `--catalog` previews them all on the shot, and the colours come from the footage.
+- **`trove-auto-cut` can end a film with the end of a song.** `music --cue SONG@end` puts the last sound of
+  the song on the last frame, skipping the silence at the end of the file, and says when a song falls silent
+  before it stops.
+- **`trove-auto-cut` keeps the colours of HD footage that does not name its colour matrix.** Ungraded clips
+  from such files, common on camcorders, were converted as if they were SD.
+- **`trove-auto-cut` no longer stops the music for words a transcript places over silence.**
 - **`trove-video-mapview` trains stay in one piece through sharp turns.** The train now has
   seven slimmer cars that share joints and follow a smoothed copy of the route, so tight corners
   no longer split it apart. The route line is unchanged, so the train can cut a sharp corner

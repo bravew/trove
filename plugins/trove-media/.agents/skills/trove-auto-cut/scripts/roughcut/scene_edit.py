@@ -18,6 +18,7 @@ from typing import Optional
 from .common import (
     RoughCutError,
     floor_frames,
+    frac_str,
     frames_to_seconds,
     parse_fraction,
     parse_rate,
@@ -251,6 +252,21 @@ def _music(
     total = lead + length + tail
     limit_end = total if now_out == "continuous" else lead + length
     starts = [0 if begin == 0 and now_in == "continuous" else lead + begin for _, begin, _, _ in cues]
+    if cues and cues[-1][0].get("ends") == "film":  # it keeps its length and moves with the end
+        item = cues[-1][0]
+        skip = parse_fraction(item.get("in") or "0/1")
+        lower = starts[-2] + 1 if len(cues) > 1 else 0
+        begin = limit_end - item["frames"]
+        if begin < lower:
+            item["in"] = frac_str(skip + frames_to_seconds(lower - begin, rate))
+            item["frames"] -= lower - begin
+            begin = lower
+        elif len(cues) == 1 and item["at"] == 0:  # it opened the film too: go further back in the song
+            earlier = min(begin, floor_frames(skip, rate))
+            item["in"] = frac_str(skip - frames_to_seconds(earlier, rate))
+            item["frames"] += earlier
+            begin -= earlier
+        starts[-1] = begin
     result: list[dict] = []
     for index, (item, begin, span, fills) in enumerate(cues):
         at = starts[index]

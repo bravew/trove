@@ -93,8 +93,8 @@ def has_cjk(text: str) -> bool:
 
 
 @functools.lru_cache(maxsize=64)
-def _face(path: str, size: int, weight: str):
-    font = ImageFont.truetype(path, size)
+def _face(path: str, size: int, weight: str, index: int = 0):
+    font = ImageFont.truetype(path, size, index=index)
     if weight:
         try:
             font.set_variation_by_name(weight)
@@ -104,8 +104,8 @@ def _face(path: str, size: int, weight: str):
 
 
 @functools.lru_cache(maxsize=4096)
-def _covers(path: str, weight: str, char: str) -> bool:
-    font = _face(path, 40, weight)
+def _covers(path: str, weight: str, char: str, index: int = 0) -> bool:
+    font = _face(path, 40, weight, index)
     return char.isspace() or _shape(font, char) != _shape(font, "\U0010fffe")
 
 
@@ -117,17 +117,18 @@ class Face:
 
     def __init__(self, line: str, size: int, spec: dict):
         order = ("cjk", "latin") if has_cjk(line) else ("latin", "cjk")
-        self.files = []  # (path, weight)
+        self.files = []  # (path, weight, place in a collection)
         for name in order:
             if spec.get(name):
                 weight = str(spec.get(f"{name}_weight") or "")
-                self.files.append((spec[name], weight))
+                self.files.append((spec[name], weight, int(spec.get(f"{name}_index") or 0)))
         self.size = size
 
     def runs(self, text: str) -> list[tuple[str, object]]:
         found: list[list] = []
         for char in text:
-            font = next((_face(path, self.size, weight) for path, weight in self.files if _covers(path, weight, char)), None)
+            font = next((_face(path, self.size, weight, index) for path, weight, index in self.files
+                         if _covers(path, weight, char, index)), None)
             if char.isspace() and found:
                 font = found[-1][1]
             font = font or font_for(char, self.size)
@@ -143,8 +144,8 @@ class Face:
     def draw(self, draw, xy: tuple[float, float], text: str, **style) -> None:
         """Like ``draw.text`` with the top left at ``xy``; every run stands on one baseline."""
         x, y = xy
-        path, weight = self.files[0]
-        baseline = y + _face(path, self.size, weight).getmetrics()[0]
+        path, weight, index = self.files[0]
+        baseline = y + _face(path, self.size, weight, index).getmetrics()[0]
         for part, font in self.runs(text):
             draw.text((x, baseline), part, font=font, anchor="ls", **style)
             x += font.getlength(part)
