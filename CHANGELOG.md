@@ -6,6 +6,9 @@ release process.
 
 ## Unreleased
 
+- **`trove-auto-cut` renders films with photo galleries much faster.** It draws the galleries
+  several at a time before rendering the picture, instead of mostly one at a time. The pictures
+  are the same.
 - **`trove-video-mapview` has a low drive camera.** `"camera": "chase"` on a trip or car leg
   follows the road low over 3D terrain, turns gradually, and rises only where a mountain would
   hide the road. It reads public Terrain Tiles on AWS. Without it, renders are unchanged.

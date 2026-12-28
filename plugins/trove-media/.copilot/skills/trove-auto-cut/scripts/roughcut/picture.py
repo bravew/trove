@@ -10,7 +10,9 @@ import functools
 import hashlib
 import io
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -36,6 +38,8 @@ from .transitions import blend
 
 RENDERER = 3  # raise it when the same input would give a different picture
 WORKERS = 3
+# Each gallery is drawn by its own browser, one screenshot at a time, which leaves most cores idle.
+GALLERY_WORKERS = max(1, min(6, (os.cpu_count() or 2) // 2))
 
 
 @dataclass(frozen=True)
@@ -1104,9 +1108,39 @@ def render_segment(canvas: Canvas, segment: Segment, folder: Path, prefix: str =
     return out, False
 
 
+def _draw_galleries(canvas: Canvas, segments: list[Segment], folder: Path) -> None:
+    """Draw the galleries that these segments still need, several at a time.
+
+    A gallery spans neighbouring segments, so segment workers that draw it on
+    demand wait for one another and mostly one browser runs at a time.
+    """
+    from .photoclip import can_draw, gallery_film
+
+    wanted: dict[str, dict] = {}
+    for segment in segments:
+        shown = [canvas.items[i] for i in (segment.a, segment.b) if i is not None]
+        galleries = [item for item in shown
+                     if item["type"] == "photo" and item.get("treatment") == "gallery" and not item.get("bookend")]
+        if galleries and not (folder / f"{_key(canvas, segment)}.mp4").is_file():
+            wanted.update((item["id"], item) for item in galleries)
+    if not wanted or not can_draw():
+        return
+
+    def draw(item: dict) -> None:
+        try:
+            gallery_film(canvas, item)
+        except (OSError, RoughCutError):
+            pass  # Its segment draws it again, with fewer browsers running, and reports the error.
+
+    with ThreadPoolExecutor(GALLERY_WORKERS) as pool:
+        for done, _ in enumerate(pool.map(draw, wanted.values()), 1):
+            print(f"gallery pass {done} of {len(wanted)}", file=sys.stderr, flush=True)
+
+
 def render_all(canvas: Canvas, segments: list[Segment], folder: Path, progress=None) -> tuple[list[Path], int]:
     """Render every segment in order.  Returns the files and how many were reused."""
     folder.mkdir(parents=True, exist_ok=True)
+    _draw_galleries(canvas, segments, folder)
     done = 0
     files: list[Path] = []
     reused = 0
