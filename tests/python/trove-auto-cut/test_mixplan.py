@@ -161,3 +161,21 @@ def test_an_editor_is_told_where_to_fade_the_song(tmp_path, footage):
     lost = {row["kind"]: row["detail"] for row in loss_report(timeline, "premiere", None, [{"from": 1.0, "to": 2.5, "why": "s1 leads"}])["lost"]}
     assert "1.0-2.5 s" in lost["music_fades"]
     assert "music_fades" not in {row["kind"] for row in loss_report(timeline, "premiere")["lost"]}
+
+
+def test_a_sentence_over_silence_is_not_speech(tmp_path):
+    """Engines write words over silent sound; those must not stop the music."""
+    import subprocess
+
+    from roughcut import speech
+    from roughcut.common import Job
+
+    source = tmp_path / "clip.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:sample_rate=16000:duration=2",
+                    "-af", "adelay=3000,apad=pad_dur=1", str(source)], check=True)
+    job = Job(tmp_path / "job")
+    (job.directory / "transcripts").mkdir(parents=True)
+    (job.directory / "transcripts" / "m1.json").write_text(
+        '[{"start": 0.5, "end": 2.0, "text": "Thank you."}, {"start": 3.2, "end": 4.5, "text": "look"}]', encoding="utf-8")
+    found, method = speech.ranges_near(job, {"id": "m1", "has_audio": True}, source, 0.0, 6.0)
+    assert method == "transcript" and found == [(3.2, 4.5)]
