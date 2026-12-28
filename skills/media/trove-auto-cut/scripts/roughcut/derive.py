@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from . import decode, skyline
+from . import decode, skyline, title_themes
 from . import color_math as cm
 from .common import RoughCutError, frac_str, frames_to_seconds, job_from_args, parse_fraction, round_frames, write_json
-from .fonts import title_font_stamp
+from .fonts import font_for, title_font_stamp
 from .formats import Space, clip_rate
 from .layout import find_media, typed_seconds
 from .timeline import load_media, load_timeline, new_id, validate_media
@@ -61,7 +61,8 @@ def title_of(args: Any) -> Optional[dict]:
     """The opening title that was asked for, or None."""
     text = " ".join(str(getattr(args, "title", None) or "").split())
     captions = [" ".join(line.split()) for line in (getattr(args, "caption", None) or []) if line.strip()]
-    given = [name for name in ("caption", "place", "font", "accent", "sky_level", "front") if getattr(args, name, None) not in (None, False)]
+    options = ("caption", "place", "font", "accent", "sky_level", "front", "theme", "ink", "catalog")
+    given = [name for name in options if getattr(args, name, None) not in (None, False)]
     if not text:
         if given:
             raise RoughCutError(f"--{given[0].replace('_', '-')} needs --title")
@@ -76,15 +77,21 @@ def title_of(args: Any) -> Optional[dict]:
         x = y = -1.0
     if not (0 <= x <= 1 and 0.05 <= y <= 0.55):
         raise RoughCutError("--place is X,Y as shares of the picture: the middle of the title and its baseline, with Y from 0.05 to 0.55")
-    accent = getattr(args, "accent", None) or skyline.ACCENT
-    if not re.fullmatch("#[0-9a-fA-F]{6}", accent):
-        raise RoughCutError("use #RRGGBB for --accent")
+    theme = getattr(args, "theme", None)
+    if theme and theme not in title_themes.THEMES:
+        raise RoughCutError(f"--theme is one of {', '.join(title_themes.THEMES)}")
+    accent = getattr(args, "accent", None) or "footage"
+    if accent != "footage" and not re.fullmatch("#[0-9a-fA-F]{6}", accent):
+        raise RoughCutError("use #RRGGBB or footage for --accent")
+    ink = getattr(args, "ink", None) or "auto"
+    if ink not in ("auto", "light", "dark") and not re.fullmatch("#[0-9a-fA-F]{6}", ink):
+        raise RoughCutError("--ink is auto, light, dark or #RRGGBB")
     level = getattr(args, "sky_level", None)
     level = skyline.SKY_LEVEL if level is None else float(level)
     if not 0.05 <= level <= 0.95:
         raise RoughCutError("--sky-level is from 0.05 to 0.95")
-    return {"text": text, "captions": captions, "place": [x, y], "accent": accent, "sky": level,
-            "front": bool(getattr(args, "front", False))}
+    return {"text": text, "captions": captions, "place": [x, y], "accent": accent, "ink": ink, "sky": level,
+            "front": bool(getattr(args, "front", False)), **({"theme": theme} if theme else {})}
 
 
 def recipe_of(entry: dict, args: Any) -> dict:
@@ -163,6 +170,111 @@ def _closer(frames: Iterator[np.ndarray], count: int, size: tuple[int, int], rec
             shown = (max(0.0, shown[0]), max(0.0, shown[1]), min(float(columns), shown[2]), min(float(rows), shown[3]))
             parts.append(np.asarray(plane.resize((columns, rows), Image.Resampling.BICUBIC, box=shown)).ravel())
         yield np.concatenate(parts).round().clip(0, top).astype(frame.dtype)
+
+
+def _still(source: Path, entry: dict, recipe: dict, widest: int = 1280) -> dict:
+    """One small frame from when the title has arrived, for choosing and checking its look."""
+    from .picture import HDR_TRANSFERS, _raw_frames, frame_values
+
+    info = decode.probe(source)
+    hdr = info.get("hdr") or {}
+    rate = clip_rate(entry)
+    turn = int(entry.get("rotate_fix") or 0) % 360
+    width, height = decode.display_size(info)
+    if turn % 180:
+        width, height = height, width
+    share = min(1.0, widest / width)
+    size = (max(2, int(width * share) // 2 * 2), max(2, int(height * share) // 2 * 2))
+    space = Space(10 if (hdr.get("bit_depth") or 8) > 8 else 8)
+    index = min(recipe["frames"] - 1, round(skyline.MIN_SECONDS * rate))
+    at = parse_fraction(recipe["in"]) + index / rate * parse_fraction(recipe.get("speed") or "1/1")
+    at = min(at, parse_fraction(entry["duration"]) - 1 / rate)
+    chain = ",".join([*_TURNS.get(turn, []), f"scale={size[0]}:{size[1]}:out_range=tv", f"format={space.planar}"])
+    command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{float(max(0, at)):.6f}", "-i", str(source),
+               "-map", "0:v:0", "-vf", chain, "-frames:v", "1", "-f", "rawvideo", "pipe:1"]
+    frame = next(iter(_raw_frames(command, size[0] * size[1] * 3 // 2, 1, entry["path"], frame_values(space)[1])))
+    if recipe["zoom"] != (1.0, 1.0):
+        first, last = recipe["zoom"]
+        zoom = first + (last - first) * index / max(1, recipe["frames"] - 1)
+        frame = next(_closer(iter([frame]), 1, size, {**recipe, "zoom": (zoom, zoom)}, space))
+    transfer = hdr.get("transfer") if hdr.get("transfer") in HDR_TRANSFERS else "bt709"
+    return {"frame": frame, "size": size, "depth": space.depth, "transfer": transfer,
+            "matrix": cm.matrix_name(hdr.get("space"), size[1]), "index": index, "rate": rate, "frames": recipe["frames"]}
+
+
+def _rgb_picture(frame: np.ndarray, still: dict) -> Image.Image:
+    """The planar frame as a picture.  HDR is shown as its signal, without tone mapping."""
+    width, height = still["size"]
+    step = 1 << (still["depth"] - 8)
+    luma = width * height
+    kr, kb = skyline._LUMA[still["matrix"]]
+    y = (frame[:luma].reshape(height, width).astype(np.float32) - 16 * step) / (219 * step)
+    cb, cr = (((frame[luma + part * luma // 4:luma + (part + 1) * luma // 4].reshape(height // 2, width // 2)
+                .astype(np.float32) - 128 * step) / (224 * step)).repeat(2, 0).repeat(2, 1) for part in (0, 1))
+    r, b = y + 2 * (1 - kr) * cr, y + 2 * (1 - kb) * cb
+    g = (y - kr * r - kb * b) / (1 - kr - kb)
+    return Image.fromarray((np.stack([r, g, b], -1).clip(0, 1) * 255 + 0.5).astype(np.uint8))
+
+
+def _colour_title(spec: dict, still: dict) -> tuple[dict, float]:
+    """``spec`` with its ink, shade and accent settled from the footage, and the contrast reached."""
+    title = skyline.Skyline({**spec, "accent": skyline.ACCENT, "ink": None}, still["size"], still["depth"], still["transfer"],
+                            still["matrix"], still["rate"], still["frames"])
+    width, height = still["size"]
+    luma = still["frame"][:width * height].reshape(height, width).astype(np.float32)
+    baseline = round(spec["place"][1] * height)
+    rows = slice(max(0, baseline - round(height * 0.14)), max(2, baseline))
+    columns = slice(width // 7, width - width // 7)
+    sky = title.sky(luma)[rows, columns] > 0.5
+    behind = luma[rows, columns][sky] if sky.any() else luma[rows, columns]
+    brightness = float(np.clip((np.median(behind) - title.black) / title.span / title.white, 0, 1))
+    hdr = still["transfer"] != "bt709"
+    accent = spec["accent"]
+    if accent == "footage":
+        accent = title_themes.ACCENT if hdr else title_themes.accent_from(_rgb_picture(still["frame"], still))
+    ink, shade, contrast = title_themes.ink_for(spec["ink"], brightness, accent)
+    return {**spec, "accent": accent, "ink": ink, "shade": shade}, contrast
+
+
+def _catalog(job: Any, source: Path, entry: dict, recipe: dict, film_fonts: Optional[dict]) -> dict:
+    """Every theme drawn on the shot itself, on one sheet, so the choice is made by looking."""
+    still = _still(source, entry, recipe)
+    choices = [(name, *title_themes.fonts_of(name), about["for"]) for name, about in title_themes.THEMES.items()]
+    if film_fonts:
+        choices.insert(0, ("film", film_fonts, ["your own title font"], "run without --theme"))
+    tiles, rows = [], []
+    for name, fonts, faces, purpose in choices:
+        captions = title_themes.fonts_of(name, True)[0] if name in title_themes.THEMES else None
+        spec, contrast = _colour_title({**recipe["title"], "theme": name, **({"font": fonts} if fonts else {}),
+                                        **({"caption_font": captions} if captions else {})}, still)
+        title = skyline.Skyline(spec, still["size"], still["depth"], still["transfer"], still["matrix"], still["rate"], still["frames"])
+        made = title.apply(still["index"], still["frame"])
+        picture = _rgb_picture(made, still).resize((960, round(960 * still["size"][1] / still["size"][0])), Image.Resampling.LANCZOS)
+        label = f"{name}: {purpose}"
+        tile = Image.new("RGB", (picture.width, picture.height + 44), (24, 24, 24))
+        tile.paste(picture, (0, 44))
+        ImageDraw.Draw(tile).text((14, 10), label, font=font_for(label, 22), fill=(235, 235, 235))
+        tiles.append(tile)
+        rows.append({"theme": name, "for": purpose, "fonts": faces or ["the usual font (this theme's faces are not installed)"],
+                     "ink": spec["ink"], "accent": spec["accent"], "contrast": round(contrast, 1),
+                     "in_view": None if spec["front"] else round(title.in_view(), 2)})
+    sheet = Image.new("RGB", (1920 + 12, sum(t.height + 12 for t in tiles[::2])), (0, 0, 0))
+    for number, tile in enumerate(tiles):
+        sheet.paste(tile, (number % 2 * (960 + 12), number // 2 * (tile.height + 12)))
+    out = job.directory / "sheets" / f"title-themes-{entry['id']}.jpg"
+    out.parent.mkdir(exist_ok=True)
+    sheet.save(out, quality=92)
+    notes = ["HDR footage: the sheet shows the signal without tone mapping"] if still["transfer"] != "bt709" else []
+    return {"command": "derive", "ok": True, "sheet": str(out.relative_to(job.directory)), "themes": rows, "notes": notes,
+            "next": "Open the sheet, choose the theme that fits the place and the story and reads well on this sky, "
+                    "show the user, then run derive again with --theme NAME instead of --catalog."}
+
+
+def _font_file(path: str) -> Path:
+    chosen = Path(path).expanduser().resolve()
+    if not chosen.is_file():
+        raise RoughCutError(f"there is no font at {chosen}")
+    return chosen
 
 
 def _render(source: Path, entry: dict, recipe: dict, out: Path) -> tuple[tuple[int, int], Optional[str]]:
@@ -295,17 +407,25 @@ def run_derive_command(args: Any) -> dict:
     if recipe.get("title"):
         from .picture import title_font
 
+        theme = recipe["title"].get("theme")
+        features = load_timeline(job.timeline_file).get("features", {}) if job.timeline_file.is_file() else {}
+        if getattr(args, "catalog", False):
+            own = getattr(args, "font", None)
+            return _catalog(job, source, entry, recipe,
+                            {"cjk": str(_font_file(own)), "latin": str(_font_file(own))} if own else title_font(job, features))
         if getattr(args, "font", None):
-            chosen = Path(args.font).expanduser().resolve()
-            if not chosen.is_file():
-                raise RoughCutError(f"there is no font at {chosen}")
-            fonts = {"cjk": str(chosen), "latin": str(chosen)}
+            fonts = {"cjk": str(_font_file(args.font)), "latin": str(_font_file(args.font))}
+        elif theme:
+            fonts = title_themes.fonts_of(theme)[0]
+            captions = title_themes.fonts_of(theme, True)[0]
+            if captions:
+                recipe["title"]["caption_font"] = captions
         else:
-            features = load_timeline(job.timeline_file).get("features", {}) if job.timeline_file.is_file() else {}
             fonts = title_font(job, features)
         if fonts:
             recipe["title"]["font"] = fonts
-            stamp = [title_font_stamp(fonts)]
+            stamp = [title_font_stamp(fonts), title_font_stamp(recipe["title"].get("caption_font"))]
+        recipe["title"], contrast = _colour_title(recipe["title"], _still(source, entry, recipe))
     digest = hashlib.sha256(json.dumps([RENDERER, entry["path"], stat.st_size, stat.st_mtime_ns, entry.get("rotate_fix"), recipe, *stamp],
                                        sort_keys=True).encode()).hexdigest()[:10]
     name = f"{entry['id']}-{recipe['kind']}-{digest}.mp4"
@@ -334,10 +454,15 @@ def run_derive_command(args: Any) -> dict:
         known = made
         validate_media(media_doc)
         write_json(job.media_file, media_doc)
+    weak = []
+    if recipe.get("title", {}).get("theme") and not recipe["title"].get("font"):
+        weak = ["none of this theme's faces is installed, so the usual font was used"]
+    if recipe.get("title") and contrast < title_themes.READABLE:
+        weak += [f"the title is faint on this sky (contrast {contrast:.1f} to 1); compare --ink dark and light, or move it with --place"]
     return {
         "command": "derive", "ok": True, "media": known["id"], "from": entry["id"], "file": str(out.relative_to(job.directory)),
         "seconds": round(float(parse_fraction(known["duration"])), 3), "what": describe(recipe),
         "sound": "kept" if known["has_audio"] else "none",
-        "notes": [note] if note else [],
+        "notes": [*([note] if note else []), *weak],
         "next": f"Use {known['id']} in the draft or in a new storyboard row. If colour is on, run 'color plan' again so it gets the same grade.",
     }

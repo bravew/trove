@@ -486,7 +486,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--caption", action="append", help="a line in the lower left under a rule; up to three, needs --title")
     p.add_argument("--place", metavar="X,Y", help="middle of the title and its baseline, as shares of the picture (default 0.5,0.18)")
     p.add_argument("--font", metavar="PATH", help="font file for the title and captions (default: the film's title fonts)")
-    p.add_argument("--accent", metavar="#RRGGBB", help="colour of the rule over the captions")
+    p.add_argument("--theme", help="type for the kind of film: expedition, heritage, classic, coast, city or journal")
+    p.add_argument("--catalog", action="store_true", help="draw every theme on the shot as one sheet, and make no clip")
+    p.add_argument("--ink", metavar="COLOUR", help="title colour: auto (from the sky, the default), light, dark or #RRGGBB")
+    p.add_argument("--accent", metavar="COLOUR", help="rule over the captions: footage (default) or #RRGGBB")
     p.add_argument("--sky-level", type=float, metavar="0-1", help="brightness above which a pixel counts as sky (default 0.53)")
     p.add_argument("--front", action="store_true", help="draw the title over everything, not behind the skyline")
 

@@ -5,8 +5,9 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from roughcut import picture, preview, skyline
+from roughcut import picture, preview, skyline, title_themes
 from roughcut.common import RoughCutError, read_json
 from roughcut.timeline import load_media, load_timeline
 from test_finishing import make
@@ -76,7 +77,7 @@ def _job(tmp_path, ground: str):
 
 def test_derive_makes_a_titled_clip_once_and_keeps_its_sound(tmp_path):
     job = _job(tmp_path, "if(lt(Y,H/2),190,40)")
-    wanted = dict(start="0", end="5", title="HIGH  COUNTRY", caption=["A week away"])
+    wanted = dict(start="0", end="5", title="HIGH  COUNTRY", caption=["A week away"], ink="light")
     first = make(job, "a", **wanted)
     assert first["sound"] == "kept" and "above the skyline" in first["notes"][0]
     assert first["what"].startswith("opening title over footage") and "-title-" in first["file"]
@@ -98,7 +99,8 @@ def test_a_title_the_skyline_would_hide_is_refused(tmp_path):
 @pytest.mark.parametrize("given, words", [
     ({"caption": ["x"], "speed": "2"}, "--caption needs --title"), ({"front": True, "speed": "2"}, "--front needs"),
     ({"title": "a // b"}, "one line"), ({"title": "a", "place": "0.5,0.9"}, "--place"),
-    ({"title": "a", "accent": "red"}, "--accent"), ({"title": "a", "sky_level": 2}, "--sky-level"),
+    ({"title": "a", "accent": "red"}, "--accent"), ({"title": "a", "ink": "blue"}, "--ink"),
+    ({"title": "a", "theme": "disco"}, "--theme is one of"), ({"theme": "coast", "speed": "2"}, "--theme needs"), ({"title": "a", "sky_level": 2}, "--sky-level"),
     ({"title": "a", "caption": ["1", "2", "3", "4"]}, "at most 3"), ({"title": "a", "end": "2"}, "at least 4 seconds"),
 ])
 def test_a_wrong_title_request_is_refused_in_words(tmp_path, given, words):
@@ -129,3 +131,36 @@ def test_hd_footage_without_a_colour_name_keeps_its_colours(tmp_path):
     luma, chroma = 1280 * 720, 640 * 360
     found = [values[:luma].mean(), values[luma:luma + chroma].mean(), values[luma + chroma:][:chroma].mean()]
     assert np.allclose(found, [120, 90, 200], atol=2), found
+
+
+def test_ink_follows_the_sky():
+    assert title_themes.ink_for("auto", 0.45, "#f2ad4d")[0] == title_themes.LIGHT_INK
+    ink, shade, contrast = title_themes.ink_for("auto", 0.85, "#3a7bd5")
+    assert shade == 0 and contrast > 4.5 and ink != title_themes.LIGHT_INK
+    assert title_themes.ink_for("light", 0.85, "#3a7bd5")[:2] == (title_themes.LIGHT_INK, title_themes.SHADE)
+    assert title_themes.ink_for("#101820", 0.85, "#3a7bd5")[1] == 0
+
+
+def test_dark_letters_on_a_bright_sky():
+    frame = _frame(np.full(SIZE[0], 200))
+    _, luma = _arrived(_spec(ink="#10233a", shade=0.0), frame)
+    assert luma[:120].min() < 60 and luma[2, 2] == 190  # dark letters, and the sky is left as it was
+
+
+def test_the_catalog_shows_every_theme_and_makes_no_clip(tmp_path):
+    job = _job(tmp_path, "if(lt(Y,H/2),220,40)")
+    before = read_json(job.media_file)["files"]
+    made = make(job, "a", title="HIGH COUNTRY", catalog=True)
+    assert [row["theme"] for row in made["themes"]] == list(title_themes.THEMES)
+    assert all(row["contrast"] >= title_themes.READABLE and row["in_view"] > 0.9 for row in made["themes"])
+    with Image.open(job.directory / made["sheet"]) as sheet:
+        assert sheet.width == 1932
+    assert read_json(job.media_file)["files"] == before and not list(job.directory.glob("derived/*"))
+
+
+def test_a_theme_and_the_colours_it_settled_are_stored(tmp_path):
+    job = _job(tmp_path, "if(lt(Y,H/2),220,40)")
+    first = make(job, "a", title="HIGH COUNTRY", theme="classic")
+    stored = next(e for e in read_json(job.media_file)["files"] if e["id"] == first["media"])["derived"]["title"]
+    assert stored["theme"] == "classic" and stored["shade"] == 0 and stored["ink"].startswith("#")
+    assert make(job, "a", title="HIGH COUNTRY", theme="city")["media"] != first["media"]

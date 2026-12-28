@@ -14,12 +14,12 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from .common import RoughCutError
 from .fonts import Face, bold_for, font_for, has_cjk
+from .title_themes import ACCENT, LIGHT_INK, SHADE
 
 MIN_SECONDS = 4.0       # the last line has arrived and can still be read
 SKY_LEVEL = 0.53        # luma above this, as a share of white, is sky
 MIN_SEEN = 0.5          # less of the title in view than this cannot be read
 MAX_CAPTIONS = 3
-INK, ACCENT = (1.0, 0.975, 0.93), "#f2ad4d"
 SOFT = (0.92, 0.94, 0.97)
 # Graphic white in HDR film sits well below the peak of the signal (BT.2408).
 _WHITE = {"smpte2084": 0.58, "arib-std-b67": 0.75}
@@ -97,6 +97,7 @@ class Skyline:
             raise RoughCutError(f"a title needs at least {MIN_SECONDS:g} seconds of picture to arrive and be read")
         self.size, self.rate, self.frames = size, float(rate), frames
         self.front, self.fonts = bool(spec["front"]), spec.get("font")
+        self.caption_fonts = spec.get("caption_font") or self.fonts
         scale = min(width, height) / 2160
         self.scale = scale
         step = 1 << (depth - 8)
@@ -105,9 +106,14 @@ class Skyline:
         self.white = _WHITE.get(transfer, 1.0)
         self.sky_level = spec["sky"] * self.white
         self.matrix = matrix
-        accent = spec["accent"].lstrip("#")
+        def parts(colour: str) -> tuple[float, float, float]:
+            return tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
+
+        ink = spec.get("ink") or LIGHT_INK
+        self.shade = SHADE if spec.get("shade") is None else float(spec["shade"])
+        self.dark_ink = sum(parts(ink)) < 1.5
         self.colours = {name: self._colour(rgb) for name, rgb in (
-            ("ink", INK), ("soft", SOFT), ("accent", tuple(int(accent[i:i + 2], 16) / 255 for i in (0, 2, 4))))}
+            ("ink", parts(ink)), ("soft", SOFT), ("accent", parts(spec.get("accent") or ACCENT)), ("light", parts(LIGHT_INK)))}
         self.band = _even(height * 0.6)  # the title and the sky are only looked for up here
         self.letters, self.arrived = self._letters(spec["text"], spec["place"])
         self.lines, self.rule = self._captions(spec["captions"])
@@ -155,10 +161,10 @@ class Skyline:
         made = []
         for number, text in enumerate(texts):
             size = max(8, round((82 if number == 0 else 52) * self.scale))
-            size = _fit(text, size, width * 0.8, self.fonts, False, spacing)
-            wide = int(_width(text, size, self.fonts, False, spacing)) + size
+            size = _fit(text, size, width * 0.8, self.caption_fonts, False, spacing)
+            wide = int(_width(text, size, self.caption_fonts, False, spacing)) + size
             tile = Image.new("L", (_even(min(width - left, wide)), _even(size * 1.5)), 0)
-            _draw(ImageDraw.Draw(tile), (size * 0.2, size * 1.1), text, size, self.fonts, False, spacing)
+            _draw(ImageDraw.Draw(tile), (size * 0.2, size * 1.1), text, size, self.caption_fonts, False, spacing)
             y = int(baseline + number * 105 * self.scale - size * 1.1) // 2 * 2
             made.append((_array(tile), (left - int(size * 0.2)) // 2 * 2, y, 2.5 + number * 0.35))
         thick = _even(10 * self.scale)
@@ -209,9 +215,10 @@ class Skyline:
         dark = (self.black, self.middle, self.middle)
 
         # A graduated filter over the top, so light lettering stands out against cloud.
+        # Dark lettering needs none.
         rows = _even(height * 0.35)
         ramp = np.linspace(0, 1, rows, dtype=np.float32)[:, None]
-        shade = _unit(now / 1.4) * 0.46 * (1 - ramp * ramp * (3 - 2 * ramp))
+        shade = _unit(now / 1.4) * self.shade * (1 - ramp * ramp * (3 - 2 * ramp))
         self._mix(planes, np.broadcast_to(shade, (rows, width)), 0, 0, dark)
 
         ink = np.zeros((self.band, width), np.float32)
@@ -225,7 +232,10 @@ class Skyline:
             shown = _unit(age * 2.2)
             _place(ink, tile * shown, x, y + rise)
             _place(shadow, soft * shown, x + offset, y + rise + offset)
-        self._mix(planes, shadow * sky * 0.55, 0, 0, dark)
+        if self.dark_ink:  # a soft light edge lifts dark letters off the cloud
+            self._mix(planes, shadow * sky * 0.35, -offset, -offset, self.colours["light"])
+        else:
+            self._mix(planes, shadow * sky * 0.55, 0, 0, dark)
         self._mix(planes, ink * sky, 0, 0, self.colours["ink"])
         if now >= self.arrived and ink.sum() > 0:
             self.seen.append(float((ink * sky).sum() / ink.sum()))
@@ -242,7 +252,7 @@ class Skyline:
                 for number, (tile, x, y, start) in enumerate(self.lines):
                     here = _unit((now - start) / 0.8)
                     slide = int(round((1 - here) * 60 * self.scale)) // 2 * 2
-                    self._mix(planes, tile * here, x - slide, y, self.colours["ink" if number == 0 else "soft"])
+                    self._mix(planes, tile * here, x - slide, y, self.colours["light" if number == 0 else "soft"])
             drawn = _even(rule_width * _unit((now - 2.3) / 1.0)) if now > 2.3 else 0
             if drawn:
                 self._mix(planes, np.ones((thick, drawn), np.float32), rule_x, rule_y, self.colours["accent"])

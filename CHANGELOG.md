@@ -7,7 +7,8 @@ release process.
 ## Unreleased
 
 - **`trove-auto-cut` can open a film on a title behind the skyline.** `derive --title` writes the title into
-  a scenery shot, so hills and roofs pass in front of the letters, with optional caption lines below.
+  a scenery shot, so hills and roofs pass in front of the letters, with optional caption lines below. Six themes
+  give type that suits the trip, `--catalog` previews them all on the shot, and the colours come from the footage.
 - **`trove-auto-cut` can end a film with the end of a song.** `music --cue SONG@end` puts the last sound of
   the song on the last frame, skipping the silence at the end of the file, and says when a song falls silent
   before it stops.

@@ -28,13 +28,30 @@ This title is optional, so add it only when the user wants it. It adds no sound 
 
 For a film that opens on scenery, `derive` writes the title into the shot itself. The letters rise from behind hills or roofs, which pass in front of them while the camera moves. Pick a reviewed wide shot with a bright sky above a darker skyline: a drone shot, a drive or a slow pan.
 
+**Choose the look before making the clip.** The type should suit what the film is about, and the colour should suit the sky it sits on. Draw every theme on the shot itself:
+
 ```sh
-roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --job JOB
+roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --catalog --job JOB
+roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --theme coast --job JOB
 ```
 
+`--catalog` makes no clip. It writes `sheets/title-themes-<id>.jpg` and reports each theme's fonts, colours, contrast and how much of the title stays in view. Open the sheet. Choose from what `analysis.json` says the film is about (the place, the season, who it is for), then check by eye that the letters read on this sky and the skyline does not swallow a character. Tell the user which theme you chose and why, and show the sheet.
+
+| Theme | Suits |
+|---|---|
+| `expedition` | mountains, wild country, national parks, road trips |
+| `heritage` | old towns, temples, museums, history |
+| `classic` | documentary, nature, a quiet retrospective |
+| `coast` | sea, lakes, islands, summer holidays |
+| `city` | cities, architecture, night views, work trips |
+| `journal` | family memories, children, birthdays, days at home |
+
+The themes use fonts already on the machine, mostly macOS ones. Where a face is missing the usual font is used, and the command says so.
+
+- `--ink` is `auto` (default), `light`, `dark` or `#RRGGBB`. `auto` keeps light letters over a shaded top while they can be read, and on a bright sky takes a deep tone of the footage's colour instead. `--accent` colours the rule over the captions; by default it comes from the footage.
 - `--title` is one line. `--caption` adds up to three lines in the lower left under a short rule. Use only words the user confirmed.
 - `--place X,Y` puts the middle of the title and its baseline (default `0.5,0.18`). Move it so the skyline covers only the foot of a few letters.
-- `--font PATH` draws with a font file whose licence allows it. Without it the film's title fonts are used, and else the system's.
+- `--font PATH` draws with a font file whose licence allows it, in place of the theme's. With neither, the film's title fonts are used, and else the system's.
 - `--sky-level` is the brightness above which a pixel counts as sky (default 0.53). Lower it for a grey or evening sky. `--front` draws the title over everything when there is no skyline to hide behind.
 - The command refuses when less than half of the title would be in view. It needs at least four seconds of footage.
 
