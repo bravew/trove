@@ -365,6 +365,50 @@
     };
   }
 
+  /** The leg's line, with the rail leg before and after it when the train runs straight on. */
+  function trainTrack(legs, index) {
+    const runsOn = (a, b) => {
+      if (!a || !b || a.mode !== 'train' || b.mode !== 'train') return false;
+      const end = a.points[a.points.length - 1];
+      const start = b.points[0];
+      if (Math.hypot(end.lat - start.lat, end.lng - start.lng) > 0.02) return false;
+      const bearing = (p, q) => Math.atan2((q.lng - p.lng) * Math.cos(p.lat * DEG), q.lat - p.lat);
+      const before = a.points[Math.max(0, a.points.length - 4)];
+      const after = b.points[Math.min(b.points.length - 1, 3)];
+      return Math.cos(bearing(before, end) - bearing(start, after)) > 0;
+    };
+    const chain = [legs[index]];
+    if (runsOn(legs[index - 1], legs[index])) chain.unshift(legs[index - 1]);
+    if (runsOn(legs[index], legs[index + 1])) chain.push(legs[index + 1]);
+    const points = [];
+    let km = 0;
+    let offsetKm = 0;
+    for (const leg of chain) {
+      if (leg === legs[index]) offsetKm = km;
+      for (const p of leg.points.slice(points.length ? 1 : 0)) points.push({ ...p, distanceKm: km + p.distanceKm });
+      km += leg.points[leg.points.length - 1].distanceKm;
+    }
+    return { points, offsetKm };
+  }
+
+  /** Where the train and its cars go on this map. `project` maps a place to screen pixels. */
+  function placeTrain(legs, legIndex, vehicle, cam, project) {
+    const three = window.TravelMapVehicle3D;
+    const cosTilt = Math.max(0.25, Math.cos((cam.tilt || 42) * DEG));
+    const cosLat = Math.max(0.15, Math.cos(vehicle.lat * DEG));
+    const here = project({ lat: vehicle.lat, lng: vehicle.lng });
+    const kmEast = project({ lat: vehicle.lat, lng: vehicle.lng + 1000 / (111320 * cosLat) });
+    const pxPerMetre = Math.hypot(kmEast.x - here.x, (kmEast.y - here.y) / cosTilt) / 1000;
+    const track = trainTrack(legs, legIndex);
+    const layout = three.layoutTrain(
+      track.points,
+      track.offsetKm + vehicle.distanceKm,
+      three.PX_PER_WORLD / pxPerMetre,
+      cam.heading || 0
+    );
+    return { ...project(layout.center), cars: layout.cars, joints: layout.joints };
+  }
+
   function createReferenceCitySvg(cityName) {
     const labelW = Math.max(48, Math.ceil(estimateTextWidth(cityName, 14, 8.5) + 18));
     const width = labelW + 12;
@@ -878,9 +922,12 @@
       if (route.pins) {
         // Nothing travels in a pin scene.
       } else if (vehicle3d) {
-        const renderAnchor =
-          activeLeg.mode === 'train' && v.trainCenter ? v.trainCenter : v;
-        const vScreen = projectLatLngToScreen(renderAnchor, cam, stageW, stageH, map3d.fov || 35);
+        const project = (place) => projectLatLngToScreen(place, cam, stageW, stageH, map3d.fov || 35);
+        const train =
+          activeLeg.mode === 'train' && state.view !== 'globe' && !hideVehicle
+            ? placeTrain(route.legs, state.legIndex, v, cam, project)
+            : null;
+        const vScreen = train || project(v);
         vehicle3d.render({
           x: vScreen.x,
           y: vScreen.y,
@@ -889,7 +936,7 @@
           pitchDeg: v.pitch || 0,
           altitudeNorm: v.altitudeNorm || 0,
           cameraTiltDeg: cam.tilt || 46,
-          trainCars: activeLeg.mode === 'train' ? v.trainCars || null : null,
+          train,
           opacity: state.vehicleOpacity !== undefined ? state.vehicleOpacity : 1,
           animScale: state.vehicleScale !== undefined ? state.vehicleScale : 1,
           liftOffset: state.vehicleLiftOffset || 0,
@@ -1563,22 +1610,12 @@
         if (hideVehicle) {
           vehicle3d.render({ visible: false });
         } else {
-          const isTrain = activeLeg.mode === 'train' && state.vehicle.trainCenter && Array.isArray(state.vehicle.trainCars);
-          const anchorPos = isTrain ? state.vehicle.trainCenter : state.vehicle;
-          const pt = map.project([anchorPos.lng, anchorPos.lat]);
-          let mappedCars = null;
-          if (isTrain) {
-            const pxPerWorld = state.vehicle.trainPxPerWorld || (310 / (10.2 * Math.tan(13 * DEG)));
-            const cosTilt = Math.max(0.25, Math.cos((state.camera.tilt || 42) * DEG));
-            mappedCars = state.vehicle.trainCars.map((car) => {
-              const cpt = map.project([car.lng, car.lat]);
-              return {
-                ...car,
-                xWorld: (cpt.x - pt.x) / pxPerWorld,
-                zWorld: (cpt.y - pt.y) / (pxPerWorld * cosTilt),
-              };
-            });
-          }
+          const project = (place) => map.project([place.lng, place.lat]);
+          const train =
+            activeLeg.mode === 'train' && state.view !== 'globe'
+              ? placeTrain(route.legs, state.legIndex, state.vehicle, state.camera, project)
+              : null;
+          const pt = train || project(state.vehicle);
           vehicle3d.render({
             x: pt.x,
             y: pt.y,
@@ -1587,7 +1624,7 @@
             pitchDeg: state.vehicle.pitch || 0,
             altitudeNorm: state.vehicle.altitudeNorm || 0,
             cameraTiltDeg: state.camera.tilt || 46,
-            trainCars: mappedCars,
+            train,
             opacity: state.vehicleOpacity !== undefined ? state.vehicleOpacity : 1,
             animScale: state.vehicleScale !== undefined ? state.vehicleScale : 1,
             liftOffset: state.vehicleLiftOffset || 0,
@@ -2305,6 +2342,8 @@
 
   window.TravelMapEngine = {
     stopLabelSide,
+    trainTrack,
+    placeTrain,
     choosePinSides,
     logoBadge,
     logoMarkerImage,

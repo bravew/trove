@@ -10,7 +10,7 @@
   2. BRouter public OpenStreetMap rail-track router (`profile=rail`) when online without Google Transit results.
   3. Waypoint-guided smooth corridor (`buildSmoothCorridor`) offline or as final fallback.
 - **Authoring Rule:** Always include major real intermediate HSR stations in `leg.waypoints` (e.g., Shin-Yokohama, Shizuoka, Nagoya for Tokyo → Kyoto) so offline/fallback geometry follows actual rail corridors.
-- **Vehicle:** Procedural articulated 5-car CR400AF-style consist that bends along curves; rotated bullet-train SVG when WebGL is unavailable.
+- **Vehicle:** Procedural 7-car CR400AF-style train; rotated bullet-train SVG when WebGL is unavailable. Neighbouring cars share a joint and every joint sits on the leg's line, smoothed to about one car length so a tight bend on the map stays a gentle one for the train. The route line itself is not smoothed, so the train can cut a sharp corner slightly.
 
 ## 3. Airplane (`"plane"`)
 - **Airport Coordinates (`preferAirport`):** Use actual international airport coordinates (`YYZ`, `HKG`, `PVG`, `SFO`, `NRT`, etc.) rather than city centers. When `lat`/`lng` are omitted on a stop used by a `plane` leg, `route.mjs` uses `stop.airport: { lat, lng }` when given, and otherwise geocodes "{city} international airport", then "{city} airport", then the city name. When a stop has both city `lat`/`lng` and `airport`, the pin stays on the city and the flight arc and distance use the airport.

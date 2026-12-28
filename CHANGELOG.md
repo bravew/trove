@@ -6,6 +6,10 @@ release process.
 
 ## Unreleased
 
+- **`trove-video-mapview` trains stay in one piece through sharp turns.** The train now has
+  seven slimmer cars that share joints and follow a smoothed copy of the route, so tight corners
+  no longer split it apart. The route line is unchanged, so the train can cut a sharp corner
+  slightly.
 - **`trove-auto-cut` renders films with photo galleries much faster.** It draws the galleries
   several at a time before rendering the picture, instead of mostly one at a time. The pictures
   are the same.
