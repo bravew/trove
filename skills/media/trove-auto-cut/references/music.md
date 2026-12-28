@@ -122,7 +122,8 @@ Ask before choosing one. Give each song a cue:
   the song on the last frame. The silence many files finish with is left out. The song starts where that
   puts it, and the song before plays up to it. `@end+40` starts no earlier than 40 s into the song. A song
   longer than the film is joined partway through. Scenes added afterwards move it so that it still ends
-  the film.
+  the film. A closing song is optional: add it only when the user wants one. Without `@end` no song is
+  tied to the end of the film.
 - `notes` says when a song falls silent before it stops, because its file ends in silence.
 - `music --apply` alone uses the same cues again. Run it after scenes change
   length, because the songs do not move with them. One plain `music SONG` drops

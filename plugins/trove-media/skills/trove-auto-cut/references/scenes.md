@@ -24,6 +24,8 @@ roughcut scenes outro --theme final-postcard --title 'Until next time' --seconds
 
 ## A title that rises behind the skyline
 
+This title is optional, so add it only when the user wants it. It adds no sound effect.
+
 For a film that opens on scenery, `derive` writes the title into the shot itself. The letters rise from behind hills or roofs, which pass in front of them while the camera moves. Pick a reviewed wide shot with a bright sky above a darker skyline: a drone shot, a drive or a slow pan.
 
 ```sh
@@ -36,7 +38,7 @@ roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week o
 - `--sky-level` is the brightness above which a pixel counts as sky (default 0.53). Lower it for a grey or evening sky. `--front` draws the title over everything when there is no skyline to hide behind.
 - The command refuses when less than half of the title would be in view. It needs at least four seconds of footage.
 
-The result is a new clip with the sound of its source. Put its media id first in the draft or in a new storyboard row, and look at it with `sheet ID` before showing the user. If colour is on, run `color plan` again. Give the film no other opening title or `scenes intro` on top of it. A still sky works best; footage that was already graded to a dark sky may need `--sky-level`.
+The result is a new clip with the sound of its source; `shot ID --sound off` silences it. Put its media id first in the draft or in a new storyboard row, and look at it with `sheet ID` before showing the user. If colour is on, run `color plan` again. Give the film no other opening title or `scenes intro` on top of it. A still sky works best; footage that was already graded to a dark sky may need `--sky-level`.
 
 ## Make a background or poster
 
