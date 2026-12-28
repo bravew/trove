@@ -692,6 +692,8 @@ def _print_human(result: dict) -> None:
             d = result["delivery"]
             print(f"{d['profile']}: {d['encoder']}, {d['target_mbps']} Mb/s target, {d['actual_bytes']/1e6:.1f} MB")
             print("seconds: " + ", ".join(f"{key} {value}" for key, value in d["timings_s"].items()))
+            if d.get("peak_warning"):
+                print(f"WARNING: {d['peak_warning']}")
         print(f"exported {result['target']} (revision {result['revision']}) -> {result['output']}")
         print(f"loss report: {result['loss_report']} ({result['lost']} item(s) dropped)")
         if result.get("media_folder"):

@@ -251,6 +251,39 @@ def test_mp4_export_uses_the_timeline_size(tmp_path, footage):
     assert not list((job.directory / "cache" / "export").glob("*.mp4"))
 
 
+@pytest.mark.parametrize("peaks", [(1.3, -1.0), (1.3, 0.4, -0.2)])
+def test_export_rechecks_aac_peak(tmp_path: Path, footage: Path, monkeypatch: pytest.MonkeyPatch,
+                                 peaks: tuple[float, ...]) -> None:
+    job, timeline = project(tmp_path, footage, [shot("s1", "a", 0, 0, 90)])
+    engine = preview.engine
+    ceilings, gains, measured = [], [], []
+
+    def simulate(script: str, args: list[str], what: str) -> dict:
+        if script == "loudness.py" and Path(args[0]).name == "loud.mp4":
+            measured.append(peaks[len(measured)])
+            return {"measured": {"input_i": "-14.0", "input_tp": str(measured[-1])}}
+        if script == "audio.py" and "--limit-ceiling" in args:
+            assert Path(args[0]).name == "mixed.mp4"
+            ceilings.append(float(args[args.index("--limit-ceiling") + 1]))
+            gains.append(args[args.index("--gain") + 1])
+        return engine(script, args, what)
+
+    monkeypatch.setattr(preview, "engine", simulate)
+    result = preview.export_mp4(job, timeline, MEDIA, job.revision_dir(1, "mp4"))
+    assert measured == list(peaks)
+    assert len(ceilings) == len(peaks) and all(b < a for a, b in zip(ceilings, ceilings[1:]))
+    assert len(set(gains)) == 1
+    report = json.loads((job.directory / result["loss_report"]).read_text())
+    assert report["delivery"] == result["delivery"]
+    assert result["delivery"]["true_peak_dbtp"] == peaks[-1]
+    warnings = [loss["detail"] for loss in report["lost"] if loss["kind"] == "true_peak"]
+    if peaks[-1] > -1:
+        assert warnings and warnings[0] in result["notes"]
+        assert "-0.20 dBTP" in warnings[0] and "-1 dBTP" in warnings[0]
+    else:
+        assert not warnings
+
+
 def test_setting_the_loudness_keeps_the_balance_of_the_mix(tmp_path):
     """Quiet music and a few very loud sounds: every quiet part rises by the same amount."""
     clock = np.arange(24 * 48000) / 48000

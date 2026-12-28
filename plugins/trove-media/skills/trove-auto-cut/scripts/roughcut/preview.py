@@ -35,7 +35,9 @@ FULL_LONG_SIDE = 1920
 FLASH_FRAMES = 6
 MUSIC_FADE_S = 1.5
 LOUDNESS_LUFS = -14
-PEAK_DBTP = -1.5  # room for what the AAC encoder adds; the file stays under -1 dBTP
+PEAK_DBTP = -1.5  # initial WAV ceiling; AAC can change the peak
+DELIVERY_PEAK_DBTP = -1.0
+PEAK_ATTEMPTS = 3
 MUSIC_DB, ALONE_DB = -9, -3  # the music between stretches of camera sound, and in a film without any
 
 
@@ -263,6 +265,16 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
     return mixed, peak
 
 
+def _aac_encoder() -> str:
+    """Probe the delivery settings, not just the list of compiled encoders."""
+    for encoder in ("aac_at", "libfdk_aac"):
+        probe = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                                "-frames:a", "3", "-c:a", encoder, "-b:a", "320k", "-f", "null", "-"], capture_output=True)
+        if probe.returncode == 0:
+            return encoder
+    return "aac"
+
+
 def set_loudness(mixed: Path, work: Path, made: list[Path]) -> tuple[Path, Optional[dict]]:
     """``mixed`` raised to the web's loudness by one gain, with only its peaks held back.
 
@@ -280,11 +292,32 @@ def set_loudness(mixed: Path, work: Path, made: list[Path]) -> tuple[Path, Optio
         return mixed, None
     sound, finished = work / "loud.wav", work / "loud.mp4"
     made += [sound, finished]
-    engine("audio.py", [str(mixed), "--gain", f"{LOUDNESS_LUFS - before:.2f}", "--limit", "--limit-mode", "true-peak",
-                        "--limit-ceiling", str(PEAK_DBTP), "-o", str(sound)], "setting the loudness")
-    decode.run_ffmpeg(["-i", str(mixed), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                       "-b:a", "320k", "-movflags", "+faststart", str(finished)], "setting the loudness")
-    heard = dict(measure(finished))
+    gain = f"{LOUDNESS_LUFS - before:.2f}"
+    encoder = _aac_encoder()
+    ceiling = PEAK_DBTP
+    for attempt in range(1, PEAK_ATTEMPTS + 1):
+        # Start from the same mix and gain on every pass, never the previous AAC encode.
+        engine("audio.py", [str(mixed), "--gain", gain, "--limit", "--limit-mode", "true-peak",
+                            "--limit-ceiling", str(ceiling), "-o", str(sound)], "setting the loudness")
+        decode.run_ffmpeg(["-i", str(mixed), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", encoder,
+                           "-b:a", "320k", "-ar", "48000", "-movflags", "+faststart", str(finished)], "setting the loudness")
+        heard = dict(measure(finished))
+        heard.update(audio_encoder=encoder, peak_attempts=attempt)
+        try:
+            peak = float(heard.get("input_tp"))
+        except (TypeError, ValueError):
+            peak = math.nan
+        if not math.isfinite(peak):
+            heard["peak_warning"] = "MP4 true peak could not be verified against the -1 dBTP limit"
+            break
+        heard["true_peak_dbtp"] = peak
+        if peak <= DELIVERY_PEAK_DBTP:
+            break
+        # Allow a little extra headroom for the next encode. audio.py accepts down to -24 dBTP.
+        ceiling = max(-24.0, round(ceiling - (peak - DELIVERY_PEAK_DBTP) - 0.5, 2))
+    else:
+        heard["peak_warning"] = (f"MP4 true peak {peak:.2f} dBTP exceeds the {DELIVERY_PEAK_DBTP:g} dBTP limit "
+                                 f"after {PEAK_ATTEMPTS} attempts with {encoder}; audio may clip")
     if float(heard.get("input_i", LOUDNESS_LUFS)) < LOUDNESS_LUFS:
         heard["note"] = "the loudest sounds were held back, and the balance of music and voices stays as in the preview"
     return finished, heard
@@ -461,6 +494,12 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path, *, profile=
     prune_galleries(canvas)
     prune_labels(canvas)
     delivery.update(actual_bytes=out.stat().st_size, timings_s=result["timings_s"], reused_segments=result["reused"])
+    heard = result.get("loudness") or {}
+    for key in ("audio_encoder", "peak_attempts", "true_peak_dbtp", "peak_warning"):
+        if key in heard:
+            delivery[key] = heard[key]
+    if heard.get("peak_warning"):
+        lost.append({"kind": "true_peak", "detail": heard["peak_warning"]})
     report = {"target": "mp4", "delivery": delivery, "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
               "notes": [f"the picture is {film.summary()}, {profile} target {film.megabits} Mb/s",
                         loudness_note(result.get("loudness"))]}
