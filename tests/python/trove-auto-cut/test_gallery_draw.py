@@ -13,7 +13,7 @@ def _canvas(**treatments: str) -> SimpleNamespace:
 
 
 def _segment(name: str, a: str, b: str | None = None) -> SimpleNamespace:
-    return SimpleNamespace(name=name, a=a, b=b)
+    return SimpleNamespace(name=name, a=a, b=b, frames=1)
 
 
 def _stub(monkeypatch, draw, *, browser: bool = True) -> list[tuple[str, str]]:

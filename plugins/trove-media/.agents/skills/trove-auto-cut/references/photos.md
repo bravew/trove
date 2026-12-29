@@ -409,7 +409,7 @@ is the one function CapCut, Remotion and the OTIO/XML exports call.
 
 ### OTIO and XML export
 
-`roughcut export --to otio|resolve|premiere|xml` calls `bake_for_export` and
+`autocut export --to otio|resolve|premiere|xml` calls `bake_for_export` and
 passes the result to `export_file(..., baked=baked)`. It bakes **only** the
 photos an editor would not show the same way from the file alone
 (`needs_bake`):
@@ -453,7 +453,7 @@ Premiere, XML (including items next to dissolves) and the MP4 frame count.
 ## Example photo edits
 
 ```sh
-roughcut photos plan --job JOB
-roughcut photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
-roughcut photos set --item p008 --treatment gallery --layout wall --job JOB
+autocut photos plan --job JOB
+autocut photos set --item p007 --treatment full-screen --move push-in --focus 0.32,0.41 --job JOB
+autocut photos set --item p008 --treatment gallery --layout wall --job JOB
 ```

@@ -3,6 +3,29 @@ revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
+name = "autocut"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+    { name = "opentimelineio" },
+    { name = "otio-fcp-adapter" },
+    { name = "pillow" },
+    { name = "pillow-heif" },
+    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.0.0" },
+    { name = "opentimelineio", specifier = "==0.18.1" },
+    { name = "otio-fcp-adapter", specifier = "==1.0.0" },
+    { name = "pillow", specifier = ">=11.0.0" },
+    { name = "pillow-heif", specifier = ">=0.18.0" },
+    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')", specifier = "==3.4.1" },
+]
+
+[[package]]
 name = "numpy"
 version = "2.5.5"
 source = { registry = "https://pypi.org/simple" }
@@ -106,27 +129,4 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/04/8c/05bda4e73b2cfdcc90f027430aea7785535902987f6c11891a108f81c961/pysilero_vad-3.4.1-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:acb8b426f834e74f5c62155a664761ac185a60baf0564f7ab7b247c1572aa972", size = 5596849, upload-time = "2026-11-15T19:21:36.962Z" },
     { url = "https://files.pythonhosted.org/packages/52/13/c367d1bc6a910f2c71a20c236da822b43fb0e2e5b501ab0f18c7a9333e7e/pysilero_vad-3.4.1-cp39-abi3-win32.whl", hash = "sha256:dadce77dee876fa254cbd3fb693d350b5eb70462d9de1f95f3dfc954a2ae4ef0", size = 1237629, upload-time = "2026-11-15T19:21:38.558Z" },
     { url = "https://files.pythonhosted.org/packages/c4/50/6ac9b7419753023ca014b94c2deab91b1900910c92eed4a9526d0fbaec43/pysilero_vad-3.4.1-cp39-abi3-win_amd64.whl", hash = "sha256:46cce298b5438f8cbc66b46cffe282d62ccaafb0b2460365e32557f8386627b4", size = 2755612, upload-time = "2026-11-15T19:21:39.891Z" },
-]
-
-[[package]]
-name = "roughcut"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy" },
-    { name = "opentimelineio" },
-    { name = "otio-fcp-adapter" },
-    { name = "pillow" },
-    { name = "pillow-heif" },
-    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "numpy", specifier = ">=2.0.0" },
-    { name = "opentimelineio", specifier = "==0.18.1" },
-    { name = "otio-fcp-adapter", specifier = "==1.0.0" },
-    { name = "pillow", specifier = ">=11.0.0" },
-    { name = "pillow-heif", specifier = ">=0.18.0" },
-    { name = "pysilero-vad", marker = "platform_machine == 'arm64' or (platform_machine != 'ARM64' and platform_machine != 'arm64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'win32')", specifier = "==3.4.1" },
 ]

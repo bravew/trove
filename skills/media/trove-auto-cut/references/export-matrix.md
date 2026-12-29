@@ -10,9 +10,9 @@ names that ask for a credit.
 
 | Target | You get | Cuts, b-roll and sound | Other angles | Photo moves | Colour |
 | --- | --- | --- | --- | --- | --- |
-| `resolve` | `roughcut.otio` plus `media/`, one folder holding a link to every file it uses | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
-| `otio` | `roughcut.otio` that links the original files | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
-| `premiere`, `xml` | `roughcut.xml` that links the original files | Editable | Left out | Baked clip | Original clips, `.cube` files and `grade.md` |
+| `resolve` | `autocut.otio` plus `media/`, one folder holding a link to every file it uses | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
+| `otio` | `autocut.otio` that links the original files | Editable | Disabled tracks | Baked clip | Original clips, `.cube` files and `grade.md` |
+| `premiere`, `xml` | `autocut.xml` that links the original files | Editable | Left out | Baked clip | Original clips, `.cube` files and `grade.md` |
 | `mp4` | One finished film, full size | Fixed | Left out | Rendered | Rendered |
 | `capcut` | A folder of numbered clips and a list | Placed by hand | Left out | Baked clip | In the clips |
 | `remotion` | A project that reads the timeline | Editable in code | In the data | Editable | In the copies |
@@ -125,7 +125,7 @@ private location it already lists. Leave the user's storage settings alone.
 ... export --to resolve --job JOB --into "/path/to/media storage/film-r012"
 ```
 
-The `resolve` export writes absolute paths to `media/` beside `roughcut.otio`.
+The `resolve` export writes absolute paths to `media/` beside `autocut.otio`.
 Pick a stable location on the source drive. The exporter uses hard links where
 possible and reports copies as `media_copied`. A symlink to a folder outside
 Resolve's access can still leave clips offline. The `otio` target links the
@@ -166,7 +166,7 @@ CapCut's own project folder without asking, and never overwrite a draft.
 
 ## Remotion project
 
-`roughcut export --to remotion --job <job>` writes a small TypeScript project to
+`autocut export --to remotion --job <job>` writes a small TypeScript project to
 `exports/r<NNN>/remotion/` that AI tools can keep editing. It installs nothing.
 
 **Licence.** Tell the user before they install. Remotion is free for individuals,

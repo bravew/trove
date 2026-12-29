@@ -375,7 +375,7 @@ def _open_project(job: Job, out_dir: Path) -> None:
         if owner != job.directory:
             raise RoughCutError(f"{out_dir} is the Remotion project of another job; nothing was written")
     elif out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
-        raise RoughCutError(f"{out_dir} is not a Remotion project written by roughcut; nothing was written")
+        raise RoughCutError(f"{out_dir} is not a Remotion project written by autocut; nothing was written")
     out_dir.mkdir(parents=True, exist_ok=True)
     write_json(marker, {"schema": 1, "job": _relative(job.directory, out_dir), "scripts": str(SKILL / "scripts")})
 
@@ -428,7 +428,7 @@ def _loss_report(canvas: Canvas, timeline: dict, albums: dict[str, dict]) -> dic
     ]
     if timeline.get("color_hash"):
         lost.append({"kind": "colour", "detail": "the grade is burnt into the copies and photos; change it with "
-                     "'roughcut color', then refresh"})
+                     "'autocut color', then refresh"})
     lost.append({"kind": "bit_depth", "detail": "the copies and Remotion's renders are 8-bit BT.709; ffmpeg or "
                  "Resolve writes the finished film"})
     if timeline.get("markers"):
@@ -481,13 +481,13 @@ def export_remotion(job: Job, timeline: dict, media: dict, out_dir: Path) -> dic
     made = _prepare(canvas, timeline, media, total, out_dir / "public", albums, bookends)
     manifest_file.parent.mkdir(parents=True, exist_ok=True)
     write_json(manifest_file, {
-        "_note": "Written by roughcut; do not edit. Run 'npm run refresh'.",
+        "_note": "Written by autocut; do not edit. Run 'npm run refresh'.",
         "revision": timeline.get("revision", 0), "rate": timeline["rate"], "size": timeline["size"],
         "frame": list(size), "colour": timeline.get("color_hash"), **made,
     })
     source = _relative(job.timeline_file, manifest_file.parent)
     (manifest_file.parent / "timeline.ts").write_text(
-        "// Written by roughcut; do not edit. The cut itself is the job's timeline.json.\n"
+        "// Written by autocut; do not edit. The cut itself is the job's timeline.json.\n"
         "import type {Timeline} from '../timeline.ts';\n"
         f"import data from {json.dumps(source)};\n\n"
         "export const timeline = data as unknown as Timeline;\n", encoding="utf-8")

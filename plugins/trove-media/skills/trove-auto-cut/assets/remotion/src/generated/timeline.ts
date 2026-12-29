@@ -1,4 +1,4 @@
-// Written by `roughcut export --to remotion`. The export points this at the job's
+// Written by `autocut export --to remotion`. The export points this at the job's
 // timeline.json; this empty one only lets the template type-check.
 import type {Timeline} from '../timeline.ts';
 

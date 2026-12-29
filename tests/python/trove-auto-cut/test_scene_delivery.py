@@ -136,7 +136,7 @@ def test_mixed_delivery(tmp_path):
     command(job, "scenes", "outro", "--theme", "last-look", "--seconds", "1", "--apply")
     timeline = read_json(job.timeline_file)
     command(job, "export", "--to", "mp4")
-    film = next((job.directory / "exports").rglob("roughcut.mp4"))
+    film = next((job.directory / "exports").rglob("autocut.mp4"))
     assert picture.frame_count(film) == sum(
         i["frames"] for i in main_track(timeline)["items"]
     )

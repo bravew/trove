@@ -361,11 +361,11 @@ def test_resolve_export_into_media_storage(tmp_path: Path, footage: Path) -> Non
     dest = tmp_path.resolve() / "Media Storage" / "film é #1"
     args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
     result = args.handler(args)
-    assert Path(result["output"]) == dest / "roughcut.otio"
+    assert Path(result["output"]) == dest / "autocut.otio"
     assert Path(result["media_folder"]) == dest / "media"
     assert Path(result["loss_report"]).parent == dest
     assert read_json(dest / "export.json")["media"]["files"] == result["media_files"]
-    paths = {Path(item["target_url"]) for track in readback(dest / "roughcut.otio")["tracks"]
+    paths = {Path(item["target_url"]) for track in readback(dest / "autocut.otio")["tracks"]
              for item in track["items"] if item["kind"] == "Clip"}
     assert paths == set((dest / "media").iterdir())
     assert len(paths) == result["media_files"] > 1
@@ -385,7 +385,7 @@ def test_resolve_into_preserves_existing_files(tmp_path: Path, footage: Path) ->
     job, _, _ = make_job(tmp_path, footage, [walk()])
     dest = tmp_path / "Media Storage"
     dest.mkdir()
-    timeline = dest / "roughcut.otio"
+    timeline = dest / "autocut.otio"
     timeline.write_text("keep", encoding="utf-8")
     args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
     with pytest.raises(RoughCutError, match="empty"):

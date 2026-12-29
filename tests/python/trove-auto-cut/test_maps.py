@@ -833,7 +833,7 @@ def test_preview_and_mp4_export_carry_no_location_tag_and_map_sound_plays(tmp_pa
     assert abs(_peak_hz(preview_file, 6.5, 3.0) - 660) < 20
 
     # No location tag survives in the preview or the mp4 export, in tags or bytes.
-    mp4_file = job.directory / "exports" / f"r{exported['revision']:03d}" / "mp4" / "roughcut.mp4"
+    mp4_file = job.directory / "exports" / f"r{exported['revision']:03d}" / "mp4" / "autocut.mp4"
     for output in (preview_file, mp4_file):
         tags = _all_tags(_ffprobe_tags(output))
         for key, value in tags.items():

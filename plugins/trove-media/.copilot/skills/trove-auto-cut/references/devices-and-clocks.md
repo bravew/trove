@@ -18,14 +18,14 @@ This computer's time zone is never applied to an unlabelled time. Ask the user
 where the camera was set, then record it:
 
 ```text
-roughcut clock camera-b --utc-offset +08:00
+autocut clock camera-b --utc-offset +08:00
 ```
 
 ## Correcting a wrong clock
 
 - `clock_suggestions` lists devices whose recordings look shifted against
   another device. Treat it as a question for the user.
-- `roughcut clock camera-b --offset -3.2s` moves every file of that device.
+- `autocut clock camera-b --offset -3.2s` moves every file of that device.
   `--from-media m014` takes the truth from a file that shows the same moment.
 - Pass a media id instead of a device id to correct one file.
 - Corrections are kept in `job.json` and applied again after every ingest.

@@ -2,7 +2,7 @@
 
 Every command runs as::
 
-    uv run --frozen --project "${CLAUDE_SKILL_DIR}/scripts" roughcut <command> --job JOB
+    uv run --frozen --project "${CLAUDE_SKILL_DIR}/scripts" autocut <command> --job JOB
 
 The command handlers live in their own modules and are imported lazily, so a
 command that does not need a module (or an optional tool) never loads it.
@@ -16,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
-from . import labels
+from . import labels, progress
 from .delivery_policy import PROFILES
 from .timeline import RESOLUTIONS
 from .common import Job, RoughCutError, SchemaError, display_path, job_from_args, read_json
@@ -374,7 +374,7 @@ def _label_game(args: argparse.Namespace, result: dict) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="roughcut",
+        prog="autocut",
         description="Rough cuts for travel vlogs and multi-camera games.",
     )
     parser.add_argument("--job", dest="job_global", help="job folder")
@@ -654,6 +654,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--estimate", action="store_true", help="estimate MP4 sizes without rendering")
     p.add_argument("--into", metavar="DIR", help="export Resolve into a new or empty folder in Media Storage, or refresh a Remotion project")
     add("check", cmd_check, "validate the job and the last export")
+    p = add("progress", progress.show, "show the latest preview or MP4 render")
+    p.add_argument("--run", help="select a specific render ID")
+    p.add_argument("--follow", action="store_true", help="watch locally until the render ends")
     return parser
 
 
@@ -661,13 +664,16 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        result = args.handler(args)
-        _label_game(args, result)
+        if args.command == "progress":
+            return progress.show(args)
+        with progress.tracking(args):
+            result = args.handler(args)
+            _label_game(args, result)
     except SchemaError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     except RoughCutError as exc:
-        print(f"roughcut: {exc}", file=sys.stderr)
+        print(f"autocut: {exc}", file=sys.stderr)
         return 1
     as_json = bool(getattr(args, "json", False))
     if as_json:

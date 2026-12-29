@@ -465,7 +465,7 @@ def run_logo_command(args: Any) -> dict:
 
     job = job_from_args(args)
     if not job.media_file.is_file():
-        raise RoughCutError("media.json is missing; run 'roughcut ingest FOLDER --job JOB' first")
+        raise RoughCutError("media.json is missing; run 'autocut ingest FOLDER --job JOB' first")
     media_doc = load_media(job.media_file)
     places = _places_for(job, media_doc)
     if args.action == "remove":

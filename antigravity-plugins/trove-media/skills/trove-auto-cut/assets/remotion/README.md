@@ -17,7 +17,7 @@ move the project or the job folder apart. The storyboard and the Premiere,
 Resolve and MP4 exports read the same file.
 
 - To change the cut (trim, order, titles, photo moves), edit the job's
-  `timeline.json`, or edit the storyboard and run `roughcut storyboard apply`.
+  `timeline.json`, or edit the storyboard and run `autocut storyboard apply`.
   Then run `npm run refresh`.
 - Title text and photo moves need no refresh. A small trim shows in Studio at
   once, but the sound was mixed for the old cut, so refresh before rendering.
@@ -62,7 +62,7 @@ npx remotion render Shot out/s001.mp4 --props=shot.json --muted
 
 The render has exactly the shot's frames, without the titles or dissolves around
 it. To put it in the cut, record it with
-`roughcut broll add out/s001.mp4 --own --job <job>`, then use it in place of the
+`autocut broll add out/s001.mp4 --own --job <job>`, then use it in place of the
 shot in the storyboard. Only that shot loses 10-bit colour this way. Its colour
 grade is already in it: if colour is on, the colour step sees new b-roll and may
 grade it again, so compare it with its neighbours.

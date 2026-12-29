@@ -296,7 +296,7 @@ def _clock_suggestions(entries: list[dict]) -> list[dict]:
                 "media": list(examples[(dev_a, dev_b)]),
                 "reason": (
                     f"{device} is {abs(median):.1f} s {sign} {other} when file-name times are within 60 s; "
-                    "confirm before applying with 'roughcut clock DEVICE --offset'"
+                    "confirm before applying with 'autocut clock DEVICE --offset'"
                 ),
             })
     return suggestions
@@ -313,7 +313,10 @@ def ingest_folder(args) -> dict:
     if getattr(args, "job", None):
         job_dir = Path(args.job).expanduser().resolve()
     else:
-        job_dir = folder.parent / f"{folder.name}-roughcut"
+        job_dir = folder.parent / f"{folder.name}-autocut"
+        legacy = folder.parent / f"{folder.name}-roughcut"
+        if not job_dir.exists() and (legacy / "job.json").is_file():
+            job_dir = legacy
     if job_dir == folder:
         raise RoughCutError("the job folder must be separate from the media folder; the media folder is never written to")
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -478,7 +481,7 @@ def ingest_folder(args) -> dict:
     panoramas = _detect_panoramas(entries, folder)
     recordings = _detect_split_recordings(entries)
 
-    # B-roll added by 'roughcut broll' lives outside the folder; it stays in media.json.
+    # B-roll added by 'autocut broll' lives outside the folder; it stays in media.json.
     kept_broll = [e for e in existing_media.values() if isinstance(e, dict) and e.get("broll")]
     entries += kept_broll
 

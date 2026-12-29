@@ -770,7 +770,7 @@ def export_file(
     timeline_for_report = dict(timeline)
     timeline_for_report["_media_index"] = media_index(media_doc)
     if normalized == "otio":
-        output = out_dir / "roughcut.otio"
+        output = out_dir / "autocut.otio"
         document = build_otio(timeline, media_doc, media_root, include_disabled=True, for_xml=False, baked=baked)
         gathered = None
         if target == "resolve":
@@ -778,7 +778,7 @@ def export_file(
             _relink(document, gathered.pop("links"))
         otio.adapters.write_to_file(document, str(output), adapter_name="otio_json")
     else:
-        output = out_dir / "roughcut.xml"
+        output = out_dir / "autocut.xml"
         document = build_otio(timeline, media_doc, media_root, include_disabled=False, for_xml=True, baked=baked)
         otio.adapters.write_to_file(document, str(output), adapter_name="fcp_xml")
         _polish_xml(output, timeline, media_doc, Path(media_root), baked)

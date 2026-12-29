@@ -12,10 +12,11 @@ import io
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from .progress import update as report_progress
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -1138,26 +1139,28 @@ def _draw_galleries(canvas: Canvas, segments: list[Segment], folder: Path) -> No
         except (OSError, RoughCutError):
             pass  # Its segment draws it again, with fewer browsers running, and reports the error.
 
+    report_progress("galleries", galleries_done=0, galleries_total=len(wanted))
     with ThreadPoolExecutor(GALLERY_WORKERS) as pool:
-        for done, _ in enumerate(pool.map(draw, wanted.values()), 1):
-            print(f"gallery pass {done} of {len(wanted)}", file=sys.stderr, flush=True)
+        for done, future in enumerate(as_completed([pool.submit(draw, item) for item in wanted.values()]), 1):
+            future.result()
+            report_progress("galleries", galleries_done=done)
 
 
-def render_all(canvas: Canvas, segments: list[Segment], folder: Path, progress=None) -> tuple[list[Path], int]:
+def render_all(canvas: Canvas, segments: list[Segment], folder: Path) -> tuple[list[Path], int]:
     """Render every segment in order.  Returns the files and how many were reused."""
     folder.mkdir(parents=True, exist_ok=True)
     _draw_galleries(canvas, segments, folder)
-    done = 0
-    files: list[Path] = []
-    reused = 0
+    frames = reused = 0
+    report_progress("picture", frames_done=0, segments_done=0, segments_total=len(segments), reused=0)
     with ThreadPoolExecutor(WORKERS) as pool:
-        for path, cached in pool.map(lambda s: render_segment(canvas, s, folder), segments):
-            files.append(path)
+        futures = {pool.submit(render_segment, canvas, s, folder): s for s in segments}
+        for done, future in enumerate(as_completed(futures), 1):
+            _, cached = future.result()
             reused += cached
-            done += 1
-            if progress:
-                progress(done, len(segments))
-    return files, reused
+            frames += futures[future].frames
+            report_progress("picture", frames_done=frames, segments_done=done, reused=reused)
+    # Dict insertion order preserves the timeline even when later shots finish first.
+    return [future.result()[0] for future in futures], reused
 
 
 def shallow_shots(canvas: Canvas, segments: list[Segment]) -> list[str]:

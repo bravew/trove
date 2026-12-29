@@ -82,7 +82,7 @@ def test_a_folder_becomes_a_4k_film_with_a_gallery_a_label_and_a_venue_on_the_ma
     assert cut("check")["ok"]
     options = cut("export", "--to", "mp4", "--estimate")["estimates"]
     assert [d["profile"] for d in options] == ["compact", "balanced", "high", "master"]
-    assert not list(job.glob("exports/*/mp4/roughcut.mp4"))
+    assert not list(job.glob("exports/*/mp4/autocut.mp4"))
     export = cut("export", "--to", "mp4")
     delivery = export["delivery"]
     assert delivery["codec"] == "hevc" and delivery["profile"] == "balanced"

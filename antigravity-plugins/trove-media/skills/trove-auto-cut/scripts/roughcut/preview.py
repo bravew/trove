@@ -17,6 +17,7 @@ from typing import Optional
 
 import numpy as np
 
+from .progress import update
 from . import decode, labels, mixplan, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
 from .delivery_policy import PROFILES, estimate_mb
@@ -232,11 +233,6 @@ def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]
     return make_canvas(job, timeline, media_doc, size, film.encoder, originals=True, space=film.space, film=True), film
 
 
-def _progress(done: int, total: int) -> None:
-    if done == total or done % 10 == 0:
-        print(f"rendered {done} of {total} segments", file=sys.stderr, flush=True)
-
-
 def music_db(peak: float) -> float:
     """The music's volume, given the loudest camera sound: without any there is nothing to balance it with."""
     return MUSIC_DB if peak > 0.003 else ALONE_DB
@@ -329,7 +325,8 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     if not segments:
         raise RoughCutError("the timeline is empty; run 'storyboard build' first")
     started = time.monotonic()
-    files, reused = render_all(canvas, segments, cache, _progress)
+    update("preparing picture", frames_total=last - first, revision=timeline.get("revision", 0))
+    files, reused = render_all(canvas, segments, cache)
     drawn = time.monotonic()
     out.parent.mkdir(parents=True, exist_ok=True)
     work = out.parent / f".{out.stem}-work"
@@ -338,16 +335,21 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     try:
         picture = files[0]
         if len(files) > 1:
+            update("joining")
             listing, picture = work / "segments.txt", work / "picture.mp4"
             listing.write_text("".join(f"{path}\n" for path in files), "utf-8")
             made += [listing, picture]
             engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
         joined = time.monotonic()
+        update("building audio")
         main, music = soundtrack.build(canvas, timeline, first, last)
+        update("mixing audio")
         mixed, peak = mix_sound(picture, main, music, work, made)
         finished, loud = mixed, None
         if loudness and (peak > 0.003 or music is not None):
+            update("normalizing loudness")
             finished, loud = set_loudness(mixed, work, made)
+        update("checking frames")
         count = frame_count(finished)
         if count != last - first:
             raise RoughCutError(f"the render has {count} frames and the timeline has {last - first}; nothing was replaced")
@@ -420,7 +422,9 @@ def run_preview_command(args) -> dict:
         prune_galleries(canvas)
         prune_labels(canvas)
     segments = without_texts(result["segments"])
+    update("checking joins")
     findings, sheets = check_joins(canvas, out, segments, first, result["sound"], "scenejoins" if args.scene else "joins")
+    update("checking speech")
     spoken, checked = speech_findings(canvas, timeline, first, last)
     findings += spoken + flagged_ranges(canvas, segments)
     notes = canvas.notes + held_frames(canvas, segments) + gallery_notes(canvas.items.values(), rate) + label_notes(canvas.items.values())
@@ -440,6 +444,7 @@ def run_preview_command(args) -> dict:
         "rates": rate_report(timeline, media),
         "music_off": mixplan.report(canvas, timeline, first, last),
     }
+    update("writing preview report")
     write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
     return report
 
@@ -486,8 +491,9 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path, *, profile=
     seconds = float(frames_to_seconds(last, canvas.rate))
     delivery = _delivery_info(film, profile, seconds)
     check_room(job.directory, cache, film.megabits + 0.32, seconds)
-    out = out_dir / "roughcut.mp4"
+    out = out_dir / "autocut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
+    update("writing MP4 reports")
     lost = [{"kind": "note", "detail": note} for note in
             [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"]),
              *gallery_notes(canvas.items.values(), canvas.rate), *label_notes(canvas.items.values())]]

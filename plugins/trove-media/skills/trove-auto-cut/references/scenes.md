@@ -1,14 +1,14 @@
 # Opening scenes, endings and covers
 
-Run these commands with the same `roughcut` launcher and `--job JOB` as the storyboard. Use full `analyze`, review every photo and video with `analyze --notes`, build the storyboard and resolve pending edits first. Finish cutting and lay out the soundtrack before choosing scenes. Leave the user's existing exports alone.
+Run these commands with the same `autocut` launcher and `--job JOB` as the storyboard. Use full `analyze`, review every photo and video with `analyze --notes`, build the storyboard and resolve pending edits first. Finish cutting and lay out the soundtrack before choosing scenes. Leave the user's existing exports alone.
 
 ## Choose the pictures and words
 
 ```sh
-roughcut scenes plan --job JOB
-roughcut scenes intro --catalog --job JOB
-roughcut scenes intro --theme road-trip-journal --variants --job JOB
-roughcut scenes outro --catalog --job JOB
+autocut scenes plan --job JOB
+autocut scenes intro --catalog --job JOB
+autocut scenes intro --theme road-trip-journal --variants --job JOB
+autocut scenes outro --catalog --job JOB
 ```
 
 Read `scene-plan.json` locally. It ranks up to 24 sources per side, including gallery panels, considering the story, clarity, shot order and scene variety. Video must fall within the shot, reviewed usable time and unflagged time. It takes one picture per burst. Review notes explain the choices and can contain private information. Never use them as captions by default. Check the suggested pictures for faces, awkward crops, repetition of the first shot and spoilers. Confirm the title, language, names, dates and any numbers. Choose a different closing line if repeating the title feels redundant.
@@ -18,8 +18,8 @@ To edit the selection locally, reorder or remove rows under `intro` or `outro` i
 Show the contact sheets and offer two or three motion previews. The three variants change the arrangement. Preview files under `scenes/` include up to two seconds of the adjacent film and its audio. Compare files with headphones and check the join into the first shot and out of the last. A catalogue shows a representative title frame. Short scenes drop sections to give the words time to settle.
 
 ```sh
-roughcut scenes intro --compare road-trip-journal cinematic-destination memory-box --seconds 12 --job JOB
-roughcut scenes outro --theme final-postcard --title 'Until next time' --seconds 4 --job JOB
+autocut scenes intro --compare road-trip-journal cinematic-destination memory-box --seconds 12 --job JOB
+autocut scenes outro --theme final-postcard --title 'Until next time' --seconds 4 --job JOB
 ```
 
 ## A title that rises behind the skyline
@@ -31,8 +31,8 @@ For a film that opens on scenery, `derive` writes the title into the shot itself
 **Choose the look before making the clip.** The type should suit what the film is about, and the colour should suit the sky it sits on. Draw every theme on the shot itself:
 
 ```sh
-roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --catalog --job JOB
-roughcut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --theme coast --job JOB
+autocut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --catalog --job JOB
+autocut derive m042 --from 3 --to 11 --title '山海之间' --caption 'A week on the coast road' --caption '12–19 May' --theme coast --job JOB
 ```
 
 `--catalog` makes no clip. It writes `sheets/title-themes-<id>.jpg` and reports each theme's fonts, colours, contrast and how much of the title stays in view. Open the sheet. Choose from what `analysis.json` says the film is about (the place, the season, who it is for), then check by eye that the letters read on this sky and the skyline does not swallow a character. Tell the user which theme you chose and why, and show the sheet.
@@ -60,10 +60,10 @@ The result is a new clip with the sound of its source; `shot ID --sound off` sil
 ## Make a background or poster
 
 ```sh
-roughcut cover --catalog --job JOB
-roughcut cover --photo m042 --focus 0.5,0.4 --style cinematic --guides --job JOB
-roughcut cover --photo m042 --style cinematic --aspect all --export --job JOB
-roughcut cover --image artwork.png --style illustrated --clean --export --job JOB
+autocut cover --catalog --job JOB
+autocut cover --photo m042 --focus 0.5,0.4 --style cinematic --guides --job JOB
+autocut cover --photo m042 --style cinematic --aspect all --export --job JOB
+autocut cover --image artwork.png --style illustrated --clean --export --job JOB
 ```
 
 Choose `cinematic`, `editorial`, `split`, `postcard`, `collage` or `illustrated`. Repeat `--photo` for a collage. For video, `--at` selects a reviewed source second. Otherwise the tool samples sharpness. `--image` imports local artwork. Never upload private media or commission artwork without permission. Use `--aspect landscape`, `portrait`, `square` or `all`. Set `--focus X,Y` from 0 to 1 and check `--guides` for safe areas. Preview first. `--export` writes clean PNGs, optional typeset posters, and `covers/cover.json`. `--clean` skips the poster. `--cover` on a scene takes a copy of the saved background so later exports cannot change an existing scene.
@@ -71,9 +71,9 @@ Choose `cinematic`, `editorial`, `split`, `postcard`, `collage` or `illustrated`
 ## Apply a selection
 
 ```sh
-roughcut scenes intro --theme road-trip-journal --variant 2 --seconds 14 --title 'Across the valley' --subtitle 'A weekend on the road' --stamp 'June' --accent '#efad63' --stop 'Harbour' --stop 'Pass' --pick m042 --pick m073 --caption 'First light' --caption 'The climb' --cover --apply --job JOB
-roughcut scenes outro --theme last-look --title 'Until next time' --motion reduced --apply --job JOB
-roughcut scenes intro --remove --job JOB
+autocut scenes intro --theme road-trip-journal --variant 2 --seconds 14 --title 'Across the valley' --subtitle 'A weekend on the road' --stamp 'June' --accent '#efad63' --stop 'Harbour' --stop 'Pass' --pick m042 --pick m073 --caption 'First light' --caption 'The climb' --cover --apply --job JOB
+autocut scenes outro --theme last-look --title 'Until next time' --motion reduced --apply --job JOB
+autocut scenes intro --remove --job JOB
 ```
 
 Omit `--apply` to preview the same command first. Add `--cut HASH` using the plan or preview hash to reject changes since review. Applying either end changes the revision, so refresh the plan before applying the other. Reapplying replaces just that scene. Give the full set of desired options each time. Use repeated `--pick` to fix the selection and order. Captions follow that order. With `then-and-now`, verify chronology yourself. Default picks come from the current cut. Use storyboard revisions to restore earlier versions.
