@@ -74,8 +74,8 @@ uv run --project "${CLAUDE_SKILL_DIR}/scripts" playbreak doctor
 ```
 
 Use `--help` on each subcommand for its arguments. Doctor reports working hardware
-encoders. Prefer VideoToolbox on Mac, NVENC, QSV or VAAPI elsewhere, and hardware decode
-when usable. If hardware fails on the actual source, record the failure and use software;
+encoders. Prefer VideoToolbox on Mac, NVENC, QSV or AMF on Windows, NVENC, QSV or VAAPI
+on Linux, and hardware decode (D3D11VA on Windows without CUDA) when usable. If hardware fails on the actual source, record the failure and use software;
 respect an explicit CPU-only request. Hardware codecs need codec-specific settings;
 VideoToolbox uses a bitrate rather than CRF. Do not promise GPU acceleration for CPU
 OpenCV filters. See [enhancement](references/enhancement.md).
@@ -138,6 +138,9 @@ OpenCV filters. See [enhancement](references/enhancement.md).
    commentary, calmer analysis, venue sound ducked under live play and restrained
    transitions. Keep replays and freezes free of venue sound unless the user asks for
    it. Run a short motion preview before the full export. See [audio](references/audio.md).
+   Landscape renders default to HEVC at a balanced delivery bitrate (22 Mb/s for
+   4K30), with H.264 where HEVC cannot encode; use `--codec h264` for players that
+   need it. `portrait-coach` stays H.264. H.264 targets 36 Mb/s at 4K30.
 9. **Verify delivery.** Run QA for dimensions, duration, frame count, audio loudness,
    peaks, silence and contact-sheet output. Open the sheet and inspect motion around
    contacts and transitions; passing numeric checks alone cannot prove the analysis.

@@ -136,10 +136,10 @@ holds one clip's scan: `flags` with `flag`, `in`, `out`, `signal`, `sheet` and
 | Type | Media | Meaning |
 |---|---|---|
 | `clip` | video (or audio on an audio track) | a cut from a recording |
-| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot`, `full-screen` or `collage` (with `panels`, one to five more photo ids, and `layout` `columns`, `cards`, `wall`, `strip` or `magazine`); `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo |
+| `photo` | photo | a still; `treatment` is `slideshow`, `snapshot`, `full-screen`, `collage` or `gallery`. The last two add `panels`, more photo ids: up to 5 for a collage, up to 11 different ones for a gallery. A collage's `layout` is `columns`, `cards`, `wall`, `strip` or `magazine`. A gallery's is a scene from `photos.md`, and without one it follows `features.gallery`; `move` is `none`, `push-in`, `push-out`, `pan-left/right/up/down`; `focus` is the subject as `[x, y]`, each 0 to 1 from the top left of the upright photo; `solo: true` keeps a photo out of galleries |
 | `broll` | video | sourced b-roll, linked to `ledger.json` |
 | `map` | video | a rendered map clip from `trove-video-mapview` |
-| `title` | none | `text` is required; no `media` or `in`; `style` is `plain`, `label`, `big` or `poster`; `" // "` starts a second line |
+| `title` | none | `text` is required; no `media` or `in`; `style` is `ribbon`, `stamp`, `ticket`, `lower-third`, `chapter`, `plain`, `label`, `big` or `poster`, and without one it follows `features.labels`; the first five may also set `motion`, `position` and `accent`; `sampled` is what the tool measured under the label, never edited by hand; `" // "` starts a second line |
 
 A `clip` may carry `gain` in dB (-60 to 24), `mute: true`, and `sound`: `lead`
 turns the music off for the whole shot, and `under` keeps the shot quiet behind
@@ -148,7 +148,9 @@ entry with `photo_clip` was made by `photos clip`. It names the look, the photos
 the page it was drawn from and `use`, the range between the spare frames at both
 ends, which a new item takes when In, Out and Length are empty. A clip made by
 `derive` is an ordinary media entry with `origin: "derived"`, and its `derived`
-field names the source, the range and the effect.
+field names the source, the range and the effect. A music item placed by
+`--cue SONG@end` carries `ends: "film"`, so that it keeps ending the film when
+opening or ending scenes are added or removed.
 
 Every item has an `id` that never changes. IDs are lowercase letters, digits,
 `-` or `_`, up to 32 characters, and are unique across items and rejected
@@ -170,6 +172,17 @@ positive whole frame count no longer than the shorter neighbouring item.
 A dissolve may carry a `style` from `photos.md`. `features.loop` has `frames`
 and an optional `style`. It joins the last picture to the first without
 changing the duration. `features.uneven_rates` is `motion` or `nearest`.
+`features.gallery` is the look of every gallery (`theme`, `scenes`, `background`,
+`frame`, `motion`, `template`, see `photos.md`), or `"off"` when photos stay alone.
+New curated choices include `edition: 2`. Optional `variant` (0–2) and `ground`
+(0–1) are zero-based in JSON and one-based on the CLI. `presentation` defaults
+to `hero-first`. Saved presets without an edition retain their legacy scenes.
+`features.resolution` is `4k` or `source`, and `features.sharpen` is how strongly
+footage smaller than the film is sharpened, from 0 to 1. `size` is what counts;
+these two say how it was chosen. Without them the film keeps its size and older
+scaling. `features.labels` is the look of every title without a style of its own: `style`
+and, for the animated ones, `motion`, `position` and `accent` (see
+`story-craft.md`). A timeline without it shows plain titles.
 `features.title_font` names the fonts titles are drawn with: `cjk` and `latin`
 are font files (absolute, or relative to the job), `latin_weight` picks a
 weight of a variable font, `latin_scale` enlarges English lines and `accent` is
@@ -328,3 +341,8 @@ that pair; a copy of `color.json` is kept as `revisions/rNNN.color.json`.
   still under `photos/`, or its colour is in the baked clip.
 
 Each export folder holds the export file, `loss-report.json` and `export.json`.
+
+
+### Opening and closing scenes
+
+`scenes intro` and `scenes outro` place a `title` at the corresponding end of the main track. `text` holds the words. `bookend` edition 1 holds `kind`, `theme`, `variant` (1–3), `motion`, ordered `sections`, local `beats` in frames, `music`, `picks` and optional `cover_id`. A pick names an existing `shot`, `media` id, source signature and caption. Video `start` and `seconds` are source seconds. A cover id is the SHA-256 of a saved clean PNG. `cover_picks` records reviewed sources used to make that image. Dedicated music items carry a `bookend` string naming their side. Use the scene command to change timing so it can update the music track. Older titles have no `bookend`.

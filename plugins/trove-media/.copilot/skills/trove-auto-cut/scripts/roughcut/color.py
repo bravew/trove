@@ -545,7 +545,7 @@ class Grader:
         self.timeline = timeline
         self.groups = {g["id"]: g for g in doc.get("groups", [])}
         self._cubes: dict[str, tuple[Path, dict]] = {}
-        self._specs: dict[str, Optional[GradeSpec]] = {}
+        self._specs: dict[tuple, Optional[GradeSpec]] = {}
         self._lock = threading.Lock()
 
     # which group an item belongs to
@@ -560,10 +560,11 @@ class Grader:
         return None
 
     def spec(self, item: dict, entry: dict) -> Optional[GradeSpec]:
-        if item["id"] in self._specs:
-            return self._specs[item["id"]]
+        key = (item["id"], (entry or {}).get("id"))  # the photos of one collage can come from several cameras
+        if key in self._specs:
+            return self._specs[key]
         spec = self._make_spec(item, entry)
-        self._specs[item["id"]] = spec
+        self._specs[key] = spec
         return spec
 
     def _make_spec(self, item: dict, entry: dict) -> Optional[GradeSpec]:

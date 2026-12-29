@@ -7,17 +7,24 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 import subprocess
 import sys
+import time
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
-from . import decode, mixplan, soundtrack, speech
+from .progress import update
+from . import decode, labels, mixplan, soundtrack, speech
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, sibling_script, utc_now, write_json
+from .delivery_policy import PROFILES, estimate_mb
 from .formats import Delivery, Space, film_format, format_summary, rate_report
+from .grouping import plain_runs
+from .labelfilm import label_notes, prune_labels
+from .photoclip import gallery_notes, prune_galleries
 from .picture import Canvas, Segment, flatten, frame_count, held_frames, reach, render_all, shallow_shots, snapshot_backgrounds, title_font, without_texts
 from .scan import load_flags
 from .sheets import Strip, clock_label, to_image, write_sheets
@@ -29,7 +36,9 @@ FULL_LONG_SIDE = 1920
 FLASH_FRAMES = 6
 MUSIC_FADE_S = 1.5
 LOUDNESS_LUFS = -14
-PEAK_DBTP = -1.5  # room for what the AAC encoder adds; the file stays under -1 dBTP
+PEAK_DBTP = -1.5  # initial WAV ceiling; AAC can change the peak
+DELIVERY_PEAK_DBTP = -1.0
+PEAK_ATTEMPTS = 3
 MUSIC_DB, ALONE_DB = -9, -3  # the music between stretches of camera sound, and in a film without any
 
 
@@ -202,25 +211,26 @@ def flagged_ranges(canvas: Canvas, segments: list[Segment]) -> list[dict]:
 
 def make_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], encoder: tuple[str, ...], *, originals: bool,
                 space: Space = Space(), film: bool = False) -> Canvas:
+    timeline = labels.dress(timeline)
     canvas = Canvas(job, job.load(), media_index(media_doc), items_by_id(timeline), parse_rate(timeline["rate"]), size, encoder, originals,
-                    beneath=snapshot_backgrounds(timeline), seen=reach(timeline), space=space, film=film,
+                    beneath=snapshot_backgrounds(timeline), grounds=labels.card_grounds(timeline), seen=reach(timeline), space=space, film=film,
                     uneven=(timeline.get("features") or {}).get("uneven_rates", "motion"),
-                    title_font=title_font(job, timeline.get("features") or {}))
+                    title_font=title_font(job, timeline.get("features") or {}),
+                    features=timeline.get("features") or {}, design=tuple(timeline["size"]))
     from .color import attach_grade
 
     attach_grade(canvas, timeline)
     return canvas
 
 
-def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int]) -> tuple[Canvas, Delivery]:
-    """A canvas that keeps the codec, bit depth and HDR of the footage."""
-    film = film_format(job, job.load(), timeline, media_doc, size)
+def film_canvas(job: Job, timeline: dict, media_doc: dict, size: tuple[int, int], *,
+                profile: str = "balanced", codec: Optional[str] = None) -> tuple[Canvas, Delivery]:
+    """A delivery canvas preserving bit depth and HDR when supported."""
+    try:
+        film = film_format(job, job.load(), timeline, media_doc, size, profile=profile, codec=codec)
+    except ValueError as exc:
+        raise RoughCutError(str(exc)) from exc
     return make_canvas(job, timeline, media_doc, size, film.encoder, originals=True, space=film.space, film=True), film
-
-
-def _progress(done: int, total: int) -> None:
-    if done == total or done % 10 == 0:
-        print(f"rendered {done} of {total} segments", file=sys.stderr, flush=True)
 
 
 def music_db(peak: float) -> float:
@@ -251,6 +261,16 @@ def mix_sound(picture: Path, main: np.ndarray, music: Optional[np.ndarray], work
     return mixed, peak
 
 
+def _aac_encoder() -> str:
+    """Probe the delivery settings, not just the list of compiled encoders."""
+    for encoder in ("aac_at", "libfdk_aac"):
+        probe = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+                                "-frames:a", "3", "-c:a", encoder, "-b:a", "320k", "-f", "null", "-"], capture_output=True)
+        if probe.returncode == 0:
+            return encoder
+    return "aac"
+
+
 def set_loudness(mixed: Path, work: Path, made: list[Path]) -> tuple[Path, Optional[dict]]:
     """``mixed`` raised to the web's loudness by one gain, with only its peaks held back.
 
@@ -268,11 +288,32 @@ def set_loudness(mixed: Path, work: Path, made: list[Path]) -> tuple[Path, Optio
         return mixed, None
     sound, finished = work / "loud.wav", work / "loud.mp4"
     made += [sound, finished]
-    engine("audio.py", [str(mixed), "--gain", f"{LOUDNESS_LUFS - before:.2f}", "--limit", "--limit-mode", "true-peak",
-                        "--limit-ceiling", str(PEAK_DBTP), "-o", str(sound)], "setting the loudness")
-    decode.run_ffmpeg(["-i", str(mixed), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                       "-b:a", "320k", "-movflags", "+faststart", str(finished)], "setting the loudness")
-    heard = dict(measure(finished))
+    gain = f"{LOUDNESS_LUFS - before:.2f}"
+    encoder = _aac_encoder()
+    ceiling = PEAK_DBTP
+    for attempt in range(1, PEAK_ATTEMPTS + 1):
+        # Start from the same mix and gain on every pass, never the previous AAC encode.
+        engine("audio.py", [str(mixed), "--gain", gain, "--limit", "--limit-mode", "true-peak",
+                            "--limit-ceiling", str(ceiling), "-o", str(sound)], "setting the loudness")
+        decode.run_ffmpeg(["-i", str(mixed), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", encoder,
+                           "-b:a", "320k", "-ar", "48000", "-movflags", "+faststart", str(finished)], "setting the loudness")
+        heard = dict(measure(finished))
+        heard.update(audio_encoder=encoder, peak_attempts=attempt)
+        try:
+            peak = float(heard.get("input_tp"))
+        except (TypeError, ValueError):
+            peak = math.nan
+        if not math.isfinite(peak):
+            heard["peak_warning"] = "MP4 true peak could not be verified against the -1 dBTP limit"
+            break
+        heard["true_peak_dbtp"] = peak
+        if peak <= DELIVERY_PEAK_DBTP:
+            break
+        # Allow a little extra headroom for the next encode. audio.py accepts down to -24 dBTP.
+        ceiling = max(-24.0, round(ceiling - (peak - DELIVERY_PEAK_DBTP) - 0.5, 2))
+    else:
+        heard["peak_warning"] = (f"MP4 true peak {peak:.2f} dBTP exceeds the {DELIVERY_PEAK_DBTP:g} dBTP limit "
+                                 f"after {PEAK_ATTEMPTS} attempts with {encoder}; audio may clip")
     if float(heard.get("input_i", LOUDNESS_LUFS)) < LOUDNESS_LUFS:
         heard["note"] = "the loudest sounds were held back, and the balance of music and voices stays as in the preview"
     return finished, heard
@@ -283,7 +324,10 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     segments = flatten(timeline, first, last)
     if not segments:
         raise RoughCutError("the timeline is empty; run 'storyboard build' first")
-    files, reused = render_all(canvas, segments, cache, _progress)
+    started = time.monotonic()
+    update("preparing picture", frames_total=last - first, revision=timeline.get("revision", 0))
+    files, reused = render_all(canvas, segments, cache)
+    drawn = time.monotonic()
     out.parent.mkdir(parents=True, exist_ok=True)
     work = out.parent / f".{out.stem}-work"
     work.mkdir(exist_ok=True)
@@ -291,15 +335,21 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     try:
         picture = files[0]
         if len(files) > 1:
+            update("joining")
             listing, picture = work / "segments.txt", work / "picture.mp4"
             listing.write_text("".join(f"{path}\n" for path in files), "utf-8")
             made += [listing, picture]
             engine("join.py", ["--list", str(listing), "--copy", "--transition", "none", "-o", str(picture)], "joining the segments")
+        joined = time.monotonic()
+        update("building audio")
         main, music = soundtrack.build(canvas, timeline, first, last)
+        update("mixing audio")
         mixed, peak = mix_sound(picture, main, music, work, made)
         finished, loud = mixed, None
         if loudness and (peak > 0.003 or music is not None):
+            update("normalizing loudness")
             finished, loud = set_loudness(mixed, work, made)
+        update("checking frames")
         count = frame_count(finished)
         if count != last - first:
             raise RoughCutError(f"the render has {count} frames and the timeline has {last - first}; nothing was replaced")
@@ -312,7 +362,8 @@ def render(canvas: Canvas, timeline: dict, first: int, last: int, out: Path, cac
     # Level jumps are judged on what is heard, not on the camera alone.
     heard = main if music is None else main + music * 10 ** (music_db(peak) / 20)
     return {"segments": segments, "files": files, "reused": reused, "sound": heard, "frames": count,
-            "loudness": loud}
+            "timings_s": {"picture": round(drawn - started, 3), "join": round(joined - drawn, 3),
+                          "audio_and_finish": round(time.monotonic() - joined, 3)}, "loudness": loud}
 
 
 def loudness_note(heard: Optional[dict]) -> str:
@@ -368,11 +419,19 @@ def run_preview_command(args) -> dict:
     result = render(canvas, drawn, first, last, out, cache, loudness=False)
     if not args.scene:
         _prune(job, cache, result["files"])
+        prune_galleries(canvas)
+        prune_labels(canvas)
     segments = without_texts(result["segments"])
+    update("checking joins")
     findings, sheets = check_joins(canvas, out, segments, first, result["sound"], "scenejoins" if args.scene else "joins")
+    update("checking speech")
     spoken, checked = speech_findings(canvas, timeline, first, last)
     findings += spoken + flagged_ranges(canvas, segments)
-    notes = canvas.notes + held_frames(canvas, segments)
+    notes = canvas.notes + held_frames(canvas, segments) + gallery_notes(canvas.items.values(), rate) + label_notes(canvas.items.values())
+    plain = [[item["id"] for item in run] for run in plain_runs(timeline) if any(first <= item["at"] < last for item in run)]
+    if plain:
+        notes.append("photos shown one after another, without a gallery: " + "; ".join(", ".join(run) for run in plain) + ". Put them "
+                     "in one row (a.jpg + b.jpg), or keep them alone with \"solo\": true in the draft")
     proposed = [i["id"] for i in canvas.items.values() if i.get("status") == "proposed"]
     if proposed:
         notes.append(f"shown but not approved yet: {', '.join(proposed)}")
@@ -381,27 +440,74 @@ def run_preview_command(args) -> dict:
         "film": format_summary(timeline, media),
         "frames": result["frames"], "seconds": round(float(frames_to_seconds(last - first, rate)), 3), "size": list(size),
         "segments": len(segments), "reused": result["reused"], "joins": len(join_frames(segments)), "join_sheets": sheets,
-        "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
+        "plain_photos": plain, "findings": findings, "speech_from": sorted(set(checked.values())), "notes": notes,
         "rates": rate_report(timeline, media),
         "music_off": mixplan.report(canvas, timeline, first, last),
     }
+    update("writing preview report")
     write_json(job.directory / f"{name}.json", {"schema": 1, "created": utc_now(), **report})
     return report
 
 
-def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
-    """Full size from the original files in their own format, with the loudness set for the web."""
+def check_room(folder: Path, cache: Path, megabits: float, seconds: float) -> None:
+    """Stop before a long render that the disk cannot hold.
+
+    The segments, the joined picture and its copies with sound and with the
+    final loudness exist side by side until the film is finished.
+    """
+    there = sum(path.stat().st_size for path in cache.glob("*.mp4")) if cache.is_dir() else 0
+    need = 4 * megabits * 1e6 / 8 * seconds - there
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        raise RoughCutError(f"the export needs up to {need / 1e9:.1f} GB in the job folder while it works, and {free / 1e9:.1f} GB are free. "
+                            "Free some space, or make the film smaller with 'storyboard size source'. Nothing was rendered.")
+
+
+def _delivery_info(film: Delivery, profile: str, seconds: float) -> dict:
+    return {"profile": profile, "codec": film.codec, "encoder": film.encoder[1], "target_mbps": film.megabits,
+            "estimated_mb": estimate_mb(seconds, film.megabits, 320), "speed_priority": "-prio_speed" in film.encoder}
+
+
+def estimate_mp4(job: Job, timeline: dict, media: dict, profile=None, codec=None) -> dict:
+    """Same source probes and encoder selection as export, without creating a revision or rendering."""
+    size = output_size(timeline, None)
+    seconds = float(frames_to_seconds(timeline_length_frames(timeline), parse_rate(timeline["rate"])))
+    try:
+        options = [_delivery_info(film_format(job, job.load(), timeline, media, size, profile=name, codec=codec), name, seconds)
+                   for name in ([profile] if profile else PROFILES)]
+    except ValueError as exc:
+        raise RoughCutError(str(exc)) from exc
+    return {"command": "export", "target": "mp4", "size": list(size), "seconds": seconds, "estimates": options,
+            "notes": ["Decimal MB including 320 kb/s audio. Actual size varies with content and encoder."]}
+
+
+def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path, *, profile="balanced", codec=None) -> dict:
+    """Full-size delivery from originals, with the loudness set for the web."""
     size = output_size(timeline, None)
     timeline = with_subtitles(job, timeline, media)
-    canvas, film = film_canvas(job, timeline, media, size)
+    canvas, film = film_canvas(job, timeline, media, size, profile=profile, codec=codec)
     last = timeline_length_frames(timeline)
     cache = job.directory / "cache" / "export"
-    out = out_dir / "roughcut.mp4"
+    seconds = float(frames_to_seconds(last, canvas.rate))
+    delivery = _delivery_info(film, profile, seconds)
+    check_room(job.directory, cache, film.megabits + 0.32, seconds)
+    out = out_dir / "autocut.mp4"
     result = render(canvas, timeline, 0, last, out, cache, loudness=True)
+    update("writing MP4 reports")
     lost = [{"kind": "note", "detail": note} for note in
-            [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"])]]
-    report = {"target": "mp4", "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
-              "notes": [f"the picture is {film.summary()}, like the footage, encoded again at up to {film.megabits} Mb/s",
+            [*film.notes, *canvas.notes, *shallow_shots(canvas, result["segments"]), *held_frames(canvas, result["segments"]),
+             *gallery_notes(canvas.items.values(), canvas.rate), *label_notes(canvas.items.values())]]
+    prune_galleries(canvas)
+    prune_labels(canvas)
+    delivery.update(actual_bytes=out.stat().st_size, timings_s=result["timings_s"], reused_segments=result["reused"])
+    heard = result.get("loudness") or {}
+    for key in ("audio_encoder", "peak_attempts", "true_peak_dbtp", "peak_warning"):
+        if key in heard:
+            delivery[key] = heard[key]
+    if heard.get("peak_warning"):
+        lost.append({"kind": "true_peak", "detail": heard["peak_warning"]})
+    report = {"target": "mp4", "delivery": delivery, "revision": timeline.get("revision", 0), "lost": lost, "format": film.summary(),
+              "notes": [f"the picture is {film.summary()}, {profile} target {film.megabits} Mb/s",
                         loudness_note(result.get("loudness"))]}
     write_json(out_dir / "loss-report.json", report)
     write_json(out_dir / "export.json", {"target": "mp4", "format": "mp4", "revision": report["revision"],
@@ -410,7 +516,7 @@ def export_mp4(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
     for path in result["files"]:
         path.unlink(missing_ok=True)
     return {
-        "command": "export", "target": "mp4", "revision": report["revision"], "frames": result["frames"], "size": list(size),
+        "command": "export", "target": "mp4", "delivery": delivery, "revision": report["revision"], "frames": result["frames"], "size": list(size),
         "film": format_summary(timeline, media), "format": film.summary(), "output": str(out.relative_to(job.directory)), "loss_report": str((out_dir / "loss-report.json").relative_to(job.directory)),
         "lost": len(lost), "notes": [entry["detail"] for entry in lost],
     }

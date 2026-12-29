@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html,body{margin:0;overflow:hidden}/*FONTS*/</style>
+<body><script type="module">
+/*ALBUM*/
+const scene = /*SCENE*/null;
+// The tree shape is constant throughout a scene. Update existing layers, never reload a photo on seek.
+const nodes = [];
+let cursor;
+function element(tag, style, children, text, src) {
+  const index = cursor++;
+  let node = nodes[index];
+  if (!node) {
+    node = nodes[index] = document.createElement(tag);
+    if (src) node.src = src;
+    if (text) node.textContent = text;
+    node.append(...children);
+  }
+  Object.assign(node.style, style);
+  return node;
+}
+window.seek = seconds => {
+  cursor = 0;
+  const page = albumScene(scene, seconds, element);
+  if (!page.isConnected) document.body.append(page);
+};
+window.seek(0);
+window.ready = Promise.all([...document.images].map(image => image.decode()));
+</script></body>

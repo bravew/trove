@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import composite
+from options import changes_codec
 from probe import inspect, probe
 from timeline import Schedule
 
@@ -186,6 +187,8 @@ def encode_video(a: Namespace, info: dict, clock: Schedule, run: Path) -> dict:
     reason = info['smartReason']
     if a.encode == 'full':
         reason = 'full encode requested'
+    elif changes_codec(a, v):
+        reason = 'H.264 requested for a source in another codec'
     elif clock.normalized:
         reason = 'normalized cadence requires full encode'
     elif v['codec_name'] == 'hevc' and v.get('profile') not in ('Main', 'Main 10'):

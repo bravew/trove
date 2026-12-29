@@ -22,6 +22,8 @@ import numpy as np
 from . import decode, mixplan, soundtrack, speech, subtitles
 from .common import Job, RoughCutError, format_timecode, frames_to_seconds, parse_fraction, parse_rate, utc_now, write_json
 from .ledger import clean, md
+from .labelfilm import label_notes
+from .photoclip import gallery_notes
 from .picture import Canvas, Segment, frame_count, held_frames, render_all, shallow_shots
 from .preview import MUSIC_FADE_S, PREVIEW_LONG_SIDE, engine, film_canvas, make_canvas, music_db, output_size, render
 from .sheets import clock_label
@@ -257,12 +259,13 @@ def export_capcut(job: Job, timeline: dict, media: dict, out_dir: Path) -> dict:
         lost.append({"kind": "music_fades", "detail": "music.wav and the clips already have their fades and volumes; to change where the music "
                      "stops, set the shot's sound and export again"})
     if programme_titles(timeline):
-        lost.append({"kind": "title_style", "detail": "titles over the picture come as captions without their style"})
+        lost.append({"kind": "title_style", "detail": "titles over the picture come as captions without their style and motion; guide.mp4 shows how they look"})
     unused = [t["id"] for t in timeline["tracks"] if t.get("enabled", True) is False and t.get("items")]
     if unused:
         lost.append({"kind": "disabled_track", "detail": f"unused angles are left out: {', '.join(unused)}"})
     lost += [{"kind": "note", "detail": note} for note in
-             [*film.notes, *canvas.notes, *shallow_shots(canvas, segments), *held_frames(canvas, segments)]]
+             [*film.notes, *canvas.notes, *shallow_shots(canvas, segments), *held_frames(canvas, segments),
+              *gallery_notes(canvas.items.values(), canvas.rate), *label_notes(canvas.items.values())]]
     report = {
         "target": "capcut", "revision": timeline.get("revision", 0), "lost": lost,
         "notes": [f"clips are {film.summary()}, like the footage", f"every clip has a constant {float(rate):.3f} frames per second, whatever its source had"],

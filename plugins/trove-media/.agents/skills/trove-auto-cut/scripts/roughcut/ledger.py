@@ -30,6 +30,7 @@ from .common import (
     utc_now,
     write_json,
 )
+from .timeline import shown_media
 
 TEXT_LIMIT = 160
 PEXELS_LINE = "Videos provided by Pexels: <https://www.pexels.com>"
@@ -198,7 +199,7 @@ def ranges_used(timeline: dict, media_id: str) -> list[dict]:
     ranges = []
     for track in timeline.get("tracks", []):
         for item in track.get("items", []):
-            if item.get("media") != media_id:
+            if media_id not in shown_media(item):
                 continue
             start = parse_fraction(item.get("in") or "0/1")
             ranges.append({"item": item["id"], "in": frac_str(start),

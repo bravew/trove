@@ -177,165 +177,6 @@
     };
   }
 
-  function samplePointAtDistanceKm(leg, targetDistKm) {
-    const pts = leg.points || [];
-    if (pts.length === 0) return { lat: 0, lng: 0, altitude: 0, distanceKm: 0 };
-    if (pts.length === 1) return { ...pts[0] };
-
-    const totalKm = Math.max(0.001, Number(pts[pts.length - 1].distanceKm || leg.distanceKm || 1));
-
-    if (targetDistKm <= 0) {
-      const p0 = pts[0];
-      const p1 = pts[Math.min(pts.length - 1, 2)];
-      const segD = Math.max(0.01, p1.distanceKm || totalKm * 0.02);
-      const fracBack = targetDistKm / segD;
-      const lng1U = unwrapPairLng(p0.lng, p1.lng);
-      let lng = p0.lng + (lng1U - p0.lng) * fracBack;
-      lng = ((lng + 180) % 360 + 360) % 360 - 180;
-      return {
-        lat: p0.lat + (p1.lat - p0.lat) * fracBack,
-        lng,
-        altitude: 0,
-        distanceKm: targetDistKm,
-      };
-    }
-
-    if (targetDistKm >= totalKm) {
-      const last = pts.length - 1;
-      const p0 = pts[Math.max(0, last - 2)];
-      const p1 = pts[last];
-      const segD = Math.max(0.01, totalKm - (p0.distanceKm || 0));
-      const fracFwd = (targetDistKm - totalKm) / segD;
-      const lng1U = unwrapPairLng(p0.lng, p1.lng);
-      let lng = p1.lng + (lng1U - p0.lng) * fracFwd;
-      lng = ((lng + 180) % 360 + 360) % 360 - 180;
-      return {
-        lat: p1.lat + (p1.lat - p0.lat) * fracFwd,
-        lng,
-        altitude: 0,
-        distanceKm: targetDistKm,
-      };
-    }
-
-    let lo = 0;
-    let hi = pts.length - 1;
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1;
-      if ((pts[mid].distanceKm || 0) <= targetDistKm) lo = mid;
-      else hi = mid;
-    }
-    const a = pts[lo];
-    const b = pts[hi];
-    const da = a.distanceKm || 0;
-    const db = b.distanceKm || totalKm;
-    const frac = db > da ? clamp((targetDistKm - da) / (db - da), 0, 1) : 0;
-    const bLng = unwrapPairLng(a.lng, b.lng);
-    let lng = lerp(a.lng, bLng, frac);
-    lng = ((lng + 180) % 360 + 360) % 360 - 180;
-    return {
-      lat: lerp(a.lat, b.lat, frac),
-      lng,
-      altitude: lerp(a.altitude || 0, b.altitude || 0, frac),
-      distanceKm: targetDistKm,
-    };
-  }
-
-  function buildArticulatedTrainCars(leg, u, camRange, stageH = 1080) {
-    const totalKm = Math.max(0.001, Number(leg.distanceKm || (leg.points[leg.points.length - 1] && leg.points[leg.points.length - 1].distanceKm) || 1));
-    const pxPerMeter = (stageH / 2) / (Math.max(1000, camRange) * Math.tan(17.5 * DEG_TO_RAD));
-    const pxPerWorldUnit = (620 / 2) / (10.2 * Math.tan(13 * DEG_TO_RAD));
-    const metersPerWorldUnit = pxPerWorldUnit / pxPerMeter;
-    const carSpacingWorld = 0.6375;
-    const stepKm = (carSpacingWorld * metersPerWorldUnit) / 1000;
-    const bogieHalfKm = Math.max(0.45, stepKm * 0.42);
-
-    const headDistKm = totalKm * clamp(u, 0, 1);
-    const kinds = ['lead', 'mid', 'panto', 'mid', 'tail'];
-    const rawCars = [];
-    const sOffsets = [-0.55, -0.28, 0, 0.28, 0.55];
-    const sWeights = [0.12, 0.22, 0.32, 0.22, 0.12];
-    const posBlend = Math.sin(Math.PI * clamp(u, 0, 1));
-
-    for (let k = 0; k < kinds.length; k += 1) {
-      const carDistKm = headDistKm - k * stepKm;
-      const basePos = samplePointAtDistanceKm(leg, carDistKm);
-      let avgLat = 0;
-      let avgLngU = 0;
-      let sumSin = 0;
-      let sumCos = 0;
-      for (let j = 0; j < sOffsets.length; j += 1) {
-        const dC = carDistKm + sOffsets[j] * stepKm;
-        const pC = samplePointAtDistanceKm(leg, dC);
-        avgLat += pC.lat * sWeights[j];
-        avgLngU += unwrapPairLng(basePos.lng, pC.lng) * sWeights[j];
-
-        const pRear = samplePointAtDistanceKm(leg, dC - bogieHalfKm);
-        const pFront = samplePointAtDistanceKm(leg, dC + bogieHalfKm);
-        const bRad = bearingDeg(pRear, pFront) * DEG_TO_RAD;
-        sumSin += Math.sin(bRad) * sWeights[j];
-        sumCos += Math.cos(bRad) * sWeights[j];
-      }
-      const lat = lerp(basePos.lat, avgLat, posBlend * 0.72);
-      const lng = ((lerp(basePos.lng, avgLngU, posBlend * 0.72) + 180) % 360 + 360) % 360 - 180;
-      const headingDeg = (Math.atan2(sumSin, sumCos) * RAD_TO_DEG + 360) % 360;
-      rawCars.push({
-        index: k,
-        kind: kinds[k],
-        lat,
-        lng,
-        headingDeg,
-      });
-    }
-
-    const trainCenter = { lat: rawCars[2].lat, lng: rawCars[2].lng, altitude: 0 };
-    const cosMid = Math.max(0.15, Math.cos(trainCenter.lat * DEG_TO_RAD));
-    const mPerLat = 111320;
-    const mPerLng = mPerLat * cosMid;
-
-    const trainCars = rawCars.map((c) => {
-      let dLng = c.lng - trainCenter.lng;
-      while (dLng > 180) dLng -= 360;
-      while (dLng < -180) dLng += 360;
-      const dEastM = dLng * mPerLng;
-      const dNorthM = (c.lat - trainCenter.lat) * mPerLat;
-      return {
-        index: c.index,
-        kind: c.kind,
-        lat: c.lat,
-        lng: c.lng,
-        headingDeg: c.headingDeg,
-        xWorld: Number((dEastM / metersPerWorldUnit).toFixed(4)),
-        zWorld: Number((-dNorthM / metersPerWorldUnit).toFixed(4)),
-      };
-    });
-
-    // Enforce minimum inter-car world spacing so tight railway curves never pinch or overlap coaches
-    const minSepWorld = carSpacingWorld * 0.96;
-    for (let i = 1; i < trainCars.length; i += 1) {
-      const prev = trainCars[i - 1];
-      const curr = trainCars[i];
-      const dx = curr.xWorld - prev.xWorld;
-      const dz = curr.zWorld - prev.zWorld;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 1e-5 && dist < minSepWorld) {
-        const push = minSepWorld / dist;
-        curr.xWorld = Number((prev.xWorld + dx * push).toFixed(4));
-        curr.zWorld = Number((prev.zWorld + dz * push).toFixed(4));
-      }
-    }
-    // Re-center around car 2 so canvas origin stays centered on middle car
-    const midOffX = trainCars[2].xWorld;
-    const midOffZ = trainCars[2].zWorld;
-    if (midOffX || midOffZ) {
-      for (const car of trainCars) {
-        car.xWorld = Number((car.xWorld - midOffX).toFixed(4));
-        car.zWorld = Number((car.zWorld - midOffZ).toFixed(4));
-      }
-    }
-
-    return { trainCenter, trainCars, pxPerWorldUnit };
-  }
-
   function sampleLegPoint(leg, u) {
     const clampedU = clamp(u, 0, 1);
     const rawPt = sampleRawPoint(leg, clampedU);
@@ -386,9 +227,27 @@
     };
   }
 
+  /** The low drive camera: `route.mjs` computed its keyframes (see `scripts/lib/chase.mjs`). */
+  function chaseCameraForLeg(leg, u, pt) {
+    const frames = leg.chase.frames;
+    const x = u * (frames.length - 1);
+    const i = Math.min(frames.length - 2, Math.floor(x));
+    const [lat, lng, ground, range, tilt, heading, vehicleAlt] = frames[i].map((v, k) =>
+      lerp(v, frames[i + 1][k], x - i)
+    );
+    return {
+      center: { lat, lng: ((((lng + 180) % 360) + 360) % 360) - 180, altitude: ground },
+      range,
+      tilt,
+      heading: ((heading % 360) + 360) % 360,
+      vehicle: { ...pt, pitch: 0, altitude: vehicleAlt },
+    };
+  }
+
   function cameraForLeg(leg, u) {
     const clampedU = clamp(u, 0, 1);
     const pt = sampleLegPoint(leg, clampedU);
+    if (leg.chase && leg.view !== 'globe') return chaseCameraForLeg(leg, clampedU, pt);
     const bell = Math.sin(Math.PI * clampedU);
 
     if (leg.view === 'globe') {
@@ -414,12 +273,6 @@
     const camCenter = sampleOverviewCameraCenter(leg, clampedU, pt, Math.max(endR, chase));
     const tilt = lerp(42, 34, bell);
     const vehicle = { ...pt, pitch: 0 };
-    if (leg.mode === 'train') {
-      const consist = buildArticulatedTrainCars(leg, clampedU, range, 1080);
-      vehicle.trainCenter = consist.trainCenter;
-      vehicle.trainCars = consist.trainCars;
-      vehicle.trainPxPerWorld = consist.pxPerWorldUnit;
-    }
     return {
       center: { lat: camCenter.lat, lng: camCenter.lng, altitude: 0 },
       range,
@@ -486,6 +339,83 @@
     return clamp(baseLat + deg, -85, 85) - baseLat;
   }
 
+  /** Part of the way from one leg's camera to another's. */
+  function blendCameras(a, b, u) {
+    let lng = lerp(a.center.lng, unwrapPairLng(a.center.lng, b.center.lng), u);
+    lng = ((lng + 180) % 360 + 360) % 360 - 180;
+    return {
+      center: {
+        lat: lerp(a.center.lat, b.center.lat, u),
+        lng,
+        altitude: lerp(a.center.altitude || 0, b.center.altitude || 0, u),
+      },
+      range: Math.exp(lerp(Math.log(a.range), Math.log(b.range), u)),
+      tilt: lerp(a.tilt, b.tilt, u),
+      heading: interpolateAngleDeg(a.heading || 0, b.heading || 0, u),
+    };
+  }
+
+  /** The camera centre moved so the picture slides down by `latOffset` degrees of ground. */
+  function shiftUpScreen(cam, latOffset) {
+    const h = (cam.heading || 0) * DEG_TO_RAD;
+    const cos = Math.max(0.15, Math.cos(cam.center.lat * DEG_TO_RAD));
+    return {
+      lat: cam.center.lat + latOffset * Math.cos(h),
+      lng: cam.center.lng + (latOffset * Math.sin(h)) / cos,
+      altitude: cam.center.altitude || 0,
+    };
+  }
+
+  /** A pin scene: the camera settles over the places while their pins drop in one after another. Nothing travels. */
+  function pinSceneState(route, seg, t) {
+    const pins = route.pins;
+    const elapsed = Math.max(0, t - seg.start);
+    const u = easeInOutCubic(elapsed / Math.max(0.001, seg.duration * 0.7));
+    const from = Math.min(20000000, pins.rangeM * (route.stops.length > 1 ? 1.6 : 2.4));
+    const pinPops = {};
+    const stopOpacities = {};
+    const revealedStopIds = [];
+    for (const stop of route.stops) {
+      const since = elapsed - (stop.appearAt || 0);
+      if (since < 0) continue;
+      revealedStopIds.push(stop.id);
+      pinPops[stop.id] = computeNaturalPopIn(since, POP_IN_SEC);
+      stopOpacities[stop.id] = Number(clamp((since - 0.25) / 0.3, 0, 1).toFixed(4));
+    }
+    return {
+      t,
+      phase: 'pins',
+      legIndex: -1,
+      legProgress: 0,
+      view: pins.view,
+      activeStopId: null,
+      cityPopups: {},
+      pinPops,
+      revealedStopIds,
+      stopOpacities,
+      labelOpacities: {},
+      hiddenLabelStopIds: [],
+      hubPulse: 0,
+      hideVehicle: true,
+      vehicleOpacity: 0,
+      vehicleScale: 1,
+      vehicleLiftOffset: 0,
+      completedLegIndices: [],
+      finishedLegIndex: null,
+      finishBadgeOpacity: 0,
+      outroSummaryOpacity: 0,
+      outroSummaryElapsed: 0,
+      camera: {
+        center: { ...pins.center, altitude: 0 },
+        range: Math.exp(lerp(Math.log(from), Math.log(pins.rangeM), u)),
+        tilt: pins.tilt,
+        heading: 0,
+      },
+      vehicle: { ...pins.center, altitude: 0, heading: 0 },
+      traveledKm: 0,
+    };
+  }
+
   function evaluateStateAtTime(route, tRaw) {
     const t = clamp(tRaw, 0, route.duration);
     const segments = route.segments || [];
@@ -498,6 +428,8 @@
         break;
       }
     }
+
+    if (seg.type === 'pins') return pinSceneState(route, seg, t);
 
     // 1. Intro: Pop origin illustration if configured -> pause -> dissolve & swap to city label (vehicle stays hidden until moving stage)
     if (seg.type === 'intro') {
@@ -556,7 +488,7 @@
         finishBadgeOpacity: 0,
         outroSummaryOpacity: 0,
         ...vis,
-        camera: { ...cam, heading: 0 },
+        camera: { ...cam },
         vehicle: cam.vehicle,
         traveledKm: 0,
       };
@@ -621,12 +553,7 @@
           ...vis,
           camera: {
             ...endCam,
-            center: {
-              lat: endCam.center.lat + latOffset * nudge,
-              lng: endCam.center.lng,
-              altitude: endCam.center.altitude || 0,
-            },
-            heading: 0,
+            center: shiftUpScreen(endCam, latOffset * nudge),
           },
           vehicle: endCam.vehicle,
           traveledKm: route.totalDistanceKm,
@@ -635,16 +562,20 @@
 
       const afterPause = elapsed - pauseEnd;
       const pullDur = Math.max(0.001, dur - pauseEnd);
-      const moveDur = pullDur > 2.2 ? Math.min(pullDur, 1.85) : pullDur;
+      // A low camera takes longer when it has far to turn.
+      const turnSec = leg.chase
+        ? Math.abs((((((route.outroCamera && Number(route.outroCamera.heading)) || 0) - endCam.heading) % 360) + 540) % 360 - 180) / 50
+        : 0;
+      const moveDur = pullDur > 2.2 ? Math.min(pullDur, Math.max(1.85, turnSec)) : pullDur;
       const pullRaw = clamp(afterPause / moveDur, 0, 1);
       const pullU = easeInOutCubic(pullRaw);
-      const startLat = endCam.center.lat + latOffset;
+      const startCenter = shiftUpScreen(endCam, latOffset);
       const targetCenter =
         (route.outroCamera && route.outroCamera.center) ||
         (route.bounds && route.bounds.center) ||
         endCam.center;
-      const bLng = unwrapPairLng(endCam.center.lng, targetCenter.lng);
-      let cLng = lerp(endCam.center.lng, bLng, pullU);
+      const bLng = unwrapPairLng(startCenter.lng, targetCenter.lng);
+      let cLng = lerp(startCenter.lng, bLng, pullU);
       cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
 
       const fullRange =
@@ -713,13 +644,13 @@
         ...vis,
         camera: {
           center: {
-            lat: lerp(startLat, targetCenter.lat, pullU),
+            lat: lerp(startCenter.lat, targetCenter.lat, pullU),
             lng: cLng,
-            altitude: 0,
+            altitude: lerp(startCenter.altitude, 0, pullU),
           },
           range: Math.exp(lerp(Math.log(endCam.range), Math.log(Math.max(endCam.range, fullRange)), pullU)),
           tilt: lerp(endCam.tilt, targetTilt, pullU),
-          heading: interpolateAngleDeg(0, targetHeading, pullU),
+          heading: interpolateAngleDeg(endCam.heading || 0, targetHeading, pullU),
         },
         vehicle: endCam.vehicle,
         traveledKm: route.totalDistanceKm,
@@ -743,9 +674,6 @@
         const inStop = elapsed < stopDur;
         const turnRaw = inStop ? 0 : clamp((elapsed - stopDur) / turnDur, 0, 1);
         const turnU = easeInOutCubic(turnRaw);
-        const bLng = unwrapPairLng(cA.center.lng, cB.center.lng);
-        let cLng = lerp(cA.center.lng, bLng, turnU);
-        cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
         const nextStopFade = inStop ? 0 : clamp(turnRaw / 0.70, 0, 1);
         const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
         const heading = interpolateAngleDeg(cA.vehicle.heading || 0, cB.vehicle.heading || 0, turnU);
@@ -772,15 +700,10 @@
           outroSummaryOpacity: 0,
           outroSummaryElapsed: 0,
           ...vis,
-          camera: {
-            center: { lat: lerp(cA.center.lat, cB.center.lat, turnU), lng: cLng, altitude: 0 },
-            range: Math.exp(lerp(Math.log(cA.range), Math.log(cB.range), turnU)),
-            tilt: lerp(cA.tilt, cB.tilt, turnU),
-            heading: 0,
-          },
+          camera: blendCameras(cA, cB, turnU),
           vehicle: {
             ...cA.vehicle,
-            altitude: 0,
+            altitude: fromLeg.chase ? cA.vehicle.altitude : 0,
             altitudeNorm: 0,
             pitch: 0,
             heading,
@@ -821,7 +744,7 @@
           outroSummaryOpacity: 0,
           outroSummaryElapsed: 0,
           ...vis,
-          camera: { ...cA, heading: 0 },
+          camera: { ...cA },
           vehicle: cA.vehicle,
           traveledKm: fromLeg.endCumulativeKm,
         };
@@ -831,9 +754,6 @@
       const blendDur = Math.max(0.001, dur - pauseEnd);
       const blendRaw = clamp(afterPause / blendDur, 0, 1);
       const blendU = easeInOutCubic(blendRaw);
-      const bLng = unwrapPairLng(cA.center.lng, cB.center.lng);
-      let cLng = lerp(cA.center.lng, bLng, blendU);
-      cLng = ((cLng + 180) % 360 + 360) % 360 - 180;
       const nextStopFade = clamp(blendRaw / 0.65, 0, 1);
       const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
       const labelOpacities = { ...vis.stopOpacities };
@@ -875,12 +795,7 @@
         outroSummaryOpacity: 0,
         outroSummaryElapsed: 0,
         ...vis,
-        camera: {
-          center: { lat: lerp(cA.center.lat, cB.center.lat, blendU), lng: cLng, altitude: 0 },
-          range: Math.exp(lerp(Math.log(cA.range), Math.log(cB.range), blendU)),
-          tilt: lerp(cA.tilt, cB.tilt, blendU),
-          heading: 0,
-        },
+        camera: blendCameras(cA, cB, blendU),
         vehicle: blendU < 0.5 ? cA.vehicle : cB.vehicle,
         traveledKm: fromLeg.endCumulativeKm,
       };
@@ -958,7 +873,7 @@
       outroSummaryOpacity: 0,
       outroSummaryElapsed: 0,
       ...vis,
-      camera: { ...cam, heading: 0 },
+      camera: { ...cam },
       vehicle: cam.vehicle,
       traveledKm,
     };
@@ -978,6 +893,7 @@
 
   function updateHud(stage, route, state) {
     const leg = route.legs[state.legIndex];
+    if (!leg) return; // A pin scene shows its title and no route panel; see hud.css.
     const strings = route.hudStrings || {};
     const arrow = strings.arrow || '→';
     const bilingual = Boolean(route.bilingual);
@@ -1390,6 +1306,7 @@
           stage.dataset.aspect = route.aspect || '16:9';
           stage.dataset.theme = activeTheme;
           stage.dataset.hud = hudEnabled ? 'true' : 'false';
+          stage.dataset.scene = route.pins ? 'pins' : 'trip';
           stage.setAttribute('dir', route.rtl ? 'rtl' : 'ltr');
           stage.setAttribute('lang', route.language || 'en');
         }

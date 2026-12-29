@@ -8,7 +8,7 @@ MapLibre and offline renders carry no on-screen attribution, and the default sou
 |---|---|---|
 | `--engine google` | Keep Google's on-screen logo and attribution visible. Do not crop, cover, or blur them. | Google Maps Platform Terms |
 | `--engine maplibre`, any style | `Map data © OpenStreetMap contributors (openstreetmap.org/copyright). Map tiles: OpenFreeMap © OpenMapTiles.` | ODbL 1.0 |
-| `--engine maplibre` (3D elevation and relief) | `Terrain: Terrain Tiles by Mapzen on AWS Open Data; sources: github.com/tilezen/joerd/blob/master/docs/attribution.md` | Per-source, attribution required |
+| `--engine maplibre` (3D elevation and relief), or `"camera": "chase"` with any engine | `Terrain: Terrain Tiles by Mapzen on AWS Open Data; sources: github.com/tilezen/joerd/blob/master/docs/attribution.md` | Per-source, attribution required |
 | `--style satellite` | `EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2024)` | CC BY-NC-SA 4.0 |
 | `--style cartoon` | None needed. Say "Map is an illustration, not to scale" where distances matter. | Drawn by this skill (MIT) |
 | Routes from OSRM, BRouter, or Nominatim | `Routing and geocoding data © OpenStreetMap contributors` | ODbL 1.0 |

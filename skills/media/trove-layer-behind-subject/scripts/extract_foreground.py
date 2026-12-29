@@ -18,6 +18,7 @@ from PIL import Image
 
 import mask_cache as cache
 import options
+import composite
 from composite import frames, upright
 from mask_models import SAM_REVISION, WEIGHTS, weight
 from probe import probe
@@ -244,6 +245,7 @@ def main() -> None:
     info = probe(a.input)
     clock = schedule(info, a.start_time, a.end_time, a.normalize_fps)
     options.validate(a,info,clock)
+    composite.DECODE = a.decode
     if a.dry_run:
         print(json.dumps(clock.manifest(info)))
         return

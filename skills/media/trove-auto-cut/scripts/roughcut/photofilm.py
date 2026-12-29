@@ -216,7 +216,8 @@ def plan(job: Job, *, look: str, pace: str, length: Optional[float], loop: bool,
     assumptions = [f"photos in capture order, {pace} pace, {look} transitions", f"{size[0]}×{size[1]}, from the size and shape of the photos"]
     if untimed:
         assumptions.append(f"{len(untimed)} photo(s) have no capture time, so they come last in file order")
-    draft: dict = {"assumptions": assumptions, "size": size, "size_reason": "from the size and shape of the photos",
+    # Every picture of a display film stands on its own, and its captions stay quiet.
+    draft: dict = {"gallery": "off", "labels": "lower-third", "assumptions": assumptions, "size": size, "size_reason": "from the size and shape of the photos",
                    "length_reason": f"you asked for {length:g} seconds" if length else f"{len(ordered)} photos at a {pace} pace",
                    "scenes": draft_scenes,
                    "left_out": [{"media": key, "reason": f"nearly the same picture as {best}, which is sharper"} for key, best in spare.items()]}

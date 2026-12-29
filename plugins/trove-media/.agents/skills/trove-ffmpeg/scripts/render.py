@@ -168,7 +168,7 @@ OBJECT_KEYS: Dict[str, frozenset] = {
     "chapters[]": frozenset({"at", "title"}),
     "loudness": frozenset({"lufs", "tp"}),
     "fit": frozenset({"duration", "method", "aspect", "fit", "width", "height", "fps", "smooth"}),
-    "export": frozenset({"preset", "fit", "crf", "normalize"}),
+    "export": frozenset({"preset", "fit", "crf", "normalize", "profile", "codec"}),
     "check": frozenset({"platform", "content"}),
 }
 # Typos difflib cannot see: a clip is trimmed with in/out, not the start/end that time a title.
@@ -619,6 +619,13 @@ def validate_project(proj: Dict[str, Any], timeline: bool = False, stop_after: O
     if "audio" in read and isinstance(audio, dict):
         require_object(audio.get("stems"), "audio.stems")
     export = proj.get("export")
+    if "export" in read and isinstance(export, dict) and "profile" in export:
+        from _common.delivery_policy import PROFILES
+        if export.get("preset") != "delivery" or export["profile"] not in PROFILES:
+            die("export.profile requires preset delivery and one of: " + ", ".join(PROFILES), kind="input")
+    if "export" in read and isinstance(export, dict) and "codec" in export:
+        if export.get("preset") != "delivery" or export["codec"] not in ("hevc", "h264"):
+            die("export.codec requires preset delivery and one of: hevc, h264", kind="input")
     if "export" in read and isinstance(export, dict) and export.get("preset") and not isinstance(export["preset"], str):
         die(f"export.preset: must be a preset name (a string), got {type(export['preset']).__name__} "
             f"{export['preset']!r:.60}")
@@ -1848,6 +1855,10 @@ def caption_argv(cap: Dict[str, Any], rel: Any) -> List[Any]:
 def export_options(ex: Dict[str, Any], proj: Dict[str, Any], output: str, loudness_stage: bool) -> List[Any]:
     """export.py's arguments for an "export" block, after its input."""
     argv: List[Any] = ["--preset", ex["preset"], "-o", output]
+    if ex.get("profile"):
+        argv += option_args("--profile", ex["profile"])
+    if ex.get("codec"):
+        argv += option_args("--codec", ex["codec"])
     if ex.get("fit"):
         argv += option_args("--fit", ex["fit"])
     if ex.get("crf") is not None:

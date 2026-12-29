@@ -102,7 +102,9 @@ uv run --frozen --project "${CLAUDE_SKILL_DIR}/scripts" gamecast qa JOB
 `render` defaults to the recording's own resolution (4K in, 4K out); pass
 `--size 1080p` only when a smaller file is wanted. It caches segments and resumes
 after interruption; `mix` caches sound per
-segment. For the final render, look at `JOB/qa/contact-sheet.jpg`, watch representative
+segment. The default is HEVC at a balanced delivery bitrate (22 Mb/s for 4K30),
+with H.264 (36 Mb/s) where HEVC cannot encode; pass `--codec h264` for players
+that need it. For the final render, look at `JOB/qa/contact-sheet.jpg`, watch representative
 plays, slow motion and logo transitions at full size, and listen at joins. Numeric QA
 alone cannot prove the score, identities or timing. Report resolution, duration,
 encoder, QA results, output path and any footage or roster gaps. For an independent

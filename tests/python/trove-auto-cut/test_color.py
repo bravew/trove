@@ -808,7 +808,7 @@ def test_resolve_export_writes_cubes_list_and_graded_photos(job, built):
     assert "Media Pool LUT" in text and "Shots with their own correction" in text
     assert "`s001`" in text and "Replaces the Media Pool LUT" in text and "`p001`" in text
     # The OTIO links every clip from one gathered folder; photos use the graded copies.
-    otio_path = out_dir / "roughcut.otio"
+    otio_path = out_dir / "autocut.otio"
     otio_text = otio_path.read_text()
     media = (out_dir / "media").resolve()
     assert str(media / "normal.mp4") in otio_text

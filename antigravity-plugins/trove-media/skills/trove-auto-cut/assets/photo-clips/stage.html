@@ -16,6 +16,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0c0a09; }
 img { display: block; }
 .soft { inset: -6%; width: 112%; height: 112%; object-fit: cover; }
 .print { background: #fbf8f1; }
+.gilt { background: linear-gradient(135deg, #a7854b, #4a3316 42%, #c2a066 70%, #57401d); }
 .print > img { object-fit: cover; }
 .tape { background: rgba(236, 214, 160, .74); box-shadow: 0 1px 3px rgba(0, 0, 0, .22); }
 .caption { white-space: nowrap; text-align: center; line-height: 1.12; }
@@ -32,6 +33,11 @@ window.SCENE = /*SCENE*/null;
 const S = window.SCENE;
 const W = S.width, H = S.height, L = S.length, N = S.photos.length;
 const U = Math.min(W, H) / 1080;            // one pixel of a 1080-line picture
+const BG = S.background || { kind: 'auto', colors: [] };
+const FRAME_STYLE = S.frame || 'print';
+const MOTION = S.motion || 'travel';
+const STILL = MOTION !== 'travel';          // the view holds still and the photos move
+const LIVELY = MOTION === 'lively';
 const stage = document.getElementById('stage');
 let pending = null;                         // a picture that must arrive before the frame is taken
 
@@ -42,6 +48,7 @@ const part = (t, a, b) => clamp((t - a) / (b - a));
 const smooth = (k) => k * k * k * (k * (6 * k - 15) + 10);
 const out = (k) => 1 - Math.pow(1 - k, 3);
 const back = (k) => { const c = 1.25, q = k - 1; return 1 + (c + 1) * q * q * q + c * q * q; };
+const arrive = (k) => (LIVELY ? back(k) : out(k));
 function chance(seed) {                     // the same numbers on every run
   let a = seed >>> 0;
   return () => {
@@ -145,22 +152,90 @@ function lights(parent, count, reach) {
 }
 
 function print(parent, photo, w, h, options = {}) {
-  const border = options.border ?? 14 * U;
-  const foot = options.foot ?? border;
-  const card = add(parent, 'div', 'print', {
+  const bare = FRAME_STYLE === 'none';
+  const border = bare ? 0 : options.border ?? 14 * U;
+  const foot = options.foot ?? (FRAME_STYLE === 'polaroid' ? border * 4.5 : border);
+  const card = add(parent, 'div', bare ? '' : FRAME_STYLE === 'gilt' ? 'print gilt' : 'print', {
     width: px(w + 2 * border), height: px(h + border + foot),
     left: px(-(w / 2 + border)), top: px(-(h + border + foot) / 2),
   });
   picture(card, photo.src, { left: px(border), top: px(border), width: px(w), height: px(h) });
-  add(card, 'div', '', { left: px(border), top: px(border), width: px(w), height: px(h), boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.10)' });
+  const edge = FRAME_STYLE === 'gilt' ? `0 0 0 ${px(3 * U)} #efe6d2, inset 0 0 0 1px rgba(0,0,0,.25)` : 'inset 0 0 0 1px rgba(0,0,0,.10)';
+  add(card, 'div', '', { left: px(border), top: px(border), width: px(w), height: px(h), boxShadow: edge });
   return card;
+}
+
+/** Words straight on the background.  The job says which ink reads better on it. */
+const plain = () => (S.ink === 'dark'
+  ? { color: '#241c16', textShadow: `0 0 ${px(9 * U)} rgba(255,250,240,.95)` }
+  : { color: '#fff7e6', textShadow: `0 ${px(2 * U)} ${px(10 * U)} rgba(0,0,0,.8)` });
+/** Words on the card itself: dark on paper, light on a dark frame, else as the background asks. */
+const inkColour = () => (FRAME_STYLE === 'gilt' ? '#fff6e4' : FRAME_STYLE === 'none' ? plain().color : '#3a2f28');
+/** How much further down the words go under a polaroid's wide foot. */
+const foot = (border) => (FRAME_STYLE === 'polaroid' ? 1.75 * border : 0);
+
+/** The style of a background that holds still. */
+function surface() {
+  if (BG.kind === 'solid') return { backgroundColor: BG.colors[0] };
+  if (BG.kind === 'gradient') return { backgroundImage: `linear-gradient(160deg, ${BG.colors[0]}, ${BG.colors[1] || BG.colors[0]})` };
+  if (BG.kind === 'image') return { backgroundImage: `url(${BG.src})`, backgroundSize: 'cover', backgroundPosition: 'center' };
+  return { backgroundImage: `url(${BG.src || 'paper.jpg'})`, backgroundSize: `${px(1500 * U)} ${px(1500 * U)}`, backgroundPosition: 'center' };
+}
+
+/** What stands behind a scene: the chosen surface, or footage and soft copies of the photos. */
+function ground(dark) {
+  if (['auto', 'footage', 'blur'].includes(BG.kind)) return backdrop(dark);
+  const root = add(stage, 'div', 'fill', surface());
+  add(root, 'div', 'fill', { background: 'radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 45%, rgba(0,0,0,.34) 100%)' });
+  return () => {};
+}
+
+/**
+ * Photos in order, in rows.  A row is as tall as its share of the box, or less when it is too wide.
+ * Centres are measured from the middle.
+ */
+function justify(boxW, boxH, gap, below = 0) {
+  const ratio = (i) => S.photos[i].w / S.photos[i].h;
+  let best = null;
+  for (let count = 1; count <= N; count += 1) {
+    const rows = Array.from({ length: count }, () => []);
+    S.photos.forEach((_, i) => rows[Math.floor((i * count) / N)].push(i));
+    const share = (boxH - gap * (count - 1)) / count - below;
+    if (share <= 0) continue;
+    const heights = rows.map((row) => Math.min(share, (boxW - gap * (row.length - 1)) / row.reduce((sum, i) => sum + ratio(i), 0)));
+    // The sum of the sides, not of the areas, so no photo is left tiny beside a huge one.
+    const size = rows.reduce((sum, row, r) => sum + row.reduce((a, i) => a + Math.sqrt(ratio(i)) * heights[r], 0), 0);
+    if (!best || size > best.size) best = { size, rows, heights };
+  }
+  const spots = [];
+  let y = -(best.heights.reduce((sum, h) => sum + h + below, 0) + gap * (best.rows.length - 1)) / 2;
+  best.rows.forEach((row, r) => {
+    const h = best.heights[r];
+    const widths = row.map((i) => (S.photos[i].w / S.photos[i].h) * h);
+    let x = -(widths.reduce((sum, w) => sum + w, 0) + gap * (row.length - 1)) / 2;
+    row.forEach((i, n) => {
+      spots[i] = { x: x + widths[n] / 2, y: y + h / 2, w: widths[n], h };
+      x += widths[n] + gap;
+    });
+    y += h + below + gap;
+  });
+  return spots;
+}
+
+/** A caption on a dark foot inside the picture. */
+function footnote(parent, photo, w, h, size, pad = 0) {
+  if (!photo.caption.length) return null;
+  const tall = Math.min(150 * U, 0.42 * h);
+  const label = add(parent, 'div', '', { left: px(pad), top: px(pad + h - tall), width: px(w), height: px(tall), background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.66))' });
+  words(label, photo.caption, size, { left: 0, width: '100%', bottom: px(14 * U), color: '#fff6e4' }, w - 30 * U);
+  return label;
 }
 
 // ── gallery: the view flies past prints that hang in the air ────────────────
 function gallery() {
   const wide = W > H;
   const DEPTH = 1050 * U, LENS = 1350 * U;
-  const behind = backdrop(0.42);
+  const behind = ground(0.42);
   const room = add(stage, 'div', 'fill', { perspective: px(LENS), perspectiveOrigin: '50% 50%' });
   const world = add(room, 'div', '', { left: '50%', top: '50%', width: 0, height: 0, transformStyle: 'preserve-3d' });
   const cards = S.photos.map((photo, i) => {
@@ -175,7 +250,7 @@ function gallery() {
     const card = print(holder, photo, w, h);
     card.style.boxShadow = `0 ${px(26 * U)} ${px(60 * U)} rgba(0,0,0,.5)`;
     if (photo.caption.length) {
-      words(holder, photo.caption, 40 * U, { left: px(-W / 2), width: px(W), top: px(h / 2 + 26 * U), color: '#fff7e6', textShadow: `0 ${px(2 * U)} ${px(10 * U)} rgba(0,0,0,.8)` }, Math.max(w, 0.36 * W));
+      words(holder, photo.caption, 40 * U, { left: px(-W / 2), width: px(W), top: px(h / 2 + 26 * U + foot(14 * U)), ...plain() }, Math.max(w, 0.36 * W));
     }
     return { holder, x, y, z: -i * DEPTH, turn: last ? 0 : -side * 9 };
   });
@@ -224,9 +299,11 @@ function table() {
       turn: (i % 2 ? 1 : -1) * mix(1.6, 4.4, next()),
     };
   });
+  const flat = ['blur', 'footage', 'image'].includes(BG.kind);      // then the board itself is bare
+  const behind = flat ? ground(0.5) : () => {};
   const board = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
   const reachW = columns * cellW + 2.4 * W, reachH = rows * cellH + 2.4 * H;
-  add(board, 'div', '', { left: px(-reachW / 2), top: px(-reachH / 2), width: px(reachW), height: px(reachH), backgroundImage: 'url(paper.jpg)', backgroundSize: `${px(1500 * U)} ${px(1500 * U)}`, backgroundPosition: 'center' });
+  if (!flat) add(board, 'div', '', { left: px(-reachW / 2), top: px(-reachH / 2), width: px(reachW), height: px(reachH), ...surface() });
   // The route bends between two stops, so it shows in the gaps.
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', `${-reachW / 2} ${-reachH / 2} ${reachW} ${reachH}`);
@@ -267,7 +344,7 @@ function table() {
     const shade = add(holder, 'div', '', { width: px(w + 32 * U), height: px(h + 16 * U + foot), left: px(-(w / 2 + 16 * U)), top: px(-(h + 16 * U + foot) / 2), background: 'rgba(58,40,20,.55)' });
     const card = print(holder, photo, w, h, { border: 16 * U, foot });
     if (photo.caption.length) {
-      words(card, photo.caption, 36 * U, { left: 0, width: '100%', top: px(h + 16 * U + 12 * U), color: '#3a2f28' }, w);
+      words(card, photo.caption, 36 * U, { left: 0, width: '100%', top: px(h + (FRAME_STYLE === 'none' ? 0 : 16 * U) + 12 * U), color: inkColour() }, w);
     }
     if (i % 3 === 2) {
       add(holder, 'div', '', { width: px(26 * U), height: px(26 * U), left: px(-13 * U), top: px(-(h + 16 * U + foot) / 2 + 6 * U), borderRadius: '50%', background: `radial-gradient(circle at 36% 32%, #fff 0 8%, ${S.accent} 34%, #6d160d 100%)`, boxShadow: `${px(5 * U)} ${px(9 * U)} ${px(7 * U)} rgba(40,20,10,.45)` });
@@ -292,11 +369,13 @@ function table() {
     const body = L - ending;
     const p = travel(Math.min(t, body - 1e-6), slot, N, 0.5);
     const i = clamp(Math.floor(p), 0, N - 1), j = Math.min(N - 1, i + 1), f = clamp(p - i);
-    const away = ending ? smooth(part(t, body - 0.25, body + ending * 0.72)) : 0;
+    behind(t, p);
+    // A calm table is seen whole from the start.
+    const away = STILL ? 1 : ending ? smooth(part(t, body - 0.25, body + ending * 0.72)) : 0;
     const cx = mix(mix(spots[i].x, spots[j].x, f), (left + right) / 2, away), cy = mix(mix(spots[i].y, spots[j].y, f), (top + bottom) / 2, away);
     // The view travels at one size; it only pulls back once, to show every print at the end.
-    const zoom = mix(1.06, all * (1 + 0.012 * (t - L)), away);
-    const turn = mix(-0.35 * mix(spots[i].turn, spots[j].turn, f), 0, away) + Math.sin(t * 0.5) * 0.25;
+    const zoom = STILL ? all : mix(1.06, all * (1 + 0.012 * (t - L)), away);
+    const turn = STILL ? 0 : mix(-0.35 * mix(spots[i].turn, spots[j].turn, f), 0, away) + Math.sin(t * 0.5) * 0.25;
     board.style.transform = `scale(${zoom.toFixed(6)}) rotate(${turn.toFixed(5)}deg) translate(${px(-cx)}, ${px(-cy)})`;
     prints.forEach((one, k) => {
       const lands = k === 0 ? -0.45 : k * slot - 0.42;
@@ -319,7 +398,7 @@ function table() {
 // ── film: a strip of slide film that slows down at every picture ────────────
 function film() {
   const wide = W > H;
-  const behind = backdrop(0.72);
+  const behind = ground(0.72);
   const FRAME = (wide ? 0.68 : 0.46) * H, EDGE = 0.105 * FRAME + 26 * U, GAP = 30 * U;
   function strip(parent, order, height, named = false) {
     const k = height / FRAME;
@@ -392,7 +471,7 @@ function film() {
 function postcards() {
   const wide = W > H;
   const gap = 38 * U;
-  const behind = backdrop(0.5);
+  const behind = ground(0.5);
   // As many as fill the width, shared out evenly over the rounds.
   const ratios = S.photos.map((photo) => photo.w / photo.h);
   const tall = (wide ? 0.8 : 0.56) * H, room = 0.9 * W;
@@ -450,7 +529,7 @@ function postcards() {
   return (t) => {
     const round = clamp(Math.floor((t - opening) / slot), 0, rounds - 1);
     behind(t, groups[round][0]);
-    world.style.transform = `translateZ(${px((-120 + 130 * t / L) * U)}) rotateY(${(Math.sin(t * 0.6 - 0.6) * 3.2).toFixed(4)}deg) rotateX(${(Math.sin(t * 0.45) * 1.4).toFixed(4)}deg)`;
+    world.style.transform = STILL ? 'none' : `translateZ(${px((-120 + 130 * t / L) * U)}) rotateY(${(Math.sin(t * 0.6 - 0.6) * 3.2).toFixed(4)}deg) rotateX(${(Math.sin(t * 0.45) * 1.4).toFixed(4)}deg)`;
     cards.forEach((card, k) => {
       const born = opening + card.g * slot - 0.35 + card.place * LATER;
       const gone = card.g < rounds - 1 ? opening + (card.g + 1) * slot - 0.35 + card.place * LATER : 1e9;
@@ -466,13 +545,167 @@ function postcards() {
   };
 }
 
-const LOOKS = { gallery, table, film, postcards };
+// ── calm gallery: one print after another slides in, the view holds ─────────
+function galleryStill() {
+  const wide = W > H;
+  const behind = ground(0.42);
+  const slot = L / N;
+  const cards = S.photos.map((photo, i) => {
+    const said = photo.caption.length > 0;
+    const [w, h] = fit(photo, W * (wide ? 0.6 : 0.84), H * (wide ? (said ? 0.7 : 0.78) : 0.64));
+    const holder = add(stage, 'div', '', { left: '50%', top: said ? '46%' : '50%', width: 0, height: 0 });
+    print(holder, photo, w, h).style.boxShadow = `0 ${px(26 * U)} ${px(60 * U)} rgba(0,0,0,.5)`;
+    if (said) words(holder, photo.caption, 40 * U, { left: px(-W / 2), width: px(W), top: px(h / 2 + 26 * U + foot(14 * U)), ...plain() }, Math.max(w, 0.36 * W));
+    return { holder, side: i % 2 ? 1 : -1 };
+  });
+  return (t) => {
+    behind(t, travel(t, slot, N, 0.7));
+    cards.forEach((card, k) => {
+      const born = k === 0 ? -S.handle : k * slot - 0.35;
+      const come = arrive(part(t, born, born + 0.75));
+      const gone = k < N - 1 ? smooth(part(t, (k + 1) * slot - 0.35, (k + 1) * slot + 0.4)) : 0;
+      card.holder.style.visibility = t < born || gone >= 1 ? 'hidden' : 'visible';
+      card.holder.style.opacity = (part(t, born, born + 0.35) * (1 - gone)).toFixed(4);
+      card.holder.style.transform = `translate(${px(card.side * ((1 - come) * 0.34 - gone * 0.1) * W)}, ${px(Math.sin(t * 0.8 + k) * 4 * U)}) rotate(${(card.side * (1.2 + (1 - come) * 5)).toFixed(4)}deg) scale(${(1 - 0.08 * gone).toFixed(5)})`;
+    });
+  };
+}
+
+// ── calm film: a contact sheet, and a light that goes from frame to frame ───
+function contactSheet() {
+  const behind = ground(0.72);
+  const edge = 46 * U;
+  const spots = justify(0.9 * W, 0.86 * H, 30 * U, 2 * edge);
+  const root = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+  const frames = spots.map((spot, i) => {
+    const photo = S.photos[i];
+    const holder = add(root, 'div', '', { left: px(spot.x), top: px(spot.y), width: 0, height: 0 });
+    const left = -spot.w / 2 - 12 * U, width = spot.w + 24 * U;
+    add(holder, 'div', '', { left: px(left), top: px(-spot.h / 2 - edge), width: px(width), height: px(spot.h + 2 * edge), background: 'linear-gradient(#17110d, #0d0907 50%, #17110d)', boxShadow: `0 ${px(22 * U)} ${px(54 * U)} rgba(0,0,0,.55)` });
+    [-1, 1].forEach((side) => {
+      add(holder, 'div', '', { left: px(left), top: px(side * (spot.h / 2 + edge * 0.6) - 11 * U), width: px(width), height: px(22 * U), backgroundImage: `repeating-linear-gradient(90deg, transparent 0 ${px(18 * U)}, rgba(233,220,196,.8) ${px(18 * U)} ${px(36 * U)}, transparent ${px(36 * U)} ${px(54 * U)})` });
+    });
+    const image = picture(holder, photo.src, { left: px(-spot.w / 2), top: px(-spot.h / 2), width: px(spot.w), height: px(spot.h), borderRadius: px(6 * U) });
+    const number = add(holder, 'div', '', { left: px(left), width: px(width), top: px(spot.h / 2 + 2 * U), textAlign: 'center', whiteSpace: 'nowrap', color: '#f2a13c', fontSize: px(16 * U), lineHeight: 1, letterSpacing: '.12em' });
+    number.textContent = [`${i + 1}A`, S.date].filter(Boolean).join('   ▸   ');
+    const note = add(holder, 'div', '', { left: px(-spot.w / 2), top: px(-spot.h / 2), width: 0, height: 0 });
+    footnote(note, photo, spot.w, spot.h, 34 * U);
+    return { holder, image };
+  });
+  const slot = L / N;
+  return (t) => {
+    behind(t, travel(t, slot, N, 0.7));
+    const at = clamp(t / slot - 0.5, 0, N - 1);
+    frames.forEach((frame, i) => {
+      const come = arrive(part(t, -S.handle + i * 0.07, 0.55 + i * 0.07));
+      const lit = smooth(clamp(1.4 - Math.abs(at - i) * 1.4));
+      frame.holder.style.opacity = part(come, 0, 0.6).toFixed(4);
+      frame.holder.style.transform = `translateY(${px(((1 - come) * 70 - lit * 10 + Math.sin(t * 0.8 + i) * 3) * U)})`;
+      frame.image.style.filter = `brightness(${mix(0.68, 1, lit).toFixed(4)})`;
+    });
+  };
+}
+
+// ── mosaic: tiles fill the frame one after another ──────────────────────────
+function mosaic() {
+  const behind = ground(0.6);
+  const border = 8 * U;
+  const spots = justify(0.95 * W, 0.92 * H, 20 * U);
+  const root = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+  const tiles = spots.map((spot, i) => {
+    const holder = add(root, 'div', '', { left: px(spot.x), top: px(spot.y), width: 0, height: 0 });
+    const inner = FRAME_STYLE === 'none' ? 0 : border;
+    const w = spot.w - 2 * inner, h = spot.h - 2 * inner;
+    const card = print(holder, S.photos[i], w, h, { border, foot: inner });
+    card.style.boxShadow = `0 ${px(14 * U)} ${px(34 * U)} rgba(0,0,0,.45)`;
+    footnote(card, S.photos[i], w, h, 32 * U, inner);
+    return { holder, spot };
+  });
+  const slot = (0.68 * L) / N;
+  return (t) => {
+    behind(t, travel(t, L / N, N, 0.7));
+    tiles.forEach(({ holder, spot }, i) => {
+      const born = i === 0 ? -S.handle : i * slot - 0.2;
+      const come = arrive(part(t, born, born + 0.65));
+      const side = MOTION === 'travel' ? Math.sign(spot.x || (i % 2 ? 1 : -1)) * 0.5 * W : 0;
+      holder.style.visibility = t < born ? 'hidden' : 'visible';
+      holder.style.opacity = part(t, born, born + 0.3).toFixed(4);
+      holder.style.transform = `translate(${px((1 - come) * side)}, ${px(((1 - come) * 56 + Math.sin(t * 0.8 + i * 1.3) * 3) * U)}) scale(${mix(LIVELY ? 1.3 : 1.08, 1, come).toFixed(5)})`;
+    });
+  };
+}
+
+// ── stack: prints are dealt onto a pile ─────────────────────────────────────
+function stack() {
+  const wide = W > H;
+  const behind = ground(0.55);
+  const next = chance(23);
+  const root = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+  const cards = S.photos.map((photo, i) => {
+    const [w, h] = fit(photo, W * (wide ? 0.6 : 0.8), H * (wide ? 0.72 : 0.6));
+    const holder = add(root, 'div', '', { width: 0, height: 0 });
+    const card = print(holder, photo, w, h, { border: 16 * U });
+    card.style.boxShadow = `0 ${px(18 * U)} ${px(46 * U)} rgba(0,0,0,.5)`;
+    const note = footnote(card, photo, w, h, 36 * U, FRAME_STYLE === 'none' ? 0 : 16 * U);
+    return { holder, note, x: (next() - 0.5) * 0.12 * W, y: (next() - 0.5) * 0.07 * H, turn: (i % 2 ? 1 : -1) * mix(2, 7, next()), side: i % 2 ? 1 : -1 };
+  });
+  const slot = L / N;
+  return (t) => {
+    behind(t, travel(t, slot, N, 0.7));
+    cards.forEach((card, k) => {
+      const born = k === 0 ? -S.handle : k * slot - 0.3;
+      const come = arrive(part(t, born, born + 0.65));
+      const under = k < N - 1 ? smooth(part(t, (k + 1) * slot - 0.3, (k + 1) * slot + 0.35)) : 0;
+      card.holder.style.visibility = t < born ? 'hidden' : 'visible';
+      card.holder.style.filter = `brightness(${(1 - 0.4 * under).toFixed(4)})`;
+      card.holder.style.transform = `translate(${px(card.x + card.side * (1 - come) * 0.62 * W)}, ${px(card.y + (1 - come) * 0.24 * H + Math.sin(t * 0.8 + k) * 3 * U)}) rotate(${(card.turn + card.side * (1 - come) * 18).toFixed(4)}deg) scale(${mix(1.16, 1, come).toFixed(5)})`;
+      if (card.note) card.note.style.opacity = (1 - under).toFixed(4);
+    });
+  };
+}
+
+// ── wall: framed prints hang together and a light visits each ───────────────
+function wall() {
+  const behind = ground(0.6);
+  const mat = 18 * U;
+  const said = S.photos.some((photo) => photo.caption.length);
+  const spots = justify(0.92 * W, 0.88 * H, 48 * U, said ? 60 * U : 0);
+  const root = add(stage, 'div', '', { left: '50%', top: '50%', width: 0, height: 0 });
+  const light = add(root, 'div', '', { width: px(W), height: px(W), left: px(-W / 2), top: px(-W / 2), background: 'radial-gradient(circle, rgba(255,236,200,.34) 0%, rgba(255,236,200,.10) 26%, rgba(255,236,200,0) 46%)' });
+  const frames = spots.map((spot, i) => {
+    const holder = add(root, 'div', '', { left: px(spot.x), top: px(spot.y), width: 0, height: 0 });
+    const inner = FRAME_STYLE === 'none' ? 0 : mat;
+    const card = print(holder, S.photos[i], spot.w - 2 * inner, spot.h - 2 * inner, { border: mat, foot: inner });
+    card.style.boxShadow = `0 ${px(24 * U)} ${px(40 * U)} rgba(0,0,0,.55)`;
+    if (S.photos[i].caption.length) {
+      words(holder, S.photos[i].caption, 30 * U, { left: px(-spot.w / 2), width: px(spot.w), top: px(spot.h / 2 + 12 * U), ...plain() }, spot.w);
+    }
+    return { holder };
+  });
+  const slot = L / N;
+  return (t) => {
+    behind(t, travel(t, slot, N, 0.7));
+    const at = clamp(t / slot - 0.5, 0, N - 1);
+    const i = Math.floor(at), j = Math.min(N - 1, i + 1), f = smooth(part(at - i, 0.3, 0.7));
+    light.style.transform = `translate(${px(mix(spots[i].x, spots[j].x, f))}, ${px(mix(spots[i].y, spots[j].y, f))})`;
+    frames.forEach((frame, k) => {
+      const come = arrive(part(t, -S.handle + k * 0.1, 0.5 + k * 0.1));
+      const lit = smooth(clamp(1.4 - Math.abs(at - k) * 1.4));
+      frame.holder.style.opacity = part(come, 0, 0.6).toFixed(4);
+      frame.holder.style.filter = `brightness(${mix(0.78, 1.04, lit).toFixed(4)})`;
+      frame.holder.style.transform = `translateY(${px(((1 - come) * 60 - lit * 8 + Math.sin(t * 0.7 + k) * 2) * U)}) scale(${(1 + 0.035 * lit).toFixed(5)})`;
+    });
+  };
+}
+
+const LOOKS = { gallery: STILL ? galleryStill : gallery, table, film: STILL ? contactSheet : film, postcards, mosaic, stack, wall };
 const draw = LOOKS[S.look]();
 window.seek = async (t) => { pending = null; draw(t); await pending; };
 window.ready = (async () => {
   await document.fonts.ready;
   await Promise.all([...document.fonts].map((font) => font.load().catch(() => {})));
   fitWords();
+  if (BG.src) { const behind = new Image(); behind.src = BG.src; await behind.decode(); }
   await Promise.all([...document.images].filter((image) => image.src).map((image) => image.decode()));
   await window.seek(0);
 })();

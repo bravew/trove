@@ -61,6 +61,8 @@ Then probe without writing anything:
 
 It reports the native format, the first and last window frames, whether smart
 render is eligible (`fullReason` is null when it is), and the space estimate.
+When a full encode is certain, it also reports `videoMbps` and
+`estimatedOutputMB`.
 
 ## Decision Gate: per-job setup
 
@@ -159,8 +161,24 @@ Flags by group (`--help` lists all):
 | Motion | `--animation pop\|slide-up\|tilt\|rise-behind\|none` (pop for text), `--style` JSON (`references/styles.md`) |
 | Plate | `--plate-match auto\|off`, `--grain`, `--layer-blur`, `--bloom`, `--shading`, `--seed` (`references/plate-matching.md`) |
 | Audio | `--audio-path`, `--audio-start` (timeline), `--audio-trim` (source in-point), `--audio-volume` 0–1, `--fade-in`, `--fade-out`, `--bed-gain-keys`, `--duck-speech` |
-| Encode | `--encode smart\|full`, `--normalize-fps NUM/DEN` (variable frame rate only; forces full), `--qa-frames 3\|4\|5` |
+| Encode | `--encode smart\|full`, `--profile compact\|balanced\|high\|master`, `--codec hevc\|h264\|source`, `--decode auto\|software`, `--normalize-fps NUM/DEN` (variable frame rate only; forces full), `--qa-frames 3\|4\|5` |
 | Preview | `--preview-frames N,N,N\|auto` |
+
+**Encode size.** A smart render keeps the source codec and matches its
+settings. A full encode of 8-bit or 10-bit 4:2:0 footage writes HEVC (`hvc1`)
+at the `balanced` profile, 22 Mb/s for 4K at 30 fps, also when the source is
+H.264. This applies to `--encode full` and to a fallback from smart render.
+`--codec source` keeps the source codec, and `--profile high` or `master`
+raises the bitrate. `--codec h264` writes balanced H.264 (36 Mb/s for 4K at 30
+fps) for players without HEVC; a source in another codec is then encoded in
+full. 4:2:2 and 4:4:4 sources keep their codec and the previous
+near-transparent settings. Report `videoMbps` and `sampleEntry` with the path.
+
+**Decoding.** 8-bit and 10-bit 4:2:0 frames are decoded on the GPU
+(VideoToolbox on macOS, FFmpeg's `auto` elsewhere) with the same pixels as the
+software decoder. A decoder that cannot start falls back to software. It frees
+the CPU but is not always quicker: on an Apple M4 Pro, 4K 8-bit decodes took
+longer than in software. Use `--decode software` when wall time matters more.
 
 Without `--audio-path` the source audio is stream-copied. Remotion never
 renders audio or the base picture.

@@ -9,9 +9,9 @@ the cut is shared. A cut into a live rally is the worst error.
 ## Sync
 
 ```text
-roughcut sync --job JOB
-roughcut sync --job JOB --anchor A=12:03.4,B=14:10.9
-roughcut sync --job JOB --anchor A=12:03.4,B=14:10.9 --anchor A=14:01.0,B=14:12.5
+autocut sync --job JOB
+autocut sync --job JOB --anchor A=12:03.4,B=14:10.9
+autocut sync --job JOB --anchor A=12:03.4,B=14:10.9 --anchor A=14:01.0,B=14:12.5
 ```
 
 `sync.json` is the result. Each file is `verified`, `user-set` or `unsynced`.
@@ -93,10 +93,10 @@ pair takes a few seconds of numpy and a few calls to `sync.py`.
 ## Rallies (experimental)
 
 ```text
-roughcut rally mark --job JOB --media m001
-roughcut rally list --job JOB
-roughcut rally sheet --job JOB --media m001 --from 4:00 --to 5:30
-roughcut rally set --job JOB --media m001 --from 4:12 --to 4:31 --label dead
+autocut rally mark --job JOB --media m001
+autocut rally list --job JOB
+autocut rally sheet --job JOB --media m001 --from 4:00 --to 5:30
+autocut rally set --job JOB --media m001 --from 4:12 --to 4:31 --label dead
 ```
 
 Mark the files of the wide camera; those are the ranges a cut uses. `mark`
@@ -128,10 +128,10 @@ serve and 1.5 s after the point; change them with `--before` and `--after` on
 ## Angles (experimental)
 
 ```text
-roughcut angles plan --job JOB
-roughcut angles apply --job JOB --wide A --side A=neutral --side B=left --side C=right
-roughcut angles apply --job JOB --wide A --side A=neutral --side B=left --sound A --moments moments.json
-roughcut angles switch g004 B --job JOB
+autocut angles plan --job JOB
+autocut angles apply --job JOB --wide A --side A=neutral --side B=left --side C=right
+autocut angles apply --job JOB --wide A --side A=neutral --side B=left --sound A --moments moments.json
+autocut angles switch g004 B --job JOB
 ```
 
 Ask the user, after they have seen the sync sheets:

@@ -188,20 +188,20 @@ choose specific items.
 ## Commands
 
 All commands run through the CLI (`python -m roughcut.cli …` or the packaged
-`roughcut` script) with `--job JOB`.
+`autocut` script) with `--job JOB`.
 
 ```
-roughcut color plan --job JOB
-roughcut color set --job JOB --group GROUP --lut /path/to/maker.cube
-roughcut color set --job JOB --group GROUP --saturation 1.05 --contrast 1.02
-roughcut color set --job JOB --item ITEM --exposure -0.15 --temperature 2 --reason "Darker than the shot before it"
-roughcut color set --job JOB --item ITEM --reset
-roughcut color on --job JOB
-roughcut color off --job JOB
-roughcut color look --job JOB [--samples ITEM …]
-roughcut color look --job JOB --pick soft-film --strength 0.6
-roughcut color look --job JOB --pick /path/to/own.cube --strength 0.5
-roughcut color sheet --job JOB
+autocut color plan --job JOB
+autocut color set --job JOB --group GROUP --lut /path/to/maker.cube
+autocut color set --job JOB --group GROUP --saturation 1.05 --contrast 1.02
+autocut color set --job JOB --item ITEM --exposure -0.15 --temperature 2 --reason "Darker than the shot before it"
+autocut color set --job JOB --item ITEM --reset
+autocut color on --job JOB
+autocut color off --job JOB
+autocut color look --job JOB [--samples ITEM …]
+autocut color look --job JOB --pick soft-film --strength 0.6
+autocut color look --job JOB --pick /path/to/own.cube --strength 0.5
+autocut color sheet --job JOB
 ```
 
 - `color plan` groups the timeline's sources by camera and colour mode,
@@ -253,7 +253,7 @@ graded copy when an exporter needs one:
 - Photos are converted from their ICC profile, graded in 8-bit RGB via the
   cube and saved as quality-95 JPEG.
 
-What `roughcut export` writes when colour is on (OTIO, Resolve XML, Premiere
+What `autocut export` writes when colour is on (OTIO, Resolve XML, Premiere
 XML):
 
 - **Original clips** in the timeline. A still photo points at a graded copy

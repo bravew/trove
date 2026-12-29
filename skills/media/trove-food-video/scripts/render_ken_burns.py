@@ -13,6 +13,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from delivery_policy import PROFILES, estimate_mb
+from video_encoder import video_args
+
 ASPECT_DIMENSIONS = {
     "16:9": (1920, 1080),
     "9:16": (1080, 1920),
@@ -46,6 +49,8 @@ def build_zoompan_expr(motion: str, frames: int, fps: int, width: int, height: i
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Render smooth Ken Burns B-roll MP4 from an image.")
+    parser.add_argument("--profile", choices=PROFILES, help="Opt into finished delivery; default is an editing intermediate")
+    parser.add_argument("--codec", choices=("hevc", "h264"))
     parser.add_argument("--image", required=True, help="Source image path (.png, .jpg, .webp).")
     parser.add_argument("--out", required=True, help="Output MP4 path.")
     parser.add_argument("--duration", type=float, default=4.0, help="Clip duration in seconds (default 4.0).")
@@ -88,6 +93,10 @@ def main() -> int:
     out_path = Path(args.out).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    # The default asset goes back into an editor, not directly to viewers.
+    codec = args.codec or ("hevc" if args.profile else "h264")
+    encoding, mbps = video_args((width, height), args.fps, args.profile or "high", codec)
+    print(f"{encoding[1]}: {mbps} Mb/s, about {estimate_mb(args.duration, mbps, 0)} MB")
     cmd = [
         "ffmpeg",
         "-y",
@@ -102,12 +111,7 @@ def main() -> int:
         f"{args.duration:.3f}",
         "-r",
         str(args.fps),
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-crf",
-        "18",
+        *encoding,
         "-movflags",
         "+faststart",
         str(out_path),

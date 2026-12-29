@@ -366,6 +366,7 @@ def test_unsupported_travel_modes_are_left_out_until_a_substitute_is_chosen(tmp_
         assert result["excluded"] is True and result["suggested"] is False
         assert "only car, train and plane" in result["message"] and mode in result["message"]
         assert not (job.maps_dir / f"p001-p002-{mode}").exists()
+        assert result["pins_instead"] == "map plan --places p001 p002"  # a walk is two pins, never a car
     no_mode = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002")
     assert no_mode["suggested"] is True and "travel mode" in no_mode["next"]
     assert not job.maps_dir.exists() or not any(job.maps_dir.iterdir())
@@ -583,6 +584,166 @@ def test_map_place_refuses_trip_coordinates_that_would_leak_a_hidden_stop(tmp_pa
         run(job, "map", "place", "--clip", str(clip))
 
 
+# ── maps of pins without a route ─────────────────────────────────────────────
+
+def _answered(job: Job, *ids: str) -> None:
+    for place_id in ids:
+        run(job, "pins", "set", place_id, "--visibility", "exact")
+
+
+def _map_problems(job: Job) -> list[str]:
+    """What check says, without the footage files that a unit job does not have."""
+    return [p for p in run(job, "check")["problems"] if "missing" not in p]
+
+
+def test_known_positions_are_reported_as_map_ideas_before_pins_are_on(tmp_path):
+    job = unit_job(tmp_path)
+    ideas = run(job, "pins", "list")["map_ideas"]
+    assert ideas["pin_clip"]["suggested"] is True and ideas["pin_clip"]["places"] == ["p001", "p002", "p003", "p004"]
+    assert [(leg["from"], leg["to"]) for leg in ideas["routes"]] == [("p001", "p002"), ("p002", "p003"), ("p003", "p004")]
+    assert read_json(job.places_file)["enabled"] is False  # a report turns nothing on
+
+    # A hidden stop is not named, and no leg jumps over it.
+    run(job, "pins", "hide", "p002")
+    ideas = run(job, "pins", "list")["map_ideas"]
+    assert ideas["pin_clip"]["places"] == ["p001", "p003", "p004"]
+    assert [(leg["from"], leg["to"]) for leg in ideas["routes"]] == [("p003", "p004")]
+    assert "Old Market" not in json.dumps(ideas)
+
+    # One place gives pins only. No place, or only hidden ones, gives nothing.
+    for place_id in ("p003", "p004"):
+        run(job, "pins", "hide", place_id)
+    ideas = run(job, "pins", "list")["map_ideas"]
+    assert ideas["pin_clip"]["places"] == ["p001"] and ideas["routes"] == []
+    run(job, "pins", "hide", "p001")
+    assert run(job, "pins", "list")["map_ideas"]["pin_clip"] == {"suggested": False, "reason": "every place is hidden"}
+    assert maps._pin_clip_idea(None, {"places": []}) == {"suggested": False, "reason": "no place is known"}
+
+
+def test_a_pin_map_asks_for_visibility_and_names_before_writing_anything(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    doc = read_json(job.places_file)
+    doc["places"][1]["name"] = maps.UNNAMED
+    write_json(job.places_file, doc)
+    asked = run(job, "map", "plan", "--places", "p001", "p002")
+    assert asked["planned"] is False and "commands" not in asked
+    assert [(q["place"], q["ask"]) for q in asked["ask"]] == [("p001", "visibility"), ("p002", "name"), ("p002", "visibility")]
+    assert not job.maps_dir.exists() or not any(job.maps_dir.iterdir())
+    # A route writes the names too, so it asks for a missing one.
+    leg = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car")
+    assert leg["planned"] is False and [q["ask"] for q in leg["ask"]] == ["name"]
+
+    _answered(job, "p001", "p002")
+    run(job, "pins", "set", "p002", "--name", "Old Market")
+    plan = run(job, "map", "plan", "--places", "p001", "p002", "--seconds", "5")
+    trip = read_json(job.directory / plan["trip"])
+    assert "legs" not in trip and trip["durationSec"] == 5 and trip["hud"] is False
+    assert [(s["id"], s["lat"]) for s in trip["stops"]] == [("p001", PHOTO_LAT), ("p002", MARKET_LAT)]
+    assert plan["project"] == "maps/pins-p001-p002" and plan["before_scene"] == "sc001"
+
+    # An area place is drawn at its rounded position, and a hidden one is refused.
+    run(job, "pins", "set", "p001", "--visibility", "area")
+    trip = read_json(job.directory / run(job, "map", "plan", "--places", "p001", "p002")["trip"])
+    assert (trip["stops"][0]["lat"], trip["stops"][0]["lng"]) == (38.71, -9.15)
+    run(job, "pins", "hide", "p001")
+    with pytest.raises(RoughCutError, match="hidden"):
+        run(job, "map", "plan", "--places", "p001", "p002")
+    with pytest.raises(RoughCutError, match="without a route"):
+        run(job, "map", "plan", "--places", "p002", "--mode", "car")
+    with pytest.raises(RoughCutError, match="no pin p099"):
+        run(job, "map", "plan", "--places", "p099")
+
+
+def test_a_pin_added_without_a_visibility_is_still_asked_about(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "add", "--name", "Hill Garden", "--lat", "38.8", "--lng", "-9.2")
+    added = run(job, "pins", "add", "--name", "Lake Hut", "--lat", "38.9", "--lng", "-9.3", "--visibility", "area")
+    assert added["added"] == "p006"
+    run(job, "pins", "on")
+    asked = run(job, "map", "plan", "--places", "p005", "p006")
+    assert [(q["place"], q["ask"]) for q in asked["ask"]] == [("p005", "visibility")]
+
+
+def test_a_pin_map_goes_before_its_first_place_and_lives_beside_a_route_map(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    _answered(job, "p002", "p003")
+    leg = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car")
+    route = run(job, "map", "place", "--clip", str(_synthetic_map_clip(job, leg["project"])))
+    plan = run(job, "map", "plan", "--places", "p002", "p003")
+    placed = run(job, "map", "place", "--clip", str(_synthetic_map_clip(job, plan["project"])))
+    assert placed["replaced"] == []  # the drive to the market stays
+    items = {i["id"]: i for i in read_json(job.timeline_file)["tracks"][0]["items"]}
+    item = items[placed["item"]]
+    assert (item["scene"], item["place"], item["why"]) == ("sc002", "p002", "Map: Old Market and Railway Halt")
+    assert route["item"] in items
+    record = next(e for e in read_json(job.media_file)["files"] if e["id"] == placed["media"])["map"]
+    assert record["mode"] == "pins" and record["places"] == ["p002", "p003"]
+
+    # Drawing the pins again replaces the pins, and drawing the route again replaces the route.
+    again = run(job, "map", "place", "--clip", str(_synthetic_map_clip(job, plan["project"], seconds=1.0)))
+    assert again["replaced"] == [placed["item"]]
+    route2 = run(job, "map", "place", "--clip", str(_synthetic_map_clip(job, leg["project"], seconds=1.0)))
+    assert route2["replaced"] == [route["item"]]
+    assert next(b for b in run(job, "map", "plan")["breaks"] if b["to_place"] == "p002")["map_item"] == route2["item"]
+    assert _map_problems(job) == []
+
+
+def test_hiding_a_middle_place_of_a_pin_map_takes_the_clip_out(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    _answered(job, "p001", "p002", "p003")
+    plan = run(job, "map", "plan", "--places", "p001", "p002", "p003")
+    clip = _synthetic_map_clip(job, plan["project"])
+    write_json(clip.with_suffix(".render.json"), {"video": "map.mp4", "engine": "offline-fallback"})
+    placed = run(job, "map", "place", "--clip", str(clip))
+    media, doc = read_json(job.media_file), read_json(job.places_file)
+    timeline = read_json(job.timeline_file)
+    assert maps.stale_map_items(timeline, media, doc) == []
+    doc["places"][1]["lat"] += 0.01
+    assert any("p002 has moved" in problem for problem in maps.stale_map_items(timeline, media, doc))
+
+    run(job, "pins", "hide", "p002")
+    timeline = read_json(job.timeline_file)
+    assert not [i for i in timeline["tracks"][0]["items"] if i["type"] == "map"]
+    assert placed["item"] in [e["id"] for e in timeline["rejected"]]
+    left = {p.name for p in (job.directory / plan["project"]).iterdir()}
+    assert left == {"plan.json"}  # nothing that holds a position
+
+
+def test_a_drive_is_not_stale_because_its_stop_has_an_airport(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    run(job, "pins", "set", "p001", "--airport", "38.7700,-9.1300")
+    plan = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car")
+    run(job, "map", "place", "--clip", str(_synthetic_map_clip(job, plan["project"])))
+    assert _map_problems(job) == []
+
+
+@pytest.mark.parametrize("drawn, engine, credit", [
+    ("maplibre-3d", "maplibre", maps.CREDIT_MAPLIBRE),
+    ("offline-fallback", "offline", maps.CREDIT_OFFLINE),
+])
+def test_the_engine_that_really_drew_a_map_is_saved_and_credited(tmp_path, drawn, engine, credit):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    plan = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car", "--engine", "google", "--online-approved")
+    assert any("Google's terms" in w for w in plan["warnings"])
+    clip = _synthetic_map_clip(job, plan["project"])
+    write_json(clip.with_suffix(".render.json"), {"video": "map.mp4", "engine": drawn, "style": "3d-terrain"})
+    placed = run(job, "map", "place", "--clip", str(clip))
+    assert placed["engine"] == engine and any("planned with google" in w for w in placed["warnings"])
+    rows = maps.credit_rows(job)
+    assert credit in rows and maps.CREDIT_GOOGLE not in rows
+
+
+def test_a_map_record_from_an_older_version_still_works():
+    old = {"from": "p001", "to": "p002", "mode": "car"}
+    assert maps._places_shown(old) == ["p001", "p002"]
+    assert maps._places_shown({"places": ["p003", "p001", "p002"], "mode": "pins"}) == ["p003", "p001", "p002"]
+
+
 # ── credits ──────────────────────────────────────────────────────────────────
 
 def test_credit_rows_cover_map_data_sounds_and_geonames(tmp_path):
@@ -672,7 +833,7 @@ def test_preview_and_mp4_export_carry_no_location_tag_and_map_sound_plays(tmp_pa
     assert abs(_peak_hz(preview_file, 6.5, 3.0) - 660) < 20
 
     # No location tag survives in the preview or the mp4 export, in tags or bytes.
-    mp4_file = job.directory / "exports" / f"r{exported['revision']:03d}" / "mp4" / "roughcut.mp4"
+    mp4_file = job.directory / "exports" / f"r{exported['revision']:03d}" / "mp4" / "autocut.mp4"
     for output in (preview_file, mp4_file):
         tags = _all_tags(_ffprobe_tags(output))
         for key, value in tags.items():
@@ -830,6 +991,22 @@ def test_the_cartoon_map_is_drawn_here_at_the_wanted_length(tmp_path):
     assert maps._map_resolution({"size": [3840, 2160]}, "3d-terrain") == "4k"
     assert maps._map_resolution({"size": [1920, 1080]}, "3d-terrain") == "1080p"
     assert maps._map_resolution({"size": [3840, 2160]}, None) == "1080p"
+    assert maps._map_resolution({"size": [3840, 2160]}, None, "google") == maps._map_resolution({"size": [3840, 2160]}, "dark", "google") == "1080p"
+    assert maps._map_resolution({"size": [3840, 2160]}, None, "google", "4k") == "4k"
+
+
+def test_a_4k_google_map_waits_for_a_yes(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    timeline = read_json(job.timeline_file)
+    timeline["size"] = [3840, 2160]
+    write_json(job.timeline_file, timeline)
+    leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "train", "--engine", "google", "--online-approved")
+    plan = run(job, *leg)
+    assert "--resolution 4k" in " ".join(plan["warnings"]) and plan["argv"][1][plan["argv"][1].index("--res") + 1] == "1080p"
+    plan = run(job, *leg, "--resolution", "4k")
+    assert not any("--resolution" in line for line in plan["warnings"])
+    assert all(argv[argv.index("--res") + 1] == "4k" for argv in plan["argv"][1:])
 
 
 def test_the_landmark_list_is_the_one_the_map_renderer_draws():
@@ -866,3 +1043,34 @@ def test_a_map_can_go_before_the_ride_between_two_places(tmp_path):
     main = read_json(job.timeline_file)["tracks"][0]["items"]
     assert moved["replaced"] == [placed["item"]] and [i["id"] for i in main if i["type"] == "map"] == [moved["item"]]
     assert main[2]["id"] == moved["item"]
+
+
+@pytest.mark.skipif(not _renderer_ready(), reason="trove-video-mapview node modules are not installed")
+@pytest.mark.parametrize("ids, style", [(["p001"], None), (["p001", "p002", "p003"], None), (["p001", "p002", "p003"], "cartoon")])
+def test_a_pin_map_drawn_here_renders_and_goes_into_the_cut(tmp_path, ids, style):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    _answered(job, *ids)
+    plan = run(job, "map", "plan", "--places", *ids, *(["--style", style] if style else []))
+    for argv in plan["argv"]:
+        done = subprocess.run(argv, capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr[-800:]
+    project = job.directory / plan["project"]
+    assert read_json(project / "qa" / "qa-report.json")["passed"] is True
+    assert read_json(project / "route.json")["legs"] == []
+    assert read_json(project / "map.render.json")["engine"].startswith("offline")
+    placed = run(job, "map", "place", "--clip", str(project / "map.mp4"))
+    assert placed["engine"] == "offline" and placed["warnings"] == [] and placed["seconds"] >= 3
+
+
+def test_the_rough_offline_map_is_not_sold_for_places_close_together(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    _answered(job, "p001", "p002")
+    near = ("map", "plan", "--places", "p001", "p002")
+    assert maps.COARSE_WARNING in run(job, *near)["warnings"]
+    assert maps.COARSE_WARNING in run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "car")["warnings"]
+    for better in (("--style", "cartoon"), ("--engine", "maplibre", "--online-approved")):
+        assert maps.COARSE_WARNING not in run(job, *near, *better)["warnings"]
+    run(job, "pins", "set", "p002", "--lat", "48.1", "--lng", "11.5", "--visibility", "exact")
+    assert maps.COARSE_WARNING not in run(job, *near)["warnings"]

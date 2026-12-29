@@ -58,7 +58,7 @@ from .common import (
 from .ingest import _fingerprint, _iso_mtime, _media_candidates, _new_media_id
 from .scan import load_flags
 from .sheets import Strip, clock_label, picture_source, to_image, viewing_filters, write_sheets
-from .timeline import load_media, validate_media_doc
+from .timeline import load_media, shown_media, validate_media_doc
 
 STOCK = ("pexels", "pixabay", "commons")
 ONLINE = (*STOCK, "youtube")
@@ -80,6 +80,8 @@ YOUTUBE_HOSTS = ("youtube.com", "youtu.be")
 YOUTUBE_TERMS = "https://www.youtube.com/t/terms"
 # YouTube's own Creative Commons filter, passed through by yt-dlp.  Not tried live.
 YOUTUBE_CC_FILTER = "EgIwAQ%253D%253D"
+# Wikimedia asks automated clients for a way to reach their makers: this tool's public page, never the user.
+WIKIMEDIA_AGENT = "trove-auto-cut (+https://github.com/bravew/trove)"
 CACHE_SECONDS = 24 * 3600
 QUERY_LIMIT = 100  # Pixabay's limit
 MAX_BYTES = 4 * 1024 ** 3
@@ -225,7 +227,7 @@ def search_context(args: Any, media_doc: dict, timeline: Optional[dict], places:
         scene = next((s for s in (timeline or {}).get("scenes", []) if s["id"] == args.scene), None)
         if scene is None:
             raise RoughCutError(f"there is no scene {args.scene!r} in the timeline")
-        ids = {i.get("media") for t in timeline["tracks"] for i in t["items"] if i.get("scene") == scene["id"]}
+        ids = {m for t in timeline["tracks"] for i in t["items"] if i.get("scene") == scene["id"] for m in shown_media(i)}
         chosen = [e for e in trip if e["id"] in ids]
         pin = pins.get(scene.get("place"))
     if args.place:
@@ -286,6 +288,10 @@ def _open(request: urllib.request.Request, hosts: tuple[str, ...], timeout: floa
     return urllib.request.build_opener(_HttpsOnly(hosts)).open(request, timeout=timeout)
 
 
+def _agent(service: str) -> str:
+    return WIKIMEDIA_AGENT if service == "commons" else "trove-auto-cut"
+
+
 def api_key(service: str) -> Optional[str]:
     return os.environ.get(KEY_VARIABLES[service], "").strip() or None
 
@@ -337,7 +343,7 @@ def api_search(service: str, query: str, limit: int) -> tuple[dict, str]:
     else:
         url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
             {"key": key, "q": query, "per_page": count, "safesearch": "true"})
-    request = urllib.request.Request(url, headers={"User-Agent": "trove-auto-cut", "Accept": "application/json"})
+    request = urllib.request.Request(url, headers={"User-Agent": _agent(service), "Accept": "application/json"})
     if service == "pexels":
         request.add_unredirected_header("Authorization", key)
     try:
@@ -413,6 +419,19 @@ def _plain(markup: Any, limit: int = ledger.TEXT_LIMIT) -> str:
     return ledger.clean(html.unescape(re.sub(r"<[^>]*>", " ", str(markup or ""))), limit)
 
 
+def commons_rights(info: dict, checked_at: str) -> tuple[Any, dict]:
+    """A reader for what a Commons file says about itself, and its licence."""
+    about = info.get("extmetadata") if isinstance(info.get("extmetadata"), dict) else {}
+
+    def field(name: str) -> str:
+        return _plain((about.get(name) or {}).get("value"))
+
+    licence = ledger.licence_record(field("LicenseShortName"), url=ledger.safe_url(field("LicenseUrl")), checked_at=checked_at)
+    if licence["status"] == "confirmed" and re.search(r"\bsa\b|share.?alike", licence["name"], re.IGNORECASE):
+        licence["note"] = "share-alike: the finished film may have to carry the same licence"
+    return field, licence
+
+
 def commons_results(data: dict, checked_at: str) -> tuple[list[dict], int]:
     """Clips and large photos from Wikimedia Commons, each with the licence its page states."""
     pages = (data.get("query") or {}).get("pages")
@@ -429,15 +448,7 @@ def commons_results(data: dict, checked_at: str) -> tuple[list[dict], int]:
                 or not all(size) or (photo and max(size) < MIN_PHOTO_SIDE)):
             skipped += 1
             continue
-        about = info.get("extmetadata") if isinstance(info.get("extmetadata"), dict) else {}
-
-        def field(name: str) -> str:
-            return _plain((about.get(name) or {}).get("value"))
-
-        licence = ledger.licence_record(field("LicenseShortName"), url=ledger.safe_url(field("LicenseUrl")),
-                                        checked_at=checked_at)
-        if licence["status"] == "confirmed" and re.search(r"\bsa\b|share.?alike", licence["name"], re.IGNORECASE):
-            licence["note"] = "share-alike: the finished film may have to carry the same licence"
+        field, licence = commons_rights(info, checked_at)
         results.append({
             "id": f"commons-{page['pageid']}", "source": "commons", "source_id": str(page["pageid"]), "link": link,
             "kind": "photo" if photo else "video", "title": ledger.clean(str(page.get("title", "")).split(":", 1)[-1]),
@@ -1014,7 +1025,7 @@ def download_stock(item: dict, staging: Path) -> Path:
         raise RoughCutError("that result has no usable file address; search again")
     suffix = item.get("suffix") or ".mp4"
     partial = staging / f"clip{suffix}.part"
-    request = urllib.request.Request(url, headers={"User-Agent": "trove-auto-cut"})
+    request = urllib.request.Request(url, headers={"User-Agent": _agent(service)})
     try:
         with _open(request, FILE_HOSTS[service], timeout=60.0) as response, partial.open("wb") as handle:
             expected = int(response.headers.get("Content-Length") or 0)

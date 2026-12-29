@@ -1,6 +1,6 @@
 ---
 name: trove-video-mapview
-description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Not for editing existing footage."
+description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Also draws a map of place pins with no route. Not for editing existing footage."
 metadata:
   trove-category: designs-media
   trove-category-label: "Designs & media"
@@ -108,6 +108,9 @@ Use the shorthand (`origin`, `destination`, `mode`) for one leg, or `stops[]`
 plus `legs[]` for several. A stop's optional `localName` holds its name in local
 script for bilingual labels.
 
+- **Pins without a route:** give `stops[]` and leave out `legs`. The pins drop in one after another
+  and no vehicle is drawn, which suits a walk or a single place. `durationSec` sets the length.
+  Framing is in `references/camera-grammar.md`.
 - **Airport coordinates for flights:** For every `plane` leg, set departure and
   arrival `lat`/`lng` to the city's actual international airport (e.g., `YYZ`,
   `HKG`, `PVG`, `SFO`, `NRT`) rather than the city center; if omitted on a `plane`
@@ -116,6 +119,9 @@ script for bilingual labels.
 - **High-speed rail waypoints:** Give every `train` leg its major intermediate
   stations as `waypoints` so the path follows the real line when live rail
   routing is unavailable.
+- **Scenic drives:** add `"camera": "chase"` (on the trip or one car leg) for a low camera over
+  3D terrain that turns gradually. Offer it for mountain or coast roads; see
+  `references/camera-grammar.md`.
 - **Layover vs. illustrated stops:** Put optional PNG landmark stickers inside
   `PROJECT/city-icons/` and set `stop.icon` / `stop.iconUrl`. Omit `icon` on a
   same-mode layover stop (e.g., an intermediate connecting airport) so the plane
@@ -213,11 +219,11 @@ Sound effects are on by default. With no audio flag, `render.mjs` muxes
 `--audio <file>` muxes a different track. Pass `--no-audio` only when the user
 asks for a silent video.
 
-Other defaults: 30 fps, H.264. The first hardware encoder that passes
+Other defaults: 30 fps, balanced HEVC. The first hardware encoder that passes
 a real test encode is used (VideoToolbox, NVENC, QSV, AMF; ProRes on Apple
 chips with a ProRes engine), with libx264, libx265, or prores_ks as fallback.
 The render log names the encoder it picked. Options: `--aspect 16:9|9:16`,
-`--fps 60`, `--codec hevc|prores` (ProRes writes `.mov`), `--hwaccel none`,
+`--fps 60`, `--codec h264|prores` (ProRes writes `.mov`), `--hwaccel none`,
 plus the Stage 2 style flags.
 
 ## Stage 5: measured QA
@@ -244,6 +250,7 @@ passing report alone is not enough.
 ## Deliverables
 
 `PROJECT/trip.json`, `route.json`, `index.html`, `out.mp4` (or `out.mov`),
+`out.render.json` (names the map engine that really drew the video; credit that one),
 `qa/qa-report.json` with `"passed": true`, `qa/contact-sheet.png`, and
 `PROJECT/CREDITS.txt` with the lines from
 [references/credits.md](references/credits.md) that apply to this render. Tell

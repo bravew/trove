@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "roughcut"
+name = "autocut"
 version = "0.1.0"
 description = "Rough cuts for travel vlogs and multi-camera games: ingest, scan, storyboard, preview and editor export."
 requires-python = ">=3.12,<3.13"
@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
+autocut = "roughcut.cli:main"
 roughcut = "roughcut.cli:main"
 
 [tool.hatch.build.targets.wheel]

@@ -14,10 +14,10 @@ Use a folder inside `~/Movies`. The App Store edition of Resolve runs in a sandb
 ## Import in DaVinci Resolve
 
 1. In the Project Manager, create a new, empty project called `trove-check-otio`.
-2. Choose File > Import > Timeline and pick `export/otio/roughcut.otio`. If Resolve asks for source folders, pick `fixture media #é`.
-3. Fill in the table, then repeat with a second project, `trove-check-xml`, and `export/xml/roughcut.xml`.
-4. For the `resolve` export, build the fixture under an existing Media Storage location. Check that the Media page lists the files in `export/resolve/media`. Import `export/resolve/roughcut.otio` into a third empty project with automatic source import on. Check that each clip is online and points into that folder. Save, close, reopen and repeat the check. Dissolves have no media file.
-5. For a job outside Resolve's reach, run `export --to resolve --job JOB --into DIR` with a new directory under a visible Media Storage location. Repeat step 4 with `DIR/media` and `DIR/roughcut.otio`. Leave preferences unchanged.
+2. Choose File > Import > Timeline and pick `export/otio/autocut.otio`. If Resolve asks for source folders, pick `fixture media #é`.
+3. Fill in the table, then repeat with a second project, `trove-check-xml`, and `export/xml/autocut.xml`.
+4. For the `resolve` export, build the fixture under an existing Media Storage location. Check that the Media page lists the files in `export/resolve/media`. Import `export/resolve/autocut.otio` into a third empty project with automatic source import on. Check that each clip is online and points into that folder. Save, close, reopen and repeat the check. Dissolves have no media file.
+5. For a job outside Resolve's reach, run `export --to resolve --job JOB --into DIR` with a new directory under a visible Media Storage location. Repeat step 4 with `DIR/media` and `DIR/autocut.otio`. Leave preferences unchanged.
 
 The timeline is 29.97 fps, 320 × 180, 1349 frames long. Frame 0 is the first frame. An OTIO file carries no frame size, so Resolve offers 1920 × 1080. Type the real size in the import window.
 

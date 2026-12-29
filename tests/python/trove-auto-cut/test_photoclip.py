@@ -1,9 +1,13 @@
 """Photo clips: several photos drawn as one animated video, or one made elsewhere."""
 from __future__ import annotations
 
+import io
 import json
+import os
 import re
 import shutil
+import socket
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 
@@ -13,7 +17,7 @@ from fixture_builder import _clip
 from PIL import Image
 from test_photos import RATE, SIZE, footage, frames_of, make_job, plan, walk  # noqa: F401
 
-from roughcut import cli, decode, layout, photoclip
+from roughcut import cli, decode, layout, photoclip, photos, themes
 from roughcut.common import RoughCutError, parse_fraction
 from roughcut.timeline import load_media, load_timeline
 
@@ -190,3 +194,175 @@ def test_a_broken_page_says_why(tmp_path, job):
     with pytest.raises(RoughCutError, match="no such photo"):
         clip(job, "--page", str(page), "--length", "1")
     assert not list((job.directory / "photo-clips").glob("page-*.mp4"))
+
+
+# ── themes ───────────────────────────────────────────────────────────────────
+
+def theme(job, *args) -> dict:
+    return photos.run_photos_command(cli.build_parser().parse_args(["photos", "theme", *args, "--job", str(job.directory)]))
+
+
+def saved_gallery(job) -> dict:
+    return json.loads(job.timeline_file.read_text("utf-8"))["features"]["gallery"]
+
+
+def test_a_theme_is_the_users_choice_and_each_part_can_change():
+    plain = themes.resolve(None)
+    assert plain["theme"] == "classic" and plain["motion"] == {"preset": "travel", "pace": "normal"} and plain["background"]["kind"] == "auto"
+    mixed = themes.resolve({"theme": "museum"}, {"background": {"kind": "linen"}, "motion": {"pace": "quick"}})
+    assert mixed["frame"]["style"] == "gilt" and mixed["motion"] == {"preset": "calm", "pace": "quick"}
+    assert mixed["background"] == {"kind": "linen", "colors": themes.COLOURS["linen"]}  # not the museum's colours
+    fresh = themes.resolve({"theme": "museum", "frame": {"style": "none"}}, {"theme": "cork"})
+    assert fresh["frame"]["style"] == "print" and fresh["background"]["kind"] == "cork"
+    assert themes.validate({"theme": "neon", "frame": {"style": "gold"}, "motion": {"pace": "slow"}, "sparkle": 1,
+                            "background": {"kind": "lava", "colors": ["red"]}, "scenes": ["carousel"]}).__len__() == 6
+    assert themes.ink("#e9dcc2") == "dark" and themes.ink("#141210") == "light"
+
+
+def test_the_films_theme_reaches_every_clip(job, no_drawing):
+    before = clip(job, "--photos", "tall", "wide", "--scene", "table")
+    said = theme(job, "--theme", "linen", "--motion", "lively")
+    assert said["current"]["frame"] == {"style": "polaroid"} and saved_gallery(job) == {"theme": "linen", "motion": {"preset": "lively"}}
+    after = clip(job, "--photos", "tall", "wide", "--scene", "table")
+    scene = scene_of(after, job)
+    assert after["file"] != before["file"] and scene["frame"] == "polaroid" and scene["motion"] == "lively" and scene["ink"] == "dark"
+    assert scene["background"] == {"kind": "linen", "colors": themes.COLOURS["linen"], "src": "bg.jpg"}
+    one_off = clip(job, "--photos", "tall", "wide", "--scene", "table", "--frame", "none")
+    assert one_off["file"] != after["file"] and saved_gallery(job)["theme"] == "linen"
+    assert clip(job, "--photos", "tall", "wide")["look"] == "stack"  # the theme's first scene, when the usual one is not in it
+    # Changing one part keeps the rest; naming a theme starts again.
+    theme(job, "--background", "solid", "--color", "#102030")
+    assert saved_gallery(job) == {"theme": "linen", "motion": {"preset": "lively"}, "background": {"kind": "solid", "colors": ["#102030"]}}
+    theme(job, "--theme", "classic")
+    assert saved_gallery(job) == {"theme": "classic"}
+    for args, said in ((["--color", "#000000"], "--color goes with"), (["--background", "image"], "--image")):
+        with pytest.raises(RoughCutError, match=said):
+            theme(job, *args)
+    assert saved_gallery(job) == {"theme": "classic"}
+
+
+def test_your_picture_and_template_are_kept_inside_the_job(tmp_path, job):
+    Image.new("RGB", (64, 36), (10, 20, 30)).save(tmp_path / "desk.png")
+    (tmp_path / "mine.html").write_text("<script>window.seek = () => {};</script>", "utf-8")
+    theme(job, "--image", str(tmp_path / "desk.png"), "--template", str(tmp_path / "mine.html"))
+    saved = saved_gallery(job)
+    assert saved["background"]["kind"] == "image"
+    for path in (saved["background"]["image"], saved["template"]):
+        assert path.startswith("templates/") and (job.directory / path).is_file()
+    assert theme(job)["current"]["template"] == saved["template"]
+    theme(job, "--scene", "wall")
+    assert "template" not in saved_gallery(job)
+
+
+@pytest.mark.parametrize("args,said", [
+    (["--theme", "neon"], "theme must be one of"),
+    (["--background", "footage", "--scene", "gallery"], "--backdrop"),
+    (["--background", "image"], "--image"),
+    (["--color", "#000000"], "--color goes with"),
+    (["--scene", "wall", "mosaic"], "one scene"),
+    (["--template", "missing.html"], "there is no template"),
+])
+def test_wrong_theme_requests_say_why(job, no_drawing, args, said):
+    with pytest.raises(RoughCutError, match=said):
+        clip(job, "--photos", "tall", "wide", *args)
+    assert not no_drawing
+
+
+@needs_chrome
+def test_every_theme_can_be_seen_before_the_first_storyboard(job):
+    job.timeline_file.unlink()
+    made = theme(job, "--stills", "--photos", "tall", "turned", "wide")
+    assert len(made["sheets"]) == len(themes.THEMES) == len(set(made["sheets"]))
+    assert all((job.directory / sheet).is_file() for sheet in made["sheets"]) and not job.timeline_file.exists()
+
+
+# ── your own template ────────────────────────────────────────────────────────
+
+def bands(job, made: dict) -> np.ndarray:
+    """The middle frame of a clip."""
+    frames = frames_of(job.directory / made["file"])
+    return frames[len(frames) // 2][: SIZE[1]].astype(int)
+
+
+@needs_chrome
+def test_a_template_draws_any_photos(tmp_path, job):
+    page = tmp_path / "row.html"
+    page.write_text(
+        "<body style='margin:0;background:#000;display:flex;height:100vh'><script>"
+        "for (const photo of window.SCENE.photos) { const i = new Image(); i.src = photo.src;"
+        " i.style.cssText = 'flex:1;min-width:0;height:100%;object-fit:cover'; document.body.appendChild(i); }"
+        "window.ready = Promise.all([...document.images].map((i) => i.decode())); window.seek = () => {};</script>", "utf-8")
+    one = clip(job, "--photos", "tall", "wide", "--template", str(page), "--length", "2")
+    two = clip(job, "--photos", "turned", "other", "--template", str(page), "--length", "2")
+    assert one["file"] != two["file"] and one["look"] == "template"
+    assert np.abs(bands(job, one) - bands(job, two)).mean() > 5 and bands(job, one).mean() > 30
+
+
+@needs_chrome
+def test_a_template_cannot_read_files(tmp_path, job):
+    Image.new("RGB", (32, 32), (255, 255, 255)).save(tmp_path / "secret.png")
+    secret = (tmp_path / "secret.png").as_uri()
+    half = ("const half = async (src, left) => { const i = new Image(); i.src = src; try { await i.decode(); } catch { return; }"
+            " i.style.cssText = `position:absolute;top:0;height:100%;width:50%;left:${left}`; document.body.appendChild(i); };")
+    page = tmp_path / "peek.html"
+    page.write_text(f"<body style='margin:0;background:#000'><script>{half} window.seek = () => {{}};"
+                    f"window.ready = (async () => {{ await half({secret!r}, '50%');"
+                    " await half(window.SCENE ? window.SCENE.photos[0].src : 'none', '0'); })();</script>", "utf-8")
+    sealed = bands(job, clip(job, "--photos", "wide", "--template", str(page), "--length", "1"))
+    middle = SIZE[0] // 2
+    assert sealed[:, :middle].mean() > 30 and sealed[:, middle + 4:].mean() < 5  # its photo, but not the file
+    open_page = bands(job, clip(job, "--page", str(page), "--length", "1"))
+    assert open_page[:, middle + 4:].mean() > 200  # the file is there to be read without the seal
+
+
+@needs_chrome
+@pytest.mark.parametrize("move", [
+    "location.href = 'about:blank#gone'",
+    "location.assign('elsewhere.html')",
+    "document.body.appendChild(Object.assign(document.createElement('meta'), {httpEquiv: 'refresh', content: '0;url=other.html'}))",
+])
+def test_a_template_cannot_leave_its_page(tmp_path, job, move):
+    page = tmp_path / "leave.html"
+    page.write_text(f"<body><script>window.seek = () => {{ {move}; }};</script>", "utf-8")
+    with pytest.raises(RoughCutError, match="tried to leave"):
+        clip(job, "--photos", "wide", "--template", str(page), "--length", "1")
+    assert not list((job.directory / "photo-clips").glob("template-*.mp4"))
+
+
+@needs_chrome
+def test_a_capture_can_keep_its_background_clear(tmp_path):
+    page = tmp_path / "clear.html"
+    page.write_text("<body style='margin:0'><div style='width:32px;height:64px;background:rgba(255,0,0,.5)'></div>"
+                    "<script>window.seek = () => {};</script>", "utf-8")
+    process = photoclip._capture(page, (64, 64), [0], 1, tmp_path, alpha=True)
+    with process.stdout as stream:
+        picture = Image.open(io.BytesIO(next(photoclip._pngs(stream)))).convert("RGBA")
+        stream.read()
+    photoclip._finish(process, tmp_path)
+    assert picture.getpixel((48, 32))[3] == 0 and picture.getpixel((8, 32))[0] == 255 and 120 < picture.getpixel((8, 32))[3] < 136
+
+
+@needs_chrome
+@pytest.mark.skipif(not os.environ.get("TROVE_NETWORK_TESTS"), reason="opens a loopback listener; set TROVE_NETWORK_TESTS=1")
+def test_a_template_cannot_reach_the_network(tmp_path, job):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(5)
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/"
+        # Without the seal and its flags the browser does reach the listener.
+        control = subprocess.Popen([photoclip.find_chrome(), "--headless=new", f"--user-data-dir={tmp_path / 'profile'}", "--dump-dom", url],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            server.accept()[0].close()
+        finally:
+            control.kill()
+            control.wait()
+        page = tmp_path / "call.html"
+        page.write_text(f"<body><script>window.seek = () => {{}}; window.ready = (async () => {{ const i = new Image(); i.src = {url!r};"
+                        f" document.body.appendChild(i); await fetch({url!r}).catch(() => {{}});"
+                        f" try {{ new WebSocket({url.replace('http', 'ws')!r}); }} catch {{}}"
+                        " await new Promise((done) => setTimeout(done, 1000)); })();</script>", "utf-8")
+        for flag in ("--template", "--page"):
+            clip(job, "--photos", "wide", flag, str(page), "--length", "1")
+        server.settimeout(0.5)
+        with pytest.raises(TimeoutError):
+            server.accept()

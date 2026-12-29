@@ -218,6 +218,27 @@ body {
   box-shadow: 0 3px 10px rgba(2, 6, 23, 0.35);
 }
 
+/* A pin scene: the tip of the pin is the place. */
+.map-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 60px;
+  height: 82px;
+  display: none;
+  pointer-events: none;
+  z-index: 4;
+  transform-origin: 50% 100%;
+  will-change: transform;
+  filter: drop-shadow(0 5px 8px rgba(2, 6, 23, 0.45));
+}
+
+/* Nothing travels in a pin scene, so it has no route panel. */
+.stage[data-scene='pins'] .mode-pill,
+.stage[data-scene='pins'] .hud-bottom {
+  display: none;
+}
+
 /* Without the route panel these pills are the only names on screen, often inside a small player. */
 .stage[data-hud='false'] .map-stop-label {
   padding: 8px 22px;

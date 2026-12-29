@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageOps
 
-from roughcut import cli, color, export_remotion, picture, preview, soundtrack
+from roughcut import cli, color, export_remotion, photoclip, picture, preview, soundtrack
 from roughcut.common import Job, RoughCutError, read_json, write_json
 from roughcut.timeline import validate_media, validate_timeline
 from test_preview import RATE, SIZE, _ffmpeg, frames_of, number, numbered, shot
@@ -345,6 +345,138 @@ def test_missing_footage_is_named(footage, tmp_path):
         export(job)
 
 
+# ── editable albums ──────────────────────────────────────────────────────────
+
+def album_cut() -> list[dict]:
+    """Two galleries of the same two photos, dissolving into each other."""
+    def gallery(item_id, at, frames, **extra):
+        return {"id": item_id, "type": "photo", "media": "wide", "panels": ["tall"], "treatment": "gallery",
+                "at": at, "frames": frames, **extra}
+
+    return [{"id": "V1", "kind": "video", "role": "main", "items": [
+        gallery("g1", 0, 90), gallery("g2", 90, 60, transition={"kind": "dissolve", "frames": 10})]}]
+
+
+def build_album(root: Path, footage: Path, **choice: object) -> Job:
+    job = build(root, footage, album_cut())
+    themed(job, {"theme": "editorial", "edition": 2, **choice})
+    return job
+
+
+def themed(job: Job, gallery: dict) -> None:
+    timeline = read_json(job.timeline_file)
+    timeline["features"] = {"gallery": gallery}
+    save(job, timeline)
+
+
+def media_names(project: Path) -> set[str]:
+    return {f"media/{path.name}" for path in (project / "public/media").iterdir()}
+
+
+@pytest.fixture(scope="module")
+def album(footage, tmp_path_factory):
+    job = build_album(tmp_path_factory.mktemp("album"), footage)
+    result, project = export(job)
+    return SimpleNamespace(job=job, result=result, project=project, manifest=manifest(project))
+
+
+def test_a_curated_gallery_is_exported_as_photos_and_a_scene(album):
+    assert set(album.manifest["albums"]) == {"g1", "g2"} and not album.manifest["baked"]
+    listed = read_json(album.project / "export.json")["files"]
+    for copy in album.manifest["albums"].values():
+        scene = copy["scene"]
+        assert scene["album"]["theme"] == "editorial" and (scene["width"], scene["height"]) == SIZE
+        assert [photo["id"] for photo in scene["photos"]] == ["wide", "tall"]
+        for photo in scene["photos"]:
+            assert photo["caption"] == [] and f"public/{photo['src']}" in listed
+            with Image.open(album.project / "public" / photo["src"]) as image:
+                assert image.size == (photo["w"], photo["h"])
+    assert media_names(album.project) == export_remotion._files(album.manifest)
+    text = (album.project / export_remotion.MANIFEST).read_text("utf-8")
+    assert str(album.job.directory) not in text and "shots #" not in text
+    report = read_json(album.project / "loss-report.json")
+    assert "photo_baked" not in {entry["kind"] for entry in report["lost"]}
+    assert any("src/album.js" in note and "g1, g2" in note for note in report["notes"])
+
+
+def test_edits_to_an_album_need_a_refresh(album, tmp_path):
+    original = read_json(album.job.timeline_file)
+
+    def edit(change) -> dict:
+        timeline = json.loads(json.dumps(original))
+        change(timeline)
+        return timeline
+
+    edits = {
+        "nothing": lambda t: None,
+        "order": lambda t: item(t, "g1").update(media="tall", panels=["wide"]),
+        "length": lambda t: item(t, "g2").update(frames=45),
+        "theme": lambda t: t["features"]["gallery"].update(theme="noir"),
+        "baked now": lambda t: item(t, "g1").update(treatment="collage"),
+    }
+    data = {"manifest": album.manifest, "timelines": {name: edit(change) for name, change in edits.items()}}
+    found = run_ts("Object.fromEntries(Object.entries(data.timelines).map("
+                   "([name, t]) => [name, checks.problems(t, data.manifest, {sound: false})]))", data, tmp_path)
+    assert found["nothing"] == []
+    assert found["order"] == ["g1: the gallery is out of date"]
+    assert found["length"] == ["g2: the gallery is out of date"]
+    assert found["theme"] == ["g1: the gallery is out of date", "g2: the gallery is out of date"]
+    # g2 is then the first gallery in turn, so it takes another arrangement.
+    assert found["baked now"] == ["g1: the snapshot clip is out of date", "g2: the gallery is out of date"]
+
+
+def test_refresh_replaces_album_photos_and_bakes_what_album_js_cannot_draw(footage, tmp_path):
+    job = build_album(tmp_path, footage)
+    _, project = export(job)
+    first = media_names(project)
+    timeline = read_json(job.timeline_file)
+    item(timeline, "g2").update(media="tall", panels=["wide"])
+    item(timeline, "g1").update(treatment="collage")
+    save(job, timeline)
+    export(job, "--into", str(project))
+    made = manifest(project)
+    assert [photo["id"] for photo in made["albums"]["g2"]["scene"]["photos"]] == ["tall", "wide"]
+    assert set(made["albums"]) == {"g2"} and set(made["baked"]) == {"g1"}
+    assert media_names(project) == export_remotion._files(made)
+    assert not {name for name in first if name.startswith("media/g1-")} & media_names(project)
+
+    themed(job, {"theme": "museum"})  # saved before editions: the older scenes
+    export(job, "--into", str(project))
+    made = manifest(project)
+    assert made["albums"] == {} and set(made["baked"]) == {"g1", "g2"}
+    assert media_names(project) == export_remotion._files(made)
+    assert all(name.endswith(".mp4") for name in media_names(project))
+
+
+@pytest.mark.parametrize("ground", ["paper", "image"])
+def test_an_albums_own_background_is_copied_and_replaced(footage, tmp_path, ground):
+    job = build_album(tmp_path, footage)
+    _still(job.directory / "bg source.jpg", (320, 180))
+    themed(job, {"theme": "editorial", "edition": 2, "background": {"kind": ground, "image": "bg source.jpg"}})
+    _, project = export(job)
+    made = manifest(project)
+    background = made["albums"]["g1"]["scene"]["background"]
+    assert background["kind"] == ground and (project / "public" / background["src"]).is_file()
+    assert media_names(project) == export_remotion._files(made)
+    themed(job, {"theme": "editorial", "edition": 2})
+    export(job, "--into", str(project))
+    assert "src" not in manifest(project)["albums"]["g1"]["scene"]["background"]
+    assert media_names(project) == export_remotion._files(manifest(project))
+
+
+def test_a_project_with_older_code_gets_clips_it_can_show(footage, tmp_path):
+    job = build_album(tmp_path, footage)
+    _, project = export(job)
+    layer = project / "src/Layer.tsx"
+    layer.write_text("// written by an earlier export\n", "utf-8")
+    export(job, "--into", str(project))
+    made = manifest(project)
+    assert made["albums"] == {} and set(made["baked"]) == {"g1", "g2"}
+    assert layer.read_text("utf-8") == "// written by an earlier export\n"
+    notes = read_json(project / "loss-report.json")["notes"]
+    assert any("older than editable albums" in note and "g1, g2" in note for note in notes)
+
+
 # ── licence and packages ─────────────────────────────────────────────────────
 
 def test_the_licence_is_stated_before_anything_is_installed(footage, tmp_path, capsys):
@@ -596,3 +728,23 @@ def test_remotion_renders_the_preview(exported, node_modules, tmp_path):
     export(job, "--into", str(project))
     run("node_modules/.bin/remotion", "render", "Cut", "out/cut.mp4")
     assert int(stream(project / "out/cut.mp4")["nb_read_frames"]) == 230
+
+
+def test_remotion_draws_an_album_like_the_preview(album, node_modules, tmp_path):
+    job_dir = tmp_path / "job é"
+    shutil.copytree(album.job.directory, job_dir)
+    project = job_dir / "exports/r001/remotion"
+    (project / "node_modules").symlink_to(node_modules, target_is_directory=True)
+    for command in (["node_modules/.bin/tsc"], ["node_modules/.bin/remotion", "render", "Cut", "out/cut.mp4"],
+                    ["node_modules/.bin/remotion", "render", "Shot", "out/shot.mp4", '--props={"item": "g2"}', "--muted"]):
+        done = subprocess.run(command, cwd=project, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    assert int(stream(project / "out/shot.mp4")["nb_read_frames"]) == 60
+    if not photoclip.can_draw():
+        pytest.skip("the preview needs Node.js and Chrome to draw galleries")
+    preview.run_preview_command(SimpleNamespace(job=str(job_dir), scene=None, full=False))
+    theirs = frames_of(job_dir / "preview.mp4").astype(int)
+    mine = frames_of(project / "out/cut.mp4").astype(int)
+    assert mine.shape == theirs.shape
+    apart = np.abs(mine - theirs).mean(axis=(1, 2))
+    assert apart.max() < 6, (int(apart.argmax()), float(apart.max()))

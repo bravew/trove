@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .config import DESIGN_H as H, DESIGN_W as W, ConfigError, Project, resolve_font
 from .enhance import Enhancer, Window
-from .media import encoder_args, encoder_pre, need, pick_encoder
+from .media import encoder_args, encoder_choices, encoder_pre, need
 from .panes import StackedRenderer
 from .portrait import Frame, Pane
 from .probe import contact_sheet, image_from_bgr, open_source
@@ -706,7 +706,9 @@ def encode(renderer: Renderer | StackedRenderer, out: Path, encoder: str, fps: f
            frames: range | None = None) -> None:
     """Pipe frames (the whole timeline, or one range of it) into an FFmpeg encoder."""
     w, h = renderer.size
-    args = encoder_args(encoder, w, h, fps, quality)
+    source = getattr(getattr(renderer, "src", None), "info", None)
+    args = encoder_args(encoder, w, h, fps, quality,
+                        upscale=source is not None and w * h > source.width * source.height)
     rate = f"{fps:.12g}"
     if isinstance(renderer, StackedRenderer):
         rate = str(renderer.frames[0].fps)
@@ -747,7 +749,7 @@ def encode(renderer: Renderer | StackedRenderer, out: Path, encoder: str, fps: f
 
 
 def render(proj: Project, segs: list[Segment], *, size: tuple[int, int], fps: float,
-           encoder: str = "auto", hwaccel: str = "auto", codec: str = "h264", quality: str = "high",
+           encoder: str = "auto", hwaccel: str = "auto", codec: str | None = None, quality: str = "high",
            output: Path | None = None, plan: tuple[Frame, ...] = (), pane: Pane | None = None) -> Path:
     if not math.isfinite(fps) or not 1 <= fps <= 120:
         raise ConfigError("output fps must be between 1 and 120")
@@ -755,22 +757,19 @@ def render(proj: Project, segs: list[Segment], *, size: tuple[int, int], fps: fl
     if out.resolve() == proj.source.resolve():
         raise ConfigError("refusing to overwrite the source video")
     out.parent.mkdir(parents=True, exist_ok=True)
-    chosen = pick_encoder(encoder, codec)
-    choices = [chosen]
-    if encoder == "auto" and not chosen.startswith("libx"):
-        choices.append("libx265" if codec == "hevc" else "libx264")
+    choices = encoder_choices(encoder, codec)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         temp_out = Path(tmp) / "video.mp4"
-        for enc in choices:
+        for n, enc in enumerate(choices):
             renderer = (StackedRenderer(str(proj.source), segs, size, hwaccel, plan, pane) if pane else
                         Renderer(proj, segs, size, hwaccel))
             try:
                 print(f"Rendering {frame_count(segs, fps)} frames at {size[0]}x{size[1]} / {fps:g} fps using {enc}", file=sys.stderr)
                 encode(renderer, temp_out, enc, fps, quality)
             except EncodeError as exc:
-                if enc == choices[-1]:
+                if n == len(choices) - 1:
                     raise
-                print(f"{exc}; retrying with {choices[-1]}.", file=sys.stderr)
+                print(f"{exc}; retrying with {choices[n + 1]}.", file=sys.stderr)
                 continue
             finally:
                 renderer.close()

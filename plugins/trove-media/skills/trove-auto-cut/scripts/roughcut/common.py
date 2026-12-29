@@ -395,7 +395,7 @@ class Job:
     def load(self) -> dict:
         if not self.job_file.is_file():
             raise RoughCutError(
-                f"No job.json in {self.directory}. Run 'roughcut ingest FOLDER --job {self.directory}' first."
+                f"No job.json in {self.directory}. Run 'autocut ingest FOLDER --job {self.directory}' first."
             )
         return read_json(self.job_file)
 

@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>body{background:black;overflow:hidden;margin:0;font-family:Arial,sans-serif}*{box-sizing:border-box;white-space:pre-line}</style>
+<body><script>
+/*ENGINE*/
+const {specs,frames,fps,sheet} = /*DATA*/;
+window.seek = async seconds => {
+  const frame = sheet ? Math.floor(frames*.81) : Math.max(0,Math.min(frames-1,Math.round(seconds*fps)));
+  const spec = specs[sheet ? Math.round(seconds) : 0];
+  const ready = [];
+  const elements = bookend(spec,frame,frames,fps,innerWidth,innerHeight).map(layer => {
+    const image = layer.type==='image' || layer.type==='video';
+    const el = document.createElement(image?'img':'div');
+    if (image) {
+      el.src = layer.type==='video' && !sheet ? `v${layer.index}-${layer.offset}.jpg` : `p${layer.index}.jpg`;
+      ready.push(el.decode());
+    } else el.textContent = layer.text ?? '';
+    for (const [key,value] of Object.entries(layer.style)) {
+      if (value!=null) el.style[key] = typeof value==='number' && !['opacity','fontWeight','zIndex','flex','scale'].includes(key) ? `${value}px` : value;
+    }
+    return el;
+  });
+  await Promise.all(ready);
+  document.body.replaceChildren(...elements);
+};
+</script>

@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 from PIL.TiffImagePlugin import IFDRational as R
 
-from roughcut import color_probe, ingest, metadata, places
+from roughcut import color_probe, ingest, metadata, music, places
 from roughcut.common import Job, RoughCutError, read_json, write_json
 from roughcut.timeline import validate_places_doc
 
@@ -556,6 +556,29 @@ def test_reingest_keeps_ids_and_user_edited_place_names(tmp_path):
     assert read_json(job / "media.json")["files"][0]["id"] == entry_id
 
 
+def test_reingest_keeps_external_soundtrack_out_of_device_clock(tmp_path: Path) -> None:
+    media, job = tmp_path / "trip", Job(tmp_path / "job")
+    media.mkdir()
+    _clip(media / "camera.mp4", 1, creation_time="2026-10-03T14:05:09Z")
+    _ingest(media, job.directory, no_places=True)
+    doc = read_json(job.media_file)
+    clip = doc["files"][0]
+    song = tmp_path / "song.wav"
+    _ffmpeg(["-f", "lavfi", "-i", "sine=duration=1", str(song)])
+    track = music.media_entry(job, doc, song.resolve())
+    write_json(job.media_file, doc)
+    ingest.clock_correction(argparse.Namespace(job=str(job.directory), device=clip["device"], offset="-4s", from_media=None))
+    assert not job.load()["clocks"][clip["device"]].get("media")
+
+    _photo(media / "arrival.jpg")
+    _ingest(media, job.directory, no_places=True)
+    files = {e["path"]: e for e in read_json(job.media_file)["files"]}
+    assert "arrival.jpg" in files
+    assert files[clip["path"]]["id"] == clip["id"]
+    assert files[clip["path"]]["captured"]["utc"] == "2026-10-03T14:05:05Z"
+    assert files[track["path"]] == track
+
+
 def test_clock_correction_shifts_device_media_and_records_the_change(tmp_path):
     media = tmp_path / "trip"
     job = tmp_path / "job"
@@ -645,3 +668,17 @@ def test_places_module_groups_without_averaging_and_respects_distance():
     # A photo fix ranks above a phone video tag; the photo's position is used, not an average.
     assert (pin["lat"], pin["lng"]) == (45.5, -73.55)
     assert pin["media"] == ["m001", "m002"]
+
+
+@pytest.mark.parametrize("told, counted", [("0/0", "60000/1001"), (None, "60000/1001"), ("30000/1001", "30000/1001")])
+def test_a_timecode_without_a_rate_counts_at_the_rate_of_the_video(tmp_path, monkeypatch, told, counted):
+    """Some cameras write their timecode in a data stream whose rate reads 0/0; the clip was then left out as unreadable."""
+    streams = [
+        {"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360, "r_frame_rate": "60000/1001",
+         "avg_frame_rate": "60000/1001", "pix_fmt": "yuv420p"},
+        {"codec_type": "data", "codec_tag_string": "tmcd", "tags": {"timecode": "01:02:03;04"}, **({"avg_frame_rate": told} if told else {})},
+    ]
+    monkeypatch.setattr(metadata, "_ffprobe", lambda path: {"streams": streams, "format": {"duration": "2.0"}})
+    info = metadata.probe_video(tmp_path / "clip.mp4")
+    assert info["timecode"] == {"value": "01:02:03;04", "rate": counted, "drop_frame": True}
+    assert ingest._probe_proxy(tmp_path / "clip.lrf")["rate"] == "60000/1001"

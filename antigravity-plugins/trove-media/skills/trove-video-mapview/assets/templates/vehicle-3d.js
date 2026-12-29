@@ -1,6 +1,6 @@
 /* High-DPI Three.js PBR 3D Vehicle Overlay Renderer
  * Builds a procedural twin-engine widebody (royal-blue tail, altitude-scaled; a leg's modelUrl
- * .glb replaces it) + procedural 1.7x articulated 5-car
+ * .glb replaces it) + procedural articulated 7-car
  * Fuxing CR400AF high-speed train + sculpted Metallic Sapphire-Blue SUV with RoomEnvironment IBL and shadows.
  */
 (function () {
@@ -27,6 +27,131 @@
 
   function lerp(a, b, t) {
     return a + (b - a) * t;
+  }
+
+  // Ground units of the vehicle canvas. `pitch` is the distance between two joints, `smoothing` is in pitches.
+  const TRAIN = { cars: 7, pitch: 0.32, gap: 0.025, noseLen: 0.15, widthScale: 0.7, heightScale: 0.8, smoothing: 0.8 };
+  const PX_PER_WORLD = CANVAS_SIZE_PX / 2 / (CAM_DIST * Math.tan(13 * DEG));
+  const M_PER_DEG = 111320;
+
+  /**
+   * Lays the train on its track. Neighbouring cars share a joint, every joint is on the smoothed track and
+   * exactly one pitch from the next, so cars neither overlap nor come apart in a bend.
+   * `metresPerUnit` must come from the map that draws the picture. Positions are relative to the middle car,
+   * with x to the right of the screen and z towards the viewer.
+   */
+  function layoutTrain(points, headKm, metresPerUnit, cameraHeadingDeg = 0) {
+    let next = 1;
+    while (next < points.length - 1 && points[next].distanceKm < headKm) next += 1;
+    const a = points[next - 1];
+    const b = points[next];
+    const frac = clamp((headKm - a.distanceKm) / (b.distanceKm - a.distanceKm || 1), 0, 1);
+    const wrapLng = (deg) => ((((deg + 180) % 360) + 360) % 360) - 180;
+    const origin = { lat: lerp(a.lat, b.lat, frac), lng: a.lng + wrapLng(b.lng - a.lng) * frac };
+    const cosLat = Math.max(0.15, Math.cos(origin.lat * DEG));
+    const sinH = Math.sin(cameraHeadingDeg * DEG);
+    const cosH = Math.cos(cameraHeadingDeg * DEG);
+    const unitsPerDeg = M_PER_DEG / metresPerUnit;
+
+    const track = points.map((p) => {
+      const east = wrapLng(p.lng - origin.lng) * unitsPerDeg * cosLat;
+      const north = (p.lat - origin.lat) * unitsPerDeg;
+      return { s: (p.distanceKm * 1000) / metresPerUnit, x: east * cosH - north * sinH, z: -(east * sinH + north * cosH) };
+    });
+    const first = track[0];
+    const last = track[track.length - 1];
+
+    function onTrack(s) {
+      let lo = 0;
+      let hi = track.length - 1;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >> 1;
+        if (track[mid].s <= s) lo = mid;
+        else hi = mid;
+      }
+      const t = clamp((s - track[lo].s) / (track[hi].s - track[lo].s || 1), 0, 1);
+      return { x: lerp(track[lo].x, track[hi].x, t), z: lerp(track[lo].z, track[hi].z, t) };
+    }
+
+    function direction(from, to) {
+      const length = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+      return { x: (to.x - from.x) / length, z: (to.z - from.z) / length };
+    }
+    const reach = Math.min(TRAIN.pitch * 2, last.s - first.s);
+    const startDir = direction(first, onTrack(first.s + reach));
+    const endDir = direction(onTrack(last.s - reach), last);
+
+    // The track runs on straight past both ends, for the part of the train that hangs over.
+    function extended(s) {
+      if (s < first.s) return { x: first.x + startDir.x * (s - first.s), z: first.z + startDir.z * (s - first.s) };
+      if (s > last.s) return { x: last.x + endDir.x * (s - last.s), z: last.z + endDir.z * (s - last.s) };
+      return onTrack(s);
+    }
+
+    // Gaussian average along the track: map lines turn far more sharply than a train of this size can.
+    function smooth(s) {
+      let x = 0;
+      let z = 0;
+      let total = 0;
+      for (let k = -12; k <= 12; k += 1) {
+        const weight = Math.exp(-(k * k) / 32);
+        const p = extended(s + (k * TRAIN.smoothing * TRAIN.pitch) / 4);
+        x += p.x * weight;
+        z += p.z * weight;
+        total += weight;
+      }
+      return { x: x / total, z: z / total };
+    }
+
+    let s = (headKm * 1000) / metresPerUnit + TRAIN.pitch / 2;
+    const joints = [smooth(s)];
+    for (let i = 0; i < TRAIN.cars; i += 1) {
+      const front = joints[i];
+      const apart = (at) => {
+        const p = smooth(at);
+        return Math.hypot(p.x - front.x, p.z - front.z);
+      };
+      let near = s;
+      let far = s - TRAIN.pitch / 8;
+      while (apart(far) < TRAIN.pitch && s - far < TRAIN.pitch * 4) {
+        near = far;
+        far -= TRAIN.pitch / 8;
+      }
+      for (let step = 0; step < 20; step += 1) {
+        const mid = (near + far) / 2;
+        if (apart(mid) < TRAIN.pitch) near = mid;
+        else far = mid;
+      }
+      s = far;
+      joints.push(smooth(s));
+    }
+
+    const cars = joints.slice(1).map((rear, i) => ({
+      x: (joints[i].x + rear.x) / 2,
+      z: (joints[i].z + rear.z) / 2,
+      headingDeg: (Math.atan2(joints[i].x - rear.x, rear.z - joints[i].z) / DEG + 360) % 360,
+    }));
+    const { x: midX, z: midZ } = cars[Math.floor(TRAIN.cars / 2)];
+    const east = midX * cosH - midZ * sinH;
+    const north = -midX * sinH - midZ * cosH;
+    const recentre = (p) => ({ ...p, x: p.x - midX, z: p.z - midZ });
+    return {
+      center: { lat: origin.lat + north / unitsPerDeg, lng: wrapLng(origin.lng + east / (unitsPerDeg * cosLat)) },
+      cars: cars.map(recentre),
+      joints: joints.map(recentre),
+    };
+  }
+
+  /** A straight train, for views with no track under it. */
+  function straightTrain(headingDeg) {
+    const dx = Math.sin(headingDeg * DEG) * TRAIN.pitch;
+    const dz = -Math.cos(headingDeg * DEG) * TRAIN.pitch;
+    const at = (n) => ({ x: dx * n, z: dz * n });
+    const half = TRAIN.cars / 2;
+    return {
+      cars: Array.from({ length: TRAIN.cars }, (_, i) => ({ ...at(half - i - 0.5), headingDeg })),
+      joints: Array.from({ length: TRAIN.cars + 1 }, (_, i) => at(half - i)),
+    };
   }
 
   function createFuxingTexture(THREE, isHead) {
@@ -319,7 +444,10 @@
 
   function buildFuxingCR400AFConsist(THREE) {
     const consistGroup = new THREE.Group();
-    const bodyLen = 0.578;
+    const bodyLen = TRAIN.pitch - TRAIN.gap;
+    const { noseLen } = TRAIN;
+    const shoulderZ = -bodyLen * 0.14;
+    const lampZ = shoulderZ - 0.79 * (shoulderZ + bodyLen * 0.5 + noseLen * 0.36);
     const headTex = createFuxingTexture(THREE, true);
     const midTex = createFuxingTexture(THREE, false);
 
@@ -336,7 +464,7 @@
       envMapIntensity: 0.92,
     });
 
-    const headGeom = buildCR400AFHullGeometry(THREE, { bodyLen, noseLen: 0.187 });
+    const headGeom = buildCR400AFHullGeometry(THREE, { bodyLen, noseLen });
     const midGeom = buildCR400AFHullGeometry(THREE, { bodyLen, noseLen: 0 });
     const gangwayMat = new THREE.MeshStandardMaterial({
       color: 0x111827,
@@ -357,87 +485,59 @@
       roughness: 0.2,
     });
 
-    const carKinds = ['lead', 'mid', 'panto', 'mid', 'tail'];
+    const carKinds = ['lead', 'mid', 'panto', 'mid', 'panto', 'mid', 'tail'];
     const cars = carKinds.map((kind) => {
       const carGroup = new THREE.Group();
+      const shell = new THREE.Group();
+      shell.scale.set(TRAIN.widthScale, TRAIN.heightScale, 1);
       if (kind === 'lead' || kind === 'tail') {
-        const inner = new THREE.Group();
         const hull = new THREE.Mesh(headGeom, headMat);
         hull.castShadow = true;
         hull.receiveShadow = true;
-        inner.add(hull);
+        shell.add(hull);
 
-        addRoofHvacPods(THREE, inner, [0.119]);
+        addRoofHvacPods(THREE, shell, [0.06]);
 
         const lampMat = kind === 'lead' ? headlightMat : taillightMat;
         for (const sx of [-0.034, 0.034]) {
           const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.0085, 0.022), lampMat);
-          lamp.position.set(sx, 0.0612, -0.298);
+          lamp.position.set(sx, 0.0612, lampZ);
           lamp.rotation.y = sx > 0 ? -0.35 : 0.35;
-          inner.add(lamp);
+          shell.add(lamp);
         }
 
         if (kind === 'tail') {
-          inner.rotation.y = Math.PI;
+          shell.rotation.y = Math.PI;
         }
-        carGroup.add(inner);
       } else {
         const hull = new THREE.Mesh(midGeom, midMat);
         hull.castShadow = true;
         hull.receiveShadow = true;
-        carGroup.add(hull);
-        addRoofHvacPods(THREE, carGroup, [-0.144, 0.144]);
-        if (kind === 'panto') {
-          addPantograph(THREE, carGroup, 0.0);
-        }
+        shell.add(hull);
+        if (kind === 'panto') addPantograph(THREE, shell, 0.0);
+        else addRoofHvacPods(THREE, shell, [0]);
       }
+      carGroup.add(shell);
       consistGroup.add(carGroup);
       return carGroup;
     });
 
-    const gangwayGeom = new THREE.BoxGeometry(0.122, 0.143, 0.116);
-    const gangways = [];
-    for (let i = 0; i < 4; i += 1) {
-      const gw = new THREE.Mesh(gangwayGeom, gangwayMat);
-      gw.castShadow = true;
-      gw.receiveShadow = true;
-      consistGroup.add(gw);
-      gangways.push(gw);
-    }
+    // Round bellows on each shared joint: they close the gap at any bend angle.
+    const gangwayGeom = new THREE.CylinderGeometry(0.05, 0.05, 0.105, 20);
+    const gangways = carKinds.slice(1).map(() => {
+      const gangway = new THREE.Mesh(gangwayGeom, gangwayMat);
+      gangway.castShadow = true;
+      gangway.receiveShadow = true;
+      consistGroup.add(gangway);
+      return gangway;
+    });
 
-    function updateArticulation(trainCars) {
-      const halfBody = bodyLen * 0.5;
-      const carStates = [];
-      for (let i = 0; i < cars.length; i += 1) {
-        const c = trainCars[i] || { xWorld: 0, zWorld: (i - 2) * 0.6375, headingDeg: 0 };
-        const rad = -(c.headingDeg || 0) * DEG;
-        cars[i].position.set(c.xWorld || 0, 0, c.zWorld || 0);
-        cars[i].rotation.set(0, rad, 0);
-        carStates.push({
-          x: c.xWorld || 0,
-          z: c.zWorld || 0,
-          fwdX: Math.sin((c.headingDeg || 0) * DEG),
-          fwdZ: -Math.cos((c.headingDeg || 0) * DEG),
-        });
-      }
-
-      for (let i = 0; i < gangways.length; i += 1) {
-        const frontCar = carStates[i];
-        const rearCar = carStates[i + 1];
-        const rx = frontCar.x - frontCar.fwdX * halfBody;
-        const rz = frontCar.z - frontCar.fwdZ * halfBody;
-        const fx = rearCar.x + rearCar.fwdX * halfBody;
-        const fz = rearCar.z + rearCar.fwdZ * halfBody;
-        const mx = (rx + fx) * 0.5;
-        const mz = (rz + fz) * 0.5;
-        const dx = rx - fx;
-        const dz = rz - fz;
-        const dist = Math.hypot(dx, dz) || 0.0595;
-        const yaw = Math.atan2(dx, -dz);
-        gangways[i].position.set(mx, 0.0952, mz);
-        gangways[i].rotation.set(0, -yaw, 0);
-        gangways[i].scale.set(1, 1, Math.max(0.75, Math.min(2.2, (dist + 0.041) / 0.116)));
-      }
+    function updateArticulation({ cars: placed, joints }) {
+      cars.forEach((car, i) => {
+        car.position.set(placed[i].x, 0, placed[i].z);
+        car.rotation.set(0, -placed[i].headingDeg * DEG, 0);
+      });
+      gangways.forEach((gangway, i) => gangway.position.set(joints[i + 1].x, 0.082, joints[i + 1].z));
     }
 
     return { consistGroup, updateArticulation };
@@ -1108,7 +1208,7 @@
         pitchDeg = 0,
         altitudeNorm = 0,
         cameraTiltDeg = 46,
-        trainCars = null,
+        train = null,
         opacity = 1,
         animScale = 1,
         liftOffset = 0,
@@ -1130,15 +1230,7 @@
         }
 
         if (mode === 'train') {
-          const fallbackCars = Array.isArray(trainCars) && trainCars.length === 5
-            ? trainCars
-            : [-2, -1, 0, 1, 2].map((offset, idx) => ({
-                index: idx,
-                xWorld: -Math.sin((headingDeg || 0) * DEG) * (offset * 0.6375),
-                zWorld: Math.cos((headingDeg || 0) * DEG) * (offset * 0.6375),
-                headingDeg: headingDeg || 0,
-              }));
-          fuxingConsist.updateArticulation(fallbackCars);
+          fuxingConsist.updateArticulation(train || straightTrain(headingDeg || 0));
           meshPivot.scale.setScalar(safeAnimScale);
           meshPivot.position.set(0, liftOffset || 0, 0);
           meshPivot.rotation.set(0, 0, 0);
@@ -1158,11 +1250,13 @@
           vehicleGroup.rotation.y = -(headingDeg || 0) * DEG;
         }
 
-        const tiltRad = clamp(cameraTiltDeg || 46, 10, 62) * DEG;
+        const tiltRad = clamp(cameraTiltDeg || 46, 10, 75) * DEG;
         camera.position.set(0, CAM_DIST * Math.cos(tiltRad), CAM_DIST * Math.sin(tiltRad));
         camera.lookAt(0, mode === 'train' ? 0.05 : 0.20, 0);
 
         canvas.style.display = 'block';
+        // A train is long enough to cover the name of the station it leaves, so it runs under the names.
+        canvas.style.zIndex = mode === 'train' ? '4' : '';
         canvas.style.opacity = String(safeOpacity);
         canvas.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) translate(-50%, -50%)`;
 
@@ -1184,5 +1278,5 @@
     }
   }
 
-  window.TravelMapVehicle3D = { create };
+  window.TravelMapVehicle3D = { create, layoutTrain, TRAIN, PX_PER_WORLD };
 })();

@@ -301,6 +301,18 @@ def _magazine(photos: list[Image.Image], size: tuple[int, int], length: float):
     return _prints(size, _backdrop(photos[lead], size), cards, spots, stagger, ease_back=True, turn=0.3)
 
 
+def layout_for(shapes: list[tuple[int, int]]) -> str:
+    """The layout that suits photos of these upright sizes, when none is named."""
+    wide = sum(width > height for width, height in shapes)
+    if len(shapes) == 2:
+        return "cards"
+    if wide == len(shapes):
+        return "wall"
+    if wide:  # mixed shapes: show each one whole
+        return "magazine" if len(shapes) - wide == 1 else "strip"
+    return "columns" if len(shapes) <= 4 else "strip"
+
+
 LAYOUTS = {"columns": _columns, "cards": _cards, "wall": _wall, "strip": _strip, "magazine": _magazine}
 
 
@@ -317,3 +329,40 @@ def collage_frames(photos: list[Image.Image], size: tuple[int, int], item: dict,
     last = max(1, item["frames"] + head + tail - 1)
     for index in range(first, first + count):
         yield draw(float(Fraction(index) / rate), _clamp((index + head) / last))
+
+
+MOST = 6  # photos one collage can hold
+_CHANGE_S = 0.4  # one collage dissolves into the next
+
+
+def in_turn(count: int) -> list[int]:
+    """How many photos each of several collages shows: as few collages as possible, evenly filled."""
+    parts = max(1, math.ceil(count / MOST))
+    return [count // parts + (index < count % parts) for index in range(parts)]
+
+
+def gallery_frames(photos: list[Image.Image], size: tuple[int, int], item: dict, first: int, count: int,
+                   rate: Fraction, seen: tuple[int, int] = (0, 0)) -> Iterator[Image.Image]:
+    """A gallery without a browser: its photos as animated collages of up to six, one after another."""
+    shares = in_turn(len(photos))
+    edges = [round(item["frames"] * sum(shares[:index]) / len(photos)) for index in range(len(shares) + 1)]
+    shortest = min(b - a for a, b in zip(edges, edges[1:]))
+    half = min(round(Fraction(str(_CHANGE_S)) * rate / 2), shortest // 2)
+    end = first + count
+    runs = []
+    for index, (start, stop) in enumerate(zip(edges, edges[1:])):
+        group = photos[sum(shares[:index]):sum(shares[:index + 1])]
+        head, tail = half if index else seen[0], half if index + 1 < len(shares) else seen[1]
+        low = max(first, start - half) if index else first
+        high = min(end, stop + half) if index + 1 < len(shares) else end
+        if low < high:
+            part = {"frames": stop - start, "layout": layout_for([photo.size for photo in group])}
+            runs.append((low, high, collage_frames(group, size, part, low - start, high - low, rate, (head, tail))))
+    for frame in range(first, end):
+        shown = [(low, next(pictures)) for low, high, pictures in runs if low <= frame < high]
+        # Two collages at once: the later one comes in over the earlier one.
+        picture = shown[0][1]
+        for _, later in shown[1:]:
+            into = next(edge for edge in edges[1:-1] if edge - half <= frame < edge + half)
+            picture = Image.blend(picture, later, (frame - into + half + 0.5) / (2 * half))
+        yield picture

@@ -12,7 +12,7 @@ from .common import Job, RoughCutError, parse_fraction
 from .picture import load_photo
 
 
-def _still(job: Job, settings: dict, entry: dict, when: float) -> Image.Image:
+def still(job: Job, settings: dict, entry: dict, when: float) -> Image.Image:
     original = job.media_path(entry['path'], settings)
     turn = int(entry.get('rotate_fix') or 0)
     if entry['kind'] == 'photo':
@@ -46,7 +46,7 @@ def scene_strips(job: Job, number: int, shots: list[dict], media: dict) -> list[
     for shot, entry in sources:
         when = float(parse_fraction(shot.get('in', 0)))
         try:
-            picture = _still(job, settings, entry, when)
+            picture = still(job, settings, entry, when)
         except (RoughCutError, OSError, StopIteration, ValueError):
             # A moved or offline source should not prevent saving a text edit.
             continue

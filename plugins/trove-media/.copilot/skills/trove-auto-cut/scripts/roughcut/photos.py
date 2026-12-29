@@ -18,13 +18,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from . import decode
 from .common import Job, RoughCutError, frames_to_seconds, job_from_args, parse_fraction, parse_rate, read_json, write_json
+from .grouping import GALLERY_UPTO, SOFT
+from .layout import show_photos
 from .metadata import _register_heif
 from .picture import SDR, Segment, layer_over, move_box, render_segment, rgb_to_yuv
 from .formats import Space, upright_size
 from .preview import film_canvas, output_size
 from .sheets import Strip, to_image, write_sheets
 from .timeline import (
-    COLLAGE_LAYOUTS,
+    GROUPS,
     PHOTO_MOVES,
     PHOTO_TREATMENTS,
     find_item,
@@ -34,6 +36,7 @@ from .timeline import (
     load_timeline,
     main_track,
     media_index,
+    shown_media,
 )
 from .transitions import mix, zoomed
 
@@ -44,8 +47,7 @@ DUPLICATE_GAP_S = 60
 BURST_ALIKE = 0.75  # picture likeness needed within a few seconds
 DUPLICATE_ALIKE = 0.92  # and within a minute
 UNTIMED_ALIKE = 0.97  # and when there is no capture time
-SLIDESHOW_FROM = 3
-SLIDESHOW_TURNS = ("slide-left 0.6", "zoom 0.6")
+CLIP_FROM = 3
 COLLAGE_UPTO = 4  # more photos than this in one picture are hard to take in
 CLOSE_CALL = 0.1  # sharpness this near the best needs a person to look
 WIDE = 2.2
@@ -142,9 +144,7 @@ def bake_photo(
     size = size or output_size(timeline, None)
     canvas, _ = film_canvas(job, timeline, media, size)
     canvas.items[item["id"]] = item
-    entry = canvas.media[item["media"]]
-    if not job.media_path(entry["path"], canvas.job_doc).is_file():
-        raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
+    canvas.photos(item)  # stops on a missing file
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     segment = Segment(item["at"] - head, head + item["frames"] + tail, item["id"])
@@ -167,7 +167,7 @@ def dissolve_handles(timeline: dict, item_id: str) -> tuple[int, int]:
 
 def needs_bake(path: Path, item: dict, entry: dict, size: tuple[int, int]) -> bool:
     """False only when an editor would show the plain still as the preview does."""
-    if (item.get("move") or "none") != "none" or item.get("treatment") in ("snapshot", "collage") or entry.get("rotate_fix"):
+    if (item.get("move") or "none") != "none" or item.get("treatment") in ("snapshot", *GROUPS) or entry.get("rotate_fix"):
         return True
     if path.suffix.lower() not in PLAIN_SUFFIXES:
         return True
@@ -194,10 +194,10 @@ def bake_for_export(job: Job, timeline: dict, media: dict) -> dict[str, dict]:
     for _, item in iter_items(timeline):
         if item["type"] != "photo":
             continue
-        entry = entries[item["media"]]
-        path = job.media_path(entry["path"], job_doc)
-        if not path.is_file():
-            raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
+        for entry in (entries[media_id] for media_id in reversed(shown_media(item))):
+            path = job.media_path(entry["path"], job_doc)
+            if not path.is_file():
+                raise RoughCutError(f"{entry['id']} is missing: {entry['path']}")
         if needs_bake(path, item, entry, size):
             wanted.append((item, entry))
 
@@ -365,9 +365,9 @@ def _shape(size: tuple[int, int]) -> str:
     return "portrait" if ratio < 1 else "panorama" if ratio >= WIDE else "landscape"
 
 
-def _shares(photos: list[dict]) -> list[list[dict]]:
-    """The photos in order, in groups of two to ``COLLAGE_UPTO`` that differ by one at most."""
-    groups = -(-len(photos) // COLLAGE_UPTO)
+def shares(photos: list[dict], upto: int = COLLAGE_UPTO) -> list[list[dict]]:
+    """The photos in order, in groups of up to ``upto`` that differ by one at most."""
+    groups = -(-len(photos) // upto)
     small, extra = divmod(len(photos), groups)
     parts, start = [], 0
     for index in range(groups):
@@ -381,7 +381,7 @@ def _clip_offer(number: int, loose: list[dict]) -> list[dict]:
     """The same photos as one animated clip, when there are enough of them."""
     from .photoclip import MOST, look_for
 
-    if len(loose) < SLIDESHOW_FROM:
+    if len(loose) < CLIP_FROM:
         return []
     shown = loose[:MOST]
     look = look_for([width / max(1, height) for width, height in map(upright_size, shown)])
@@ -393,8 +393,9 @@ def _clip_offer(number: int, loose: list[dict]) -> list[dict]:
 def suggest(entries: list[dict], measured: dict[str, dict], groups: list[dict], videos: list[dict],
             timeline: Optional[dict]) -> list[dict]:
     """One offer per moment, with entries ready to copy into a draft."""
+    from .photoclip import usual_length
+
     spare = {i for g in groups for i in g["photos"] if i != g["suggested"]}
-    wide_film = timeline is None or timeline["size"][0] > timeline["size"][1]
     offers: list[dict] = []
     for number, moment in enumerate(moments([e for e in entries if e["id"] not in spare]), 1):
         loose = []
@@ -412,26 +413,16 @@ def suggest(entries: list[dict], measured: dict[str, dict], groups: list[dict], 
             if shot:
                 offer["over_shot"], offer["spec"]["offset"] = shot[0], f"{shot[1]:.1f}"
             offers.append(offer)
-        shapes = [_shape(measured[entry["id"]]["size"]) for entry in loose]
-        if wide_film and len(loose) > 1 and "portrait" in shapes and "panorama" not in shapes:
-            # Upright photos leave most of a wide frame empty, so they share it.
-            for part in _shares(loose):
-                offers.append({"moment": number, "treatment": "collage", "photos": [entry["id"] for entry in part],
-                               "spec": {"media": part[0]["id"], "treatment": "collage", "panels": [entry["id"] for entry in part[1:]],
-                                        "length": f"{max(5.0, 2.0 * len(part)):g}", "transition": "blur 0.6"}})
-            offers += _clip_offer(number, loose)
-            continue
-        if len(loose) >= SLIDESHOW_FROM:
-            specs = []
-            for index, entry in enumerate(loose):
-                move = "pan-right" if _shape(measured[entry["id"]]["size"]) == "panorama" else ("push-in", "push-out")[index % 2]
-                spec = {"media": entry["id"], "treatment": "slideshow", "move": move, "length": "3"}
-                if index:
-                    spec["transition"] = SLIDESHOW_TURNS[(index - 1) % len(SLIDESHOW_TURNS)]
-                specs.append(spec)
-            offers.append({"moment": number, "treatment": "slideshow", "specs": specs})
-            offers += _clip_offer(number, loose)
-            continue
+        together = [entry for entry in loose if _shape(measured[entry["id"]]["size"]) != "panorama"]
+        if len(together) > 1:
+            for part in shares(together, GALLERY_UPTO):
+                # The same grouping that 'storyboard build' makes from single photos.
+                kind = "gallery" if len(part) > 2 else "collage"
+                offers.append({"moment": number, "treatment": kind, "photos": [entry["id"] for entry in part],
+                               "spec": {"media": part[0]["id"], "treatment": kind, "panels": [entry["id"] for entry in part[1:]],
+                                        "length": f"{usual_length('gallery', len(part)) if len(part) > 2 else 5:g}", "transition": SOFT}})
+            offers += _clip_offer(number, together)
+            loose = [entry for entry in loose if entry not in together]
         for entry in loose:
             shape = _shape(measured[entry["id"]]["size"])
             offers.append({"moment": number, "treatment": "full-screen", "photo": entry["id"], "shape": shape,
@@ -544,8 +535,7 @@ def _set(job: Job, args: argparse.Namespace) -> dict:
         raise RoughCutError("set needs --item, for example --item p001")
     if args.treatment is None and args.move is None and args.focus is None and args.layout is None:
         raise RoughCutError("set needs --treatment, --move, --focus or --layout")
-    for value, allowed, name in ((args.treatment, PHOTO_TREATMENTS, "--treatment"), (args.move, PHOTO_MOVES, "--move"),
-                                 (args.layout, COLLAGE_LAYOUTS, "--layout")):
+    for value, allowed, name in ((args.treatment, PHOTO_TREATMENTS, "--treatment"), (args.move, PHOTO_MOVES, "--move")):
         if value is not None and value not in allowed:
             raise RoughCutError(f"{name} {value!r}: use one of {', '.join(allowed)}")
     waiting = require_applied(job)
@@ -557,14 +547,24 @@ def _set(job: Job, args: argparse.Namespace) -> dict:
         raise RoughCutError(f"{args.item} is not a photo")
     if item.get("locked"):
         raise RoughCutError(f"{args.item} is locked; set Keep to yes in the storyboard first")
-    if args.treatment is not None:
+    if args.treatment in GROUPS or (args.layout is not None and item.get("treatment") in GROUPS and not args.treatment):
+        if not item.get("panels"):
+            raise RoughCutError(f"{args.item} shows one photo; write the others in its Source cell first, such as a.jpg + b.jpg")
+        entries = media_index(media)
+        treatment = args.treatment or item["treatment"]
+        layout = args.layout or (item.get("layout") if treatment == item.get("treatment") else None)
+        try:
+            show_photos(item, [entries[media_id] for media_id in shown_media(item)], treatment, None if layout == "theme" else layout)
+        except ValueError as exc:
+            raise RoughCutError(str(exc)) from exc
+    elif args.layout is not None:
+        raise RoughCutError(f"{args.item} shows one photo, so it has no layout")
+    elif args.treatment is not None:
+        if item.get("panels"):
+            raise RoughCutError(f"{args.item} shows {1 + len(item['panels'])} photos; leave one in its Source cell to show it alone")
         item["treatment"] = args.treatment
     if args.move is not None:
         item["move"] = args.move
-    if args.layout is not None:
-        if item.get("treatment") != "collage":
-            raise RoughCutError(f"{args.item} is not a collage, so it has no layout")
-        item["layout"] = args.layout
     if args.focus is not None:
         item.pop("focus", None)
         focus = _read_focus(args.focus)
@@ -591,7 +591,7 @@ def run_photos_command(args: argparse.Namespace) -> dict:
     if args.action == "film":
         from .photofilm import plan
 
-        return plan(job, look=args.look or "cinematic", pace=args.pace, length=args.length, loop=args.loop, captions=args.captions,
+        return plan(job, look=args.look or "cinematic", pace=args.pace or "normal", length=args.length, loop=args.loop, captions=args.captions,
                     shape=args.shape, replace=args.replace, best_of_burst=args.best_of_burst)
     if args.action == "bake":
         return _bake(job, args.item)
@@ -599,4 +599,8 @@ def run_photos_command(args: argparse.Namespace) -> dict:
         from .photoclip import make_clip
 
         return make_clip(args)
+    if args.action == "theme":
+        from .photoclip import theme_command
+
+        return theme_command(args)
     return _set(job, args)

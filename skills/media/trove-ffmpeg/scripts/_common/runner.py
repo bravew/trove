@@ -635,7 +635,7 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
     if (codec and "crf" in ap._defaults) or not codec:
         _add_hw_flags(g, "encode on the GPU (Apple Silicon: VideoToolbox; elsewhere NVENC, SDR h264/hevc): several times faster, "
                          "larger files at the same quality; falls back to the CPU encoder, reported, where it cannot apply"
-                         + ("" if codec else ". The only way to put a delivery preset on the GPU: $FFMPEG_SKILL_HW does not apply here"),
+                         + ("" if codec else ". The only way to put a named delivery preset on the GPU (--preset delivery uses it unasked): $FFMPEG_SKILL_HW does not apply here"),
                       "encode on the CPU (x264/x265/SVT-AV1/prores_ks) even when $FFMPEG_SKILL_HW=1")
         ap.set_defaults(_hw_env=bool(codec))
 
@@ -1134,7 +1134,7 @@ def _fail(cmd: Sequence[str], returncode: int, stderr: str, ctx: "Optional[Conte
 
 def gpu_family(enc: Optional[str]) -> Optional[str]:
     """The GPU encoder family --hw ran `enc` on (VideoToolbox on Apple Silicon, NVENC off macOS: #694), else None."""
-    return {"videotoolbox": "VideoToolbox", "nvenc": "NVENC"}.get(str(enc or "").rpartition("_")[2])
+    return {"videotoolbox": "VideoToolbox", "nvenc": "NVENC", "qsv": "Quick Sync", "amf": "AMF"}.get(str(enc or "").rpartition("_")[2])
 
 
 def video_encoder_of(cmd: Sequence[str]) -> Optional[str]:
@@ -2856,8 +2856,8 @@ def apple_silicon() -> bool:
 # its own context says why ("Cannot load libcuda.so.1", "Driver does not support the required nvenc
 # API version", "OpenEncodeSessionEx failed", "No capable devices found"): a build lists it on a
 # machine whose driver or GPU then refuses every job.
-_VT_ENCODER_RE = re.compile(r"(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_nvenc")
-_VT_OWN_CONTEXT_RE = re.compile(r"\[(?:(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_nvenc) @ [^\]]*\]")
+_VT_ENCODER_RE = re.compile(r"(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_(?:nvenc|qsv|amf)")
+_VT_OWN_CONTEXT_RE = re.compile(r"\[(?:(?:h264|hevc|prores)_videotoolbox|(?:h264|hevc)_(?:nvenc|qsv|amf)) @ [^\]]*\]")
 _VT_SESSION_RE = re.compile(r"create compression session|prepare encoder|encode frame|encoding frame|nvenc API version|"
                             r"OpenEncodeSessionEx failed|No capable devices found|Cannot load libcuda", re.I)
 # the encoder's own ERROR-level lines that do not fail the encode (listed above)
@@ -2935,6 +2935,11 @@ def pin_aac_coder(cmd: Sequence[str], version: "Optional[Tuple[int, int]]" = Non
     return [x for i, a in enumerate(cmd) for x in ([a, "-aac_coder", "fast"] if a == "aac" and i and "-aac_coder" not in cmd and (version or ffmpeg_version()) >= (9, 1) and re.fullmatch(r"-(c|codec):a(:\d+)?|-acodec", cmd[i - 1]) else [a])]
 
 
+def _set_decode_fallback(reason: str, ctx: "Context") -> None:
+    from _common.emit import record_fallback  # emit imports this module
+    record_fallback(reason, "hwaccel_decode_failed", ctx=ctx)
+
+
 def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Optional[Context]" = None) -> subprocess.CompletedProcess:
     """Run a command, echoing it to stderr unless quiet. Exits on failure when check=True.
 
@@ -2999,6 +3004,17 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
         # `tried` is the last command run: the CPU fallback swaps its encoder line in
         proc, tried = even_retry(_execute(exec_cmd, ctx), exec_cmd)
         retried = False
+        if proc.returncode != 0 and is_ffmpeg and "-hwaccel" in tried and videotoolbox_failure(proc.stderr or "") is None:
+            # hardware decode (export.py --preset delivery): decode failures have no fixed wording,
+            # so any failure that is not the encoder's refusal is run once more in software
+            at = tried.index("-hwaccel")
+            tried = tried[:at] + tried[at + 2:]
+            reason = "the job failed with hardware decoding; retrying with software decoding"
+            _set_decode_fallback(reason, ctx)
+            ctx.commands[-1] = _cmdline(tried[:-1] + [cmd[-1]])
+            if not quiet:
+                info("$ " + ctx.commands[-1], ctx=ctx)
+            proc, tried = even_retry(_execute(tried, ctx), tried)
         if proc.returncode != 0 and is_ffmpeg and ctx.hw_swaps:
             cpu_cmd = _hw_fallback(tried, ctx)
             if cpu_cmd is not None:

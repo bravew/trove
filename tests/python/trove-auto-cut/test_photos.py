@@ -296,26 +296,27 @@ def test_offers_a_snapshot_during_a_clip_and_a_shared_picture_for_upright_photos
     snapshot = next(o for o in offers if o["treatment"] == "snapshot")
     assert snapshot["photo"] == "wide" and snapshot["during"] == "walk" and snapshot["over_shot"] == "s001"
     assert snapshot["spec"]["offset"] == "2.0" and snapshot["spec"]["over"] is True
-    shared = next(o for o in offers if o["treatment"] == "collage")
+    shared = next(o for o in offers if o["treatment"] == "gallery")
     # The blurred spare of the burst is left out of the offer.
     assert shared["photos"] == ["turned", "tall", "a", "other"]
-    assert shared["spec"]["panels"] == ["tall", "a", "other"] and shared["spec"]["length"] == "8"
+    assert shared["spec"]["panels"] == ["tall", "a", "other"] and float(shared["spec"]["length"]) >= 8
 
 
-def test_an_upright_film_or_wide_photos_get_a_slideshow():
+def test_photos_of_one_moment_are_offered_as_a_gallery_whatever_their_shape():
     entries = [e for e in media_doc()["files"] if e["id"] in ("turned", "tall", "a", "other")]
     sizes = {e["id"]: {"size": e["size"]} for e in entries}
     upright = photos.suggest(entries, sizes, [], [], {"size": [1080, 1920]})
-    assert [o["treatment"] for o in upright] == ["slideshow", "clip"]
+    assert [o["treatment"] for o in upright] == ["gallery", "clip"]
     wide = photos.suggest(entries, {i: {"size": [640, 480]} for i in sizes}, [], [], None)
-    assert [s["media"] for s in wide[0]["specs"]] == ["turned", "tall", "a", "other"]
-    assert [s["move"] for s in wide[0]["specs"]][:2] == ["push-in", "push-out"]
-    assert [s.get("transition") for s in wide[0]["specs"]] == [None, "slide-left 0.6", "zoom 0.6", "slide-left 0.6"]
+    assert wide[0]["photos"] == ["turned", "tall", "a", "other"] and wide[0]["spec"]["transition"] == "blur 0.6"
+    # A panorama would be a thin strip there, so it stays alone, and two photos make a collage.
+    one = photos.suggest(entries[:3], {i: {"size": [3000, 1000] if i == "a" else [640, 480]} for i in sizes}, [], [], None)
+    assert [(o["treatment"], o["spec"].get("move")) for o in one] == [("collage", None), ("full-screen", "pan-right")]
 
 
 @pytest.mark.parametrize("count,sizes", [(2, [2]), (4, [4]), (5, [3, 2]), (9, [3, 3, 3]), (10, [4, 3, 3])])
 def test_many_photos_are_shared_out_evenly_and_in_order(count, sizes):
-    parts = photos._shares([{"id": str(n)} for n in range(count)])
+    parts = photos.shares([{"id": str(n)} for n in range(count)])
     assert [len(part) for part in parts] == sizes
     assert [e["id"] for part in parts for e in part] == [str(n) for n in range(count)]
 
@@ -360,11 +361,11 @@ def test_resolve_export_into_media_storage(tmp_path: Path, footage: Path) -> Non
     dest = tmp_path.resolve() / "Media Storage" / "film é #1"
     args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
     result = args.handler(args)
-    assert Path(result["output"]) == dest / "roughcut.otio"
+    assert Path(result["output"]) == dest / "autocut.otio"
     assert Path(result["media_folder"]) == dest / "media"
     assert Path(result["loss_report"]).parent == dest
     assert read_json(dest / "export.json")["media"]["files"] == result["media_files"]
-    paths = {Path(item["target_url"]) for track in readback(dest / "roughcut.otio")["tracks"]
+    paths = {Path(item["target_url"]) for track in readback(dest / "autocut.otio")["tracks"]
              for item in track["items"] if item["kind"] == "Clip"}
     assert paths == set((dest / "media").iterdir())
     assert len(paths) == result["media_files"] > 1
@@ -384,7 +385,7 @@ def test_resolve_into_preserves_existing_files(tmp_path: Path, footage: Path) ->
     job, _, _ = make_job(tmp_path, footage, [walk()])
     dest = tmp_path / "Media Storage"
     dest.mkdir()
-    timeline = dest / "roughcut.otio"
+    timeline = dest / "autocut.otio"
     timeline.write_text("keep", encoding="utf-8")
     args = cli.build_parser().parse_args(["export", "--to", "resolve", "--job", str(job.directory), "--into", str(dest)])
     with pytest.raises(RoughCutError, match="empty"):

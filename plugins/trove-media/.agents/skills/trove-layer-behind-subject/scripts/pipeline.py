@@ -50,6 +50,7 @@ def execute(a: Namespace, run: Path) -> dict:
     info=json.loads((run/'probe.json').read_text())
     clock=schedule(info,a.start_time,a.end_time,a.normalize_fps)
     options.validate(a,info,clock)
+    composite.DECODE=a.decode
     slots=sorted(a.preview_frames or clock.active)
     with stage(run,'matte'):
         matte=extract_foreground.extract(a,info,clock,run,slots,normalize.reader(a.input,info,clock))
@@ -93,7 +94,7 @@ def execute(a: Namespace, run: Path) -> dict:
         deliver(a,run,candidate,report)
     return dict(summary,output=str(a.output),report=str(run/'qa/report.json'),mode=encoding['mode'],
                 reason=encoding['reason'],sampleEntry=report['video']['codec_tag_string'],
-                lufs=sound['lufs'],peak=sound['peak'],technical='pass',visual='unchecked',listening='unchecked',hdr='unchecked')
+                videoMbps=encoding.get('videoMbps'),lufs=sound['lufs'],peak=sound['peak'],technical='pass',visual='unchecked',listening='unchecked',hdr='unchecked')
 
 
 if __name__=='__main__':

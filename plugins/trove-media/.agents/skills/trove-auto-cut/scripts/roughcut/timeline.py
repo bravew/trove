@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from . import labels, themes
 from .common import (
     RoughCutError,
     SchemaError,
@@ -34,12 +35,14 @@ CONFIDENCES = ("low", "medium", "high")
 VISIBILITY = ("exact", "area", "hidden")
 SYNC_STATUS = ("verified", "user-set", "unsynced")
 BEAT_MODES = ("off", "key-moments", "full-rhythm")
+RESOLUTIONS = ("4k", "source")  # the size of the film: enlarged to 4K, or as its footage
 UNEVEN_MODES = ("motion", "nearest")  # clips whose rate does not divide evenly
-PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen", "collage")
+PHOTO_TREATMENTS = ("slideshow", "snapshot", "full-screen", "collage", "gallery")
+GROUPS = ("collage", "gallery")  # one item, several photos: the first in "media", the others in "panels"
 COLLAGE_LAYOUTS = ("columns", "cards", "wall", "strip", "magazine")
-MAX_PANELS = 5  # beside the first photo
+MAX_PANELS = {"collage": 5, "gallery": 11}  # beside the first photo
 PHOTO_MOVES = ("none", "push-in", "push-out", "pan-left", "pan-right", "pan-up", "pan-down")
-TITLE_STYLES = ("plain", "big", "label", "poster")
+TITLE_STYLES = (*labels.CLASSIC, *labels.STYLES)
 GAIN_DB = (-60, 24)
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
@@ -220,6 +223,21 @@ def media_index(media_doc: dict) -> dict[str, dict]:
 
 # ── timeline.json ────────────────────────────────────────────────────────────
 
+def group_layouts(treatment: str) -> tuple[str, ...]:
+    """The layouts of a collage, or the scenes of a gallery."""
+    return themes.SCENES if treatment == "gallery" else COLLAGE_LAYOUTS
+
+
+def shown_media(item: dict) -> list[str]:
+    """Every media id an item shows, its first photo first.  Empty for a title."""
+    return [item["media"], *(item.get("panels") or [])] if item.get("media") else []
+
+
+def galleries_on(timeline: dict) -> bool:
+    """Whether several photos in one row become a gallery rather than a collage."""
+    return isinstance((timeline.get("features") or {}).get("gallery"), dict)
+
+
 def validate_timeline_doc(
     doc: Any,
     media: Optional[dict] = None,
@@ -242,6 +260,15 @@ def validate_timeline_doc(
     else:
         if "map_pins" in features and not isinstance(features["map_pins"], bool):
             errors.append("timeline.json.features.map_pins: must be true or false")
+        if features.get("gallery") is not None:
+            errors += [f"timeline.json.features.gallery: {problem}" for problem in themes.validate(features["gallery"])]
+        if features.get("labels") is not None:
+            errors += [f"timeline.json.features.labels: {problem}" for problem in labels.validate(features["labels"])]
+        if features.get("resolution", "4k") not in RESOLUTIONS:
+            errors.append(f"timeline.json.features.resolution: must be one of {', '.join(RESOLUTIONS)}")
+        sharpen = features.get("sharpen", 0)
+        if isinstance(sharpen, bool) or not isinstance(sharpen, (int, float)) or not 0 <= sharpen <= 1:
+            errors.append("timeline.json.features.sharpen: must be a number from 0 to 1")
         if "beat_match" in features and features["beat_match"] not in BEAT_MODES:
             errors.append(f"timeline.json.features.beat_match: must be one of {', '.join(BEAT_MODES)}")
         loop = features.get("loop")
@@ -326,6 +353,14 @@ def validate_timeline_doc(
                     errors.append(f"{iwhere}: duplicate item id {item_id!r}")
                 seen_item_ids.add(item_id)
             kind = item.get("type")
+            if "bookend" in item and track.get("kind") == "video":
+                spec = item["bookend"]
+                if kind != "title" or not isinstance(spec, dict) or spec.get("kind") not in ("intro", "outro"):
+                    errors.append(f"{iwhere}.bookend: expected an opening or closing title")
+                elif spec.get("edition") == 1:
+                    from .scenes import valid_scene
+                    if not valid_scene(spec, media_by_id) or (i_index != (0 if spec["kind"] == "intro" else len(items)-1)):
+                        errors.append(f"{iwhere}.bookend: invalid scene or position. Reapply with scenes {spec['kind']}.")
             if kind not in ITEM_TYPES:
                 errors.append(f"{iwhere}.type: must be one of {', '.join(ITEM_TYPES)}, got {kind!r}")
             at = item.get("at")
@@ -415,22 +450,29 @@ def validate_timeline_doc(
                 ):
                     errors.append(f"{iwhere}.focus: must be [x, y], each between 0 and 1")
                 panels = item.get("panels")
-                if item.get("treatment") == "collage":
-                    if not (isinstance(panels, list) and 1 <= len(panels) <= MAX_PANELS and all(isinstance(v, str) for v in panels)):
-                        errors.append(f"{iwhere}.panels: a collage needs 1 to {MAX_PANELS} more photos")
+                group = item.get("treatment")
+                if group in GROUPS:
+                    if not (isinstance(panels, list) and 1 <= len(panels) <= MAX_PANELS[group] and all(isinstance(v, str) for v in panels)):
+                        errors.append(f"{iwhere}.panels: a {group} needs 1 to {MAX_PANELS[group]} more photos")
                     elif media_by_id is not None:
                         for media_id_ in panels:
                             if (media_by_id.get(media_id_) or {}).get("kind") != "photo":
                                 errors.append(f"{iwhere}.panels: {media_id_!r} is not a photo in media.json")
-                    if item.get("layout", "columns") not in COLLAGE_LAYOUTS:
-                        errors.append(f"{iwhere}.layout: must be one of {', '.join(COLLAGE_LAYOUTS)}")
+                    if group == "gallery" and isinstance(panels, list) and len({str(v) for v in (media_id, *panels)}) <= len(panels):
+                        errors.append(f"{iwhere}.panels: a photo is in the gallery twice")
+                    if item.get("layout") is not None and item["layout"] not in group_layouts(group):
+                        errors.append(f"{iwhere}.layout: must be one of {', '.join(group_layouts(group))}")
                 elif panels is not None:
-                    errors.append(f"{iwhere}.panels: only a collage has panels")
+                    errors.append(f"{iwhere}.panels: only a collage or a gallery has panels")
             if kind == "title" and item.get("style", "plain") not in TITLE_STYLES:
                 errors.append(f"{iwhere}.style: a title can be {', '.join(TITLE_STYLES)}")
+            elif kind == "title":
+                errors += [f"{iwhere}: {problem}" for problem in labels.validate_item(item)]
             gain = item.get("gain")
             if gain is not None and not (isinstance(gain, (int, float)) and not isinstance(gain, bool) and GAIN_DB[0] <= gain <= GAIN_DB[1]):
                 errors.append(f"{iwhere}.gain: must be from {GAIN_DB[0]} to {GAIN_DB[1]} dB")
+            if "solo" in item and (kind != "photo" or not isinstance(item["solo"], bool)):
+                errors.append(f"{iwhere}.solo: only a photo is solo, true or false")
             if "mute" in item and not isinstance(item["mute"], bool):
                 errors.append(f"{iwhere}.mute: must be true or false")
             if "sound" in item and item["sound"] not in ("lead", "under"):

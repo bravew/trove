@@ -1,12 +1,15 @@
 import React from 'react';
 import {AbsoluteFill, useCurrentFrame} from 'remotion';
-import {isMovie, movieOf} from './checks.ts';
+import {albumOf, bookendOf, isMovie, movieOf} from './checks.ts';
 import type {Need} from './checks.ts';
+import {Album} from './components/Album';
+import {Bookend} from './components/Bookend';
 import {Clip} from './components/Clip';
 import {MapClip} from './components/MapClip';
 import {Photo} from './components/Photo';
 import {Title} from './components/Title';
 import {manifest, timeline} from './data.ts';
+import {fraction} from './timeline.ts';
 import type {Item, Seen} from './timeline.ts';
 
 const Missing: React.FC<{why: string}> = ({why}) => (
@@ -24,7 +27,17 @@ export const Layer: React.FC<{item: Item | null; start: number; frames: number; 
 }) => {
   const frame = useCurrentFrame();
   let content: React.ReactNode = null;
-  if (item && isMovie(item)) {
+  const album = item ? albumOf(timeline, manifest, item) : null;
+  const scene = item ? bookendOf(manifest, item) : null;
+  if (item && scene) {
+    content = 'problem' in scene ? (
+      <Missing why={scene.problem} />
+    ) : (
+      <Bookend item={item} copy={scene.copy} index={start + frame - item.at} fps={fraction(timeline.rate)} frame={manifest.frame} />
+    );
+  } else if (item && album) {
+    content = 'problem' in album ? <Missing why={album.problem} /> : <Album scene={album.scene} frame={manifest.frame} index={start + frame - item.at} />;
+  } else if (item && isMovie(item)) {
     const low = start - item.at;
     const need: Need = [low, low + frames];
     const movie = movieOf(timeline, manifest, item, need);

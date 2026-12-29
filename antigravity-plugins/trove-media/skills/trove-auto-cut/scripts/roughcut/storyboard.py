@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
+import math
 import os
 import re
 from collections import Counter
@@ -17,7 +19,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import analysis, captures
+from . import analysis, captures, grouping, labels, themes
 from .common import (
     NTSC_RATES,
     clock_text,
@@ -35,7 +37,20 @@ from .common import (
     write_json,
 )
 from .photofilm import film_size
-from .formats import clip_rate, common_rate, format_reasons, format_summary, largest_like, rate_line, rate_report, upright_size
+from .formats import (
+    SHARPEN,
+    at_4k,
+    clip_rate,
+    common_rate,
+    film_size_choice,
+    format_reasons,
+    format_summary,
+    largest_like,
+    rate_line,
+    rate_report,
+    size_reason,
+    upright_size,
+)
 from .layout import (
     find_media,
     fit_source,
@@ -47,19 +62,24 @@ from .layout import (
     parse_transition,
     relay,
     shot_gain,
+    show_photos,
     source_rate,
-    title_style,
     transition_text,
     typed_seconds,
 )
 from .timeline import (
+    GROUPS,
     all_ids,
     empty_timeline,
+    galleries_on,
+    items_by_id,
+    iter_items,
     load_media,
     load_timeline,
     main_track,
     media_index,
     new_id,
+    shown_media,
     timeline_length_frames,
     validate_places,
     validate_timeline,
@@ -67,12 +87,15 @@ from .timeline import (
 
 COLUMNS = ("ID", "Keep", "Programme", "Length", "What", "Source", "In", "Out", "Transition", "Beat", "Notes")
 CALCULATED = ("Programme", "Beat")
+STYLE = "Style"  # only in a film with titles, and older storyboards do not have it
 EXAMPLE = 'Write changes here in plain words. For example: "add a food scene after scene 3".'
 HELP = (
     "You can change Keep (yes, no, locked), Length, In, Out, What, Transition, Notes, the order of rows, "
     "scene titles, place names and pins. The other columns are calculated. "
+    "A picture of several photos lists them in Source as a.jpg + b.jpg: take names out, add some or reorder them. "
     "To add a shot, add a row with an empty ID and fill in Source, In and Out."
 )
+STYLE_HELP = (" Style is how a title looks, such as 'ribbon', 'stamp pop' or 'lower-third top-left #2a9d8f'; an empty cell follows the film.")
 SOUND_LINE = re.compile(r"Sound: \S+ (?:off|[-+][\d.]+ dB)(?:, \S+ (?:off|[-+][\d.]+ dB))*")
 HISTORY_SHOWN = 10
 BEAT_TEXT = {"off": "off", "key-moments": "key moments", "full-rhythm": "full rhythm"}
@@ -181,8 +204,7 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
         "Programme": format_timecode(item["at"], rate),
         "Length": f"{float(length):.1f} s",
         "What": what,
-        "Source": " + ".join(names.get(m, m) for m in (item["media"], *item.get("panels", [])))
-        if item.get("media") else "Title",
+        "Source": " + ".join(names.get(m, m) for m in shown_media(item)) or "Title",
         "In": "",
         "Out": "",
         "Transition": "",
@@ -191,6 +213,7 @@ def item_cells(item: dict, timeline: dict, names: dict[str, str], host: Optional
             f", {beat.get('error_frames', 0):+d} f"
         ) if beat else "",
         "Notes": item.get("notes") or "",
+        STYLE: labels.words_of(item) if item["type"] == "title" else "",
     }
     if item["type"] not in ("photo", "title"):
         start = parse_fraction(item["in"])
@@ -260,10 +283,12 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         lines += ["You chose: " + "; ".join(f"{_cell(row['question'])} {_cell(row['answer'])}" for row in said) + ".", ""]
     if timeline.get("assumptions"):
         lines += ["Assumed, because nobody was asked: " + "; ".join(_cell(a) for a in timeline["assumptions"]) + ".", ""]
-    lines += [HELP, ""]
-    header = "| " + " | ".join(COLUMNS) + " |"
-    rule = "|" + "---|" * len(COLUMNS)
     rows = _rows(timeline)
+    titled = any(item["type"] == "title" for _, item, _ in rows)
+    lines += [HELP + (STYLE_HELP if titled else ""), ""]
+    columns = (*COLUMNS, STYLE) if titled else COLUMNS
+    header = "| " + " | ".join(columns) + " |"
+    rule = "|" + "---|" * len(columns)
     scenes = list(timeline.get("scenes", []))
     if any(scene is None for scene, _, _ in rows):
         scenes.append({"id": None, "title": "Not in a scene"})
@@ -284,7 +309,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
         for owner, item, host in rows:
             if owner == scene["id"]:
                 cells = item_cells(item, timeline, names, host)
-                lines.append("| " + " | ".join(cells[c] for c in COLUMNS) + " |")
+                lines.append("| " + " | ".join(cells[c] for c in columns) + " |")
         lines.append("")
     if timeline.get("broll_ideas"):
         lines += ["## B-roll ideas", "", "Suggestions only. No search or download has been approved.", "",
@@ -303,7 +328,7 @@ def render(job: Job, timeline: dict, media_doc: dict, places: Optional[dict]) ->
     lines += ["## Left out", "| ID | Source | Range | Reason |", "|---|---|---|---|"]
     for entry in timeline.get("rejected", []):
         kind = (entry.get("item") or {}).get("type")
-        source = names.get(entry.get("media"), "Title")
+        source = " + ".join(names.get(m, m) for m in shown_media({**(entry.get("item") or {}), **entry})) or "Title"
         span = (
             f"{float(parse_fraction(entry['out']) - parse_fraction(entry['in'])):.1f} s"
             if kind in ("photo", "title")
@@ -477,8 +502,13 @@ def compare(base: Board, user: Board) -> Diff:
             user.problems.append(f"{item_id} is not in this storyboard; leave the ID empty to add a new shot")
             continue
         changed = {c: (was[c], row[c]) for c in COLUMNS[1:] if row[c] != was[c]}
+        if row.get(STYLE, was.get(STYLE, "")) != was.get(STYLE, ""):  # a table without the column changes no style
+            changed[STYLE] = (was.get(STYLE, ""), row[STYLE])
         for column in CALCULATED + ("Source",):
             if column in changed:
+                # The photos of one picture can be taken out, added and put in another order.
+                if column == "Source" and " + " in was[column] + row[column]:
+                    continue
                 changed.pop(column)
                 advice = "add a new row to use another file" if column == "Source" else "it is calculated"
                 diff.ignored.append(f"{item_id} {column} was edited, which has no effect: {advice}")
@@ -558,7 +588,11 @@ def commit(job: Job, timeline: dict, media_doc: dict, places: Optional[dict], *,
         from .angles import rebuild
 
         rebuild(timeline, media_doc)
+    for item in main_track(timeline)["items"]:
+        if item.get("bookend"):
+            item["bookend"]["title"] = item["text"]
     record_colour(job, timeline)
+    labels.sample(job, timeline, media_doc)
     validate_timeline(timeline, media=media_doc, places=places)
     text = render(job, timeline, media_doc, places)
     if places is not None:
@@ -587,6 +621,8 @@ def _retime(item: dict, entry: Optional[dict], rate: Fraction, cells: dict, pref
     if item["type"] in ("photo", "title"):
         if "In" in typed or "Out" in typed:
             raise ValueError("a still has no In or Out; change its Length")
+        if item.get("bookend"):
+            raise ValueError("Use scenes intro/outro --seconds with --apply to retime the scene and its music together")
         item["frames"] = round_frames(typed["Length"], rate)
         return None
     was_in = parse_fraction(item["in"])
@@ -673,21 +709,67 @@ def _edit_place(scene: dict, was: str, now: str, places: Optional[dict], changes
     return places
 
 
-def _new_spec(row: dict) -> dict:
+def _photo_names(cell: str) -> list[str]:
+    """``a.jpg + b.jpg`` is one picture of several photos."""
+    return [name for name in (part.strip() for part in cell.split(" + ")) if name]
+
+
+def _edit_photos(item: dict, cell: str, media_doc: dict, timeline: dict) -> None:
+    """Show the photos named in a Source cell.  The item keeps its treatment while it has several."""
+    if item["type"] != "photo":
+        raise ValueError("only a row of photos can name several files; add a new row to use another file")
+    shown = [find_media(media_doc, name) for name in _photo_names(cell)]
+    if not shown:
+        raise ValueError("Source cannot be empty; set Keep to no to leave the row out")
+    if len(shown) > 1:
+        old = item.get("treatment")
+        treatment = old if old in GROUPS else "gallery" if galleries_on(timeline) else "collage"
+        show_photos(item, shown, treatment, item.get("layout") if treatment == old else None)
+        return
+    if shown[0]["kind"] != "photo":
+        raise ValueError(f"{shown[0]['path']} is not a photo; add a new row to use it")
+    item["media"] = shown[0]["id"]
+    item["treatment"], item["solo"] = "full-screen", True  # someone chose to show it alone
+    for key in ("panels", "layout"):
+        item.pop(key, None)
+
+
+_TAKEN_OUT = "Taken out of "
+
+
+def _note_photos_out(old: dict, timeline: dict, edited: list[str], names: dict) -> list[str]:
+    """List photos that left a gallery as left out, so a later build does not add them again."""
+    shown = {media_id for _, item in iter_items(timeline) for media_id in shown_media(item)}
+    before = items_by_id(old)
+    # One that is back in the film is no longer left out.
+    timeline["rejected"] = [e for e in timeline.get("rejected", []) if not (e["reason"].startswith(_TAKEN_OUT) and e.get("media") in shown)]
+    listed = {e.get("media") for e in timeline["rejected"]}
+    used, lines = all_ids(timeline), []
+    for item_id in edited:
+        for media_id in shown_media(before.get(item_id, {})):
+            if media_id not in shown and media_id not in listed:
+                entry = {"id": new_id("r", used), "media": media_id, "in": "0/1", "out": "1/1", "reason": _TAKEN_OUT + item_id}
+                used.add(entry["id"])
+                listed.add(media_id)
+                timeline["rejected"].append(entry)
+                lines.append(f"{names.get(media_id, media_id)} is left out as {entry['id']}")
+    return lines
+
+
+def _new_spec(row: dict, galleries: bool = False) -> dict:
     what = row["What"]
     over = re.match(r"over\b(?:\s+(?!from\b)\S+)?(?:\s+from\s+([\d.:]+)\s*s?)?\s*:?\s*(.*)$", what, re.IGNORECASE)
     title = re.fullmatch(r"title", row["Source"], re.IGNORECASE)
-    # "a.jpg + b.jpg" is one picture of several photos.
-    sources = [name.strip() for name in row["Source"].split(" + ")]
-    several = {"media": sources[0], "panels": sources[1:], "treatment": "collage"} if len(sources) > 1 else {}
+    sources = _photo_names(row["Source"])
+    several = {"media": sources[0], "panels": sources[1:], "treatment": "gallery" if galleries else "collage"} if len(sources) > 1 else {}
     return {
         "type": "title" if title else None, "media": None if title else row["Source"],
         "in": row["In"], "out": row["Out"], "length": row["Length"],
         "what": over.group(2) if over else what, "over": bool(over), "offset": over.group(1) if over else None,
-        "transition": row["Transition"], "notes": row["Notes"],
+        "transition": row["Transition"], "notes": row["Notes"], "solo": not several,
         # The user typed this row, so it needs no further approval.
         "status": "approved", "locked": _KEEP.get(row["Keep"].lower()) == "locked",
-        **several,
+        **several, **(labels.read_words(row.get(STYLE)) if title else {}),
     }
 
 
@@ -778,12 +860,18 @@ def apply_diff(
                 moved = [f"{c} {before[c]} → {after[c]}" for c in ("In", "Out", "Length") if before[c] != after[c]]
                 exact = f"{item['frames']} frames" + (f" from {float(parse_fraction(item['in'])):.3f} s" if item.get("in") else "")
                 changes.append(f"{item_id}: {', '.join(moved) or 'less than one displayed digit'} ({exact})")
+            if "Source" in cells:
+                _edit_photos(item, cells["Source"][1], media_doc, timeline)
+                changes.append(f"{item_id}: shows {item_cells(item, timeline, names)['Source']}")
             if "Transition" in cells:
                 transition = parse_transition(cells["Transition"][1], rate)
                 item.pop("transition", None)
                 if transition:
                     item["transition"] = transition
                 changes.append(f"{item_id}: transition is now {item_cells(item, timeline, names)['Transition']}")
+            if STYLE in cells:
+                labels.give(old, item, labels.read_words(cells[STYLE][1]))
+                changes.append(f"{item_id}: style is now {labels.words_of(item) or 'the film' + chr(39) + 's'}")
             if "Notes" in cells:
                 item["notes"] = cells["Notes"][1]
                 changes.append(f"{item_id}: notes changed")
@@ -808,6 +896,7 @@ def apply_diff(
                     changes.append(f"{item_id}: {'title text' if field_name == 'text' else 'description'} changed")
         except ValueError as exc:
             problems.append(f"{item_id}: {exc}")
+    changes += _note_photos_out(old, timeline, [i for i, cells in diff.cells.items() if "Source" in cells and i in items], names)
     for item_id in diff.removed:
         if item_id not in items:
             continue
@@ -847,7 +936,7 @@ def apply_diff(
                 item_id = row["ID"]
                 if not item_id:
                     try:
-                        spec = _new_spec(row)
+                        spec = _new_spec(row, galleries_on(timeline))
                         item = make_item(spec, media_doc, timeline, used)
                         if spec["over"]:
                             if host is None:
@@ -895,6 +984,11 @@ def apply_diff(
     if problems or questions:
         return {"problems": problems, "questions": questions, "changes": changes}
 
+    for item_id in leaving:
+        if items[item_id].get("bookend"):
+            side = items[item_id]["bookend"]["kind"]
+            return {"problems": [f"Undo this row deletion and use scenes {side} --remove to restore music timing"],
+                    "questions": [], "changes": changes}
     stays = [i for i in order if i not in leaving]
     if not stays and main["items"]:
         return {"problems": ["nothing would be left in the cut"], "questions": [], "changes": changes}
@@ -1046,8 +1140,13 @@ def set_loop(timeline: dict, wanted: Any) -> None:
     timeline["features"]["loop"] = {key: found[key] for key in ("frames", "style") if key in found}
 
 
-def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: Optional[dict]) -> dict:
-    """Turn the drafted scenes into a timeline, reporting every bad entry."""
+def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: Optional[dict],
+               spare: Iterable[dict] = (), made: Optional[list] = None) -> dict:
+    """Turn the drafted scenes into a timeline, reporting every bad entry.
+
+    Photos of one moment share the frame.  ``spare`` are unused photos that may
+    join them, and ``made`` collects the rows this put together.
+    """
     if not isinstance(draft, dict) or not isinstance(draft.get("scenes"), list) or not draft["scenes"]:
         raise RoughCutError("the draft needs a 'scenes' list; see references/story-craft.md")
     problems: list[str] = []
@@ -1056,16 +1155,28 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
         for spec in scene.get("items", []):
             try:
                 if spec.get("media"):
-                    chosen.append((spec, find_media(media_doc, spec["media"])))
+                    chosen += [(spec, find_media(media_doc, name)) for name in (spec["media"], *(spec.get("panels") or []))]
             except ValueError as exc:
                 problems.append(str(exc))
     rate, size = _default_format(chosen, media_doc.get("files", []))
-    timeline = empty_timeline(draft.get("rate", rate), draft.get("size", size), title=draft.get("title"))
+    moving = any(entry["kind"] == "video" and not spec.get("over") for spec, entry in chosen)
+    native, resolution = tuple(draft.get("size") or size), None
+    size = native
+    try:
+        size, resolution = film_size_choice(native, draft, previous, moving)
+    except ValueError as exc:
+        problems.append(f"resolution: {exc}")
+    timeline = empty_timeline(draft.get("rate", rate), list(size), title=draft.get("title"))
     if previous:
         timeline["revision"] = previous["revision"]
         timeline["features"] = dict(previous.get("features", timeline["features"]))
         for key in ("requests", "history"):
             timeline[key] = previous.get(key, [])
+    else:
+        timeline["features"]["sharpen"] = SHARPEN
+    timeline["features"].pop("resolution", None)
+    if resolution:
+        timeline["features"]["resolution"] = resolution
     if "broll_ideas" in draft:
         timeline["broll_ideas"] = analysis.ideas(draft["broll_ideas"])
     if "loop" in draft:
@@ -1077,9 +1188,26 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
         timeline["features"]["uneven_rates"] = draft["uneven_rates"]
     if draft.get("title_font"):
         timeline["features"]["title_font"] = dict(draft["title_font"])
+    try:
+        gallery = grouping.settings(draft, previous, media_doc)
+    except ValueError as exc:
+        gallery = None
+        problems.append(f"gallery: {exc}")
+    try:
+        look = labels.settings(draft, previous)
+        if look is not None:
+            timeline["features"]["labels"] = look
+    except ValueError as exc:
+        problems.append(f"labels: {exc}")
+    scenes = draft["scenes"]
+    if gallery is not None:
+        timeline["features"]["gallery"] = gallery
+    if isinstance(gallery, dict):
+        scenes, grouped = grouping.group_photos(scenes, media_doc, timeline, previous, list(spare))
+        if made is not None:
+            made += grouped
     timeline["assumptions"] = list(draft.get("assumptions", []))
-    moving = any(entry["kind"] == "video" and not spec.get("over") for spec, entry in chosen)
-    timeline["reasons"] = format_reasons(draft, moving, previous)
+    timeline["reasons"] = format_reasons(draft, moving, previous, native if size != native else None)
     used: set[str] = set()
     wanted = {str(spec["id"]) for scene in draft["scenes"] for spec in scene.get("items", []) if spec.get("id")}
     used |= wanted
@@ -1088,18 +1216,19 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
     main = timeline["tracks"][0]["items"]
     pins = (places or {}).get("places", [])
     seen: set[str] = set()
-    for number, scene in enumerate(draft["scenes"], 1):
+    for number, scene in enumerate(scenes, 1):
         title = " ".join(str(scene.get("title") or f"Scene {number}").split())
         record = {"id": f"sc{number:03d}", "title": title}
         media_here = []
         host = None
         for index, spec in enumerate(scene.get("items", []), 1):
-            where = f"scene {number} item {index}"
+            where = f"scene {number} item {spec.get('_row', index)}"
             try:
                 if spec.get("id") in seen:
                     raise ValueError(f"id {spec['id']} is used twice")
                 item = make_item(spec, media_doc, timeline, used)
                 seen.add(item["id"])
+                spec["_item"] = item["id"]
                 if spec.get("over"):
                     if host is None:
                         raise ValueError("'over' needs a shot before it in the same scene")
@@ -1116,7 +1245,7 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
                 item["at"] = main[-1]["at"] + main[-1]["frames"] if main else 0
                 main.append(item)
                 host = item
-                media_here.append(item.get("media"))
+                media_here += shown_media(item)
             except (ValueError, KeyError, TypeError) as exc:
                 problems.append(f"{where}: {exc}")
         wanted_place = scene.get("place")
@@ -1178,9 +1307,14 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
         ]
         for _, item, _ in _rows(previous):
             new = next((i for t in timeline["tracks"] for i in t["items"] if i["id"] == item["id"]), None)
-            same = new and all(new.get(k) == item.get(k) for k in ("media", "in", "frames", "text"))
+            group = item.get("treatment") in GROUPS
+            parts = ("media", "panels", "in", "frames", "text", *(("treatment", "layout") if group else ()))
+            same = new and all(new.get(k) == item.get(k) for k in parts)
+            if new and item.get("sampled"):
+                new["sampled"] = item["sampled"]  # measured again only when it now lies over something else
             if item.get("locked") and not same:
-                problems.append(f"{item['id']} is locked; keep it in the draft with the same id and range")
+                kept = "photos, treatment, layout and length" if group else "range"
+                problems.append(f"{item['id']} is locked; keep it in the draft with the same id and {kept}")
             elif item.get("locked"):
                 new["locked"] = True
     if problems:
@@ -1190,6 +1324,24 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
     # Let the same rules trim overlays and dissolves that a later edit uses.
     relay(timeline, copy.deepcopy(timeline), media_doc)
     return timeline
+
+
+def _groups(draft: dict, previous: Optional[dict], media_doc: dict) -> bool:
+    try:
+        return isinstance(grouping.settings(draft, previous, media_doc), dict)
+    except ValueError:
+        return False  # building reports it
+
+
+def _gallery_lines(made: list[dict], media_doc: dict, timeline: dict) -> list[str]:
+    """Say what was put together, and name every photo the draft did not have."""
+    if not made:
+        return []
+    names, theme = _source_names(media_doc), themes.resolve(timeline["features"].get("gallery"))["theme"]
+    lines = [f"Photos of one moment share the frame: {', '.join(row['spec']['_item'] for row in made)}, in the theme '{theme}'. "
+             "Another theme: 'photos theme --stills'. To keep a photo alone, give it \"solo\": true; for all of them \"gallery\": \"off\"."]
+    return lines + [f"{row['spec']['_item']} also shows {', '.join(names.get(i, i) for i in row['added'])}, which the draft did not use. "
+                    "Take one out in its Source cell." for row in made if row["added"]]
 
 
 def _build(job: Job, args: argparse.Namespace) -> dict:
@@ -1202,6 +1354,7 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
     review_path = job.directory / "analysis.json"
     review = read_json(review_path) if review_path.is_file() else {}
     pending = analysis.unreviewed(job, media_doc, review)
+    made: list[dict] = []
     if args.draft:
         draft = read_json(args.draft)
         if previous is None and review and not analysis.answered(review) and not draft.get("assumptions"):
@@ -1209,7 +1362,9 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
                 "nobody was asked what this film should be. Interview the user with options that come from the footage, "
                 "record it under 'interview' with 'analyze --notes', then build. If they said to just do it, list every "
                 "default under 'assumptions' in the draft.")
-        timeline = from_draft(draft, media_doc, places, previous)
+        # Only a film that has galleries looks for more photos of the moments in its draft.
+        spare = grouping.spare_photos(job, media_doc, places, review, draft, previous) if _groups(draft, previous, media_doc) else []
+        timeline = from_draft(draft, media_doc, places, previous, spare, made)
         if not timeline.get("title"):
             timeline["title"] = job.load().get("title") or "Rough cut"
     elif previous is None:
@@ -1238,9 +1393,11 @@ def _build(job: Job, args: argparse.Namespace) -> dict:
         "length": clock_text(frames_to_seconds(timeline_length_frames(timeline), rate)),
         "unreviewed": pending, "broll_ideas": len(timeline.get("broll_ideas", [])),
         "film": format_summary(timeline, media_doc),
-        "notes": ([] if (timeline.get("reasons") or {}).get("length") else [
+        "galleries": [{"item": row["spec"]["_item"], "treatment": row["spec"]["treatment"],
+                       "photos": [row["spec"]["media"], *row["spec"]["panels"]], "added": row["added"]} for row in made],
+        "notes": _gallery_lines(made, media_doc, timeline) + ([] if (timeline.get("reasons") or {}).get("length") else [
             "Say why the film has this length: put 'length_reason' in the draft, so the user can judge it at the review."])
-        + footage_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else [])
+        + footage_notes(timeline, media_doc) + redraw_notes(timeline, media_doc) + (["Visual review still needed: " + ", ".join(pending)] if pending else [])
         + [f"Still open, ask the user: {point}" for point in analysis.open_points(review)],
         "rates": rate_report(timeline, media_doc),
     }
@@ -1304,19 +1461,20 @@ def run_shot_command(args: argparse.Namespace) -> dict:
     media_doc, places = load_media(job.media_file), _load_places(job)
     timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
     media, items = media_index(media_doc), {i["id"]: i for t in timeline["tracks"] for i in t["items"]}
-    if args.gain is None and args.sound is None and args.style is None:
-        raise RoughCutError("give --gain, --sound or --style")
+    looks = {key: value for key in labels.KEYS if (value := getattr(args, key, None)) is not None}
+    if args.gain is None and args.sound is None and not looks:
+        raise RoughCutError("give --gain, --sound, --style, --motion, --position or --accent")
     changes = []
     for item_id in args.items:
         item = items.get(item_id)
         if item is None:
             raise RoughCutError(f"no shot with the id {item_id!r}")
         try:
-            if args.style is not None:
-                if item["type"] != "title":
-                    raise ValueError("only a title has a style")
-                item["style"] = title_style(args.style)
-                changes.append(f"{item_id}: style {item['style']}")
+            if looks:
+                # Another style starts afresh; anything else is changed on its own.
+                kept = {} if "style" in looks else {key: item[key] for key in labels.KEYS if key in item}
+                labels.give(timeline, item, {key: value for key, value in {**kept, **looks}.items() if value not in ("film", "auto")})
+                changes.append(f"{item_id}: style {labels.words_of(item) or 'of the film'}")
             if args.gain is not None or args.sound is not None:
                 entry = media[item["media"]] if item["type"] == "clip" else {}
                 song = entry.get("kind") == "audio"
@@ -1365,6 +1523,79 @@ def _set_fonts(job: Job, args: argparse.Namespace) -> dict:
     return {"command": "storyboard", "action": "fonts", "ok": True, "revision": timeline["revision"], "changes": [change]}
 
 
+def _own_size(timeline: dict, media_doc: dict) -> tuple[tuple[int, int], bool]:
+    """The size a film of this shape has without enlarging, and whether footage gives it."""
+    entries = media_index(media_doc)
+    width, height = timeline["size"]
+    whole = math.gcd(width, height)
+    shape = (width // whole, height // whole)
+    found = largest_like(shape, entries.values())
+    if found != shape:
+        return found, True
+    photos = [upright_size(entries[media]) for item in main_track(timeline)["items"] if item["type"] == "photo" for media in shown_media(item)]
+    if photos and not any(item["type"] == "clip" for item in main_track(timeline)["items"]):
+        return tuple(film_size(photos)[0]), False
+    raise RoughCutError(f"no footage has the film's shape ({width} × {height}), so it has no size of its own to go back to; "
+                        "write the 'size' you want in the draft and build again")
+
+
+def redraw_notes(timeline: dict, media_doc: dict) -> list[str]:
+    """Maps and hand-made photo clips that were drawn for a film of another size."""
+    entries = media_index(media_doc)
+    film = tuple(timeline["size"])
+    maps, clips = [], []
+    for _, item, _ in _rows(timeline):
+        entry = entries.get(item.get("media") or "") or {}
+        drawn = tuple(entry.get("size") or film)
+        if entry.get("origin") == "map" and (entry.get("map") or {}).get("style") and max(film) > 1920 >= max(drawn):
+            maps.append(item["id"])
+        elif entry.get("photo_clip") and drawn != film:
+            clips.append(item["id"])
+    notes = []
+    if maps:
+        notes.append(f"{', '.join(maps)}: this map was drawn for a smaller film; run 'map plan' and its commands again, then 'map place'")
+    if clips:
+        notes.append(f"{', '.join(clips)}: this photo clip was drawn for a film of another size; make it again with 'photos clip'")
+    return notes
+
+
+def _set_size(job: Job, args: argparse.Namespace) -> dict:
+    """Make an existing film 4K, or give it the size of its footage again."""
+    if args.value is None and args.sharpen is None:
+        raise RoughCutError("size needs 4k or source, or --sharpen with a number from 0 to 1")
+    if args.sharpen is not None and not 0 <= args.sharpen <= 1:
+        raise RoughCutError("--sharpen is between 0 (off) and 1")
+    waiting = require_applied(job)
+    media_doc, places = load_media(job.media_file), _load_places(job)
+    timeline = load_timeline(job.timeline_file, media=media_doc, places=places)
+    features = timeline.setdefault("features", {})
+    before, changes = json.dumps([timeline["size"], features], sort_keys=True), []
+    if args.value:
+        old = tuple(timeline["size"])
+        if args.value == "4k":
+            size = at_4k(old)
+            if size != old:
+                moving = any(item["type"] == "clip" for item in main_track(timeline)["items"])
+                timeline.setdefault("reasons", {})["size"] = size_reason(old, moving)
+            features.setdefault("sharpen", SHARPEN)
+        else:
+            size, moving = _own_size(timeline, media_doc)
+            if size != old:
+                timeline.setdefault("reasons", {})["size"] = format_reasons({}, moving, None)["size"]
+        timeline["size"], features["resolution"] = list(size), args.value
+        changes.append(f"the film is {size[0]} × {size[1]}" + ("" if size != old else ", as before"))
+    if args.sharpen is not None:
+        features["sharpen"] = args.sharpen
+        changes.append(f"enlarged footage is sharpened at {args.sharpen:g}" if args.sharpen else "enlarged footage is not sharpened")
+    result = {"command": "storyboard", "action": "size", "ok": True, "revision": timeline["revision"], "changes": changes,
+              "film": format_summary(timeline, media_doc), "notes": redraw_notes(timeline, media_doc)}
+    if json.dumps([timeline["size"], features], sort_keys=True) == before:
+        return {**result, "changes": ["none"]}
+    timeline["requests"] = waiting.requests if waiting else timeline.get("requests", [])
+    commit(job, timeline, media_doc, places)
+    return {**result, "revision": timeline["revision"]}
+
+
 def run_storyboard_command(args: argparse.Namespace) -> dict:
     job = job_from_args(args)
     if args.action == "build":
@@ -1375,6 +1606,8 @@ def run_storyboard_command(args: argparse.Namespace) -> dict:
         return _apply(job, args, write=args.action == "apply")
     if args.action == "fonts":
         return _set_fonts(job, args)
+    if args.action == "size":
+        return _set_size(job, args)
     if not args.item_id:
         raise RoughCutError("restore needs --id, for example --id r031")
     waiting = require_applied(job)
