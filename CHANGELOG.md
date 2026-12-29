@@ -299,6 +299,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.29] - 2026-12-29
+
+### What's Changed
+* feat(media): add editable photo galleries, animated labels, 4K defaults and travel maps by @bravew in https://github.com/bravew/trove/pull/160
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.26...v2026.12.29
+
 ## [2026.12.26] - 2026-12-26
 
 ### What's Changed
