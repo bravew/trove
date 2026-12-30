@@ -764,6 +764,8 @@ def test_credit_rows_cover_map_data_sounds_and_geonames(tmp_path):
     plane = maps._credit_rows_for("offline", None, ["plane"], True, [])
     assert maps.CREDIT_SOUNDS["plane"] in plane and maps.CREDIT_SOUNDS["plane"][2] == "CC BY 4.0"
     assert maps.CREDIT_OFFLINE in plane and maps.CREDIT_GEONAMES not in plane
+    ship = maps._credit_rows_for("offline", None, ["ship"], True, [])
+    assert maps.CREDIT_SOUNDS["ship"] in ship and maps.CREDIT_SOUNDS["ship"][2] == "CC BY 4.0"
     silent = maps._credit_rows_for("offline", None, ["train"], False, [])
     assert maps.CREDIT_SOUNDS["train"] not in silent
     assert "CC0" in maps.CREDIT_SOUNDS["train"][2]

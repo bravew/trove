@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startProjectServer } from "../skills/media/trove-video-mapview/scripts/lib/server.mjs";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const SKILL = resolve(import.meta.dir, "../skills/media/trove-video-mapview");
 const { buildRoute } = await import(join(SKILL, "scripts/route.mjs"));
+const { buildSfx } = await import(join(SKILL, "scripts/sfx.mjs"));
 const voyage = await import(join(SKILL, "scripts/lib/voyage.mjs"));
 const geo = await import(join(SKILL, "scripts/lib/geo.mjs"));
 
@@ -37,6 +39,24 @@ describe("a cruise", () => {
   });
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("sounds the bundled ship recording under a departure horn", async () => {
+    // Mean level in dB of a one-second window of a generated track.
+    const level = (file: string, startSec: number) => {
+      const { stderr } = spawnSync(
+        "ffmpeg",
+        ["-ss", String(startSec), "-t", "1", "-i", file, "-af", "volumedetect", "-f", "null", "-"],
+        { encoding: "utf8" },
+      );
+      return Number(stderr.match(/mean_volume: (-?[\d.]+) dB/)?.[1]);
+    };
+    const midVoyage = route.legs[0].startTime + route.legs[0].durationSec / 2;
+    for (const synthOnly of [false, true]) {
+      const out = join(dir, `sfx-${synthOnly}.wav`);
+      await buildSfx({ projectDir: dir, outPath: out, synthOnly, quiet: true });
+      expect(level(out, midVoyage)).toBeGreaterThan(-45);
+    }
   });
 
   test("sails past its waypoints, slowly, on the tilted terrain map", () => {

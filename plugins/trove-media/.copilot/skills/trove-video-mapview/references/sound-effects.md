@@ -10,6 +10,7 @@
      - `plane` (`assets/sfx/plane-flyby.ogg`, `CC BY 4.0`): Jet pass-by with automatic L->R or R->L stereo panning inferred from eastbound/westbound longitude delta (or override with `--flyby FILE`).
      - `train` (`assets/sfx/train-cruise.ogg`, `CC0`): Steady electric EMU rail cruise (or override with `--train FILE`).
      - `car` (`assets/sfx/car-driving.ogg`, `CC BY 4.0`): Steady 68 MPH highway pavement driving cruise with balanced L/R stereo (`0.0 dB` balance) and zero engine crank/start noise (or override with `--car FILE`).
+     - `ship` (`assets/sfx/ship-cruise.ogg`, `CC BY 4.0`): Steady engine rumble and hull wake for the whole leg, with a synthesized horn at departure (or override the recording with `--ship FILE`).
   2. **Warm Wooden Marimba Board Show & Hide (`board-show.ogg` / `board-hide.ogg`, `CC0`):**
      - Travel-friendly rosewood marimba reveal (`C5 → G5`) and softer lower settle touch (`G4`) triggered automatically when any rendered landmark sticker (`city-icons/*.png` or `stop.iconUrl`) appears and dissolves (disable with `--no-board-sfx` or override with `--board-show` / `--board-hide`).
   3. **Optional Cabin Chime (`--chime FILE`):** Included only when explicitly passed via `--chime`.
@@ -29,7 +30,8 @@ node "$SKILL_DIR/scripts/sfx.mjs" \
   --out "$PROJECT/audio/sfx.wav" \
   --flyby "$PROJECT/audio/sources/flyby.wav" \
   --train "$PROJECT/audio/sources/train.ogg" \
-  --car "$PROJECT/audio/sources/car.wav"
+  --car "$PROJECT/audio/sources/car.wav" \
+  --ship "$PROJECT/audio/sources/ship.wav"
 
 # Render: muxes audio/sfx.wav by default (built on demand if missing or older than route.json)
 node "$SKILL_DIR/scripts/render.mjs" --dir "$PROJECT" --res 4k --fps 60 --codec hevc --out "$PROJECT/out.mp4"

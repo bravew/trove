@@ -334,7 +334,23 @@ function addSynthesizedCarLegCue(L, R, startSec, durSec, panStart, panEnd) {
   }
 }
 
-/** A ship's horn, sounded once as the ship leaves port. The voyage itself stays quiet under the music. */
+/** Pure-JS synthesized hull wash and low engine rumble when no recording is available. */
+function addSynthesizedShipWakeCue(L, R, startSec, durSec, pan, seed = 5301) {
+  const startIdx = Math.floor(startSec * SR);
+  const fade = Math.min(1.2, durSec * 0.22);
+  const pink = createPinkNoise(createRng(seed));
+  const bpWake = createBandpass();
+  for (let n = 0; n < Math.floor(durSec * SR); n += 1) {
+    const t = n / SR;
+    const env = clamp(t / fade, 0, 1) * clamp((durSec - t) / fade, 0, 1);
+    const swell = 0.85 + 0.15 * Math.sin(2 * Math.PI * 0.23 * t);
+    const wake = bpWake(pink(), 420, 0.7) * 0.11 * swell;
+    const engine = Math.sin(2 * Math.PI * 55 * t) * 0.03;
+    addStereoSample(L, R, startIdx + n, (wake + engine) * env, pan);
+  }
+}
+
+/** A ship's horn, sounded once as the ship leaves port, over the voyage sound. */
 function addSynthesizedShipHornCue(L, R, startSec, durSec, pan) {
   const startIdx = Math.floor(startSec * SR);
   const hornSec = Math.min(1.8, durSec);
@@ -511,6 +527,7 @@ export async function buildSfx({
   flybyPath = null,
   trainPath = null,
   carPath = null,
+  shipPath = null,
   chimePath = null,
   boardShowPath = null,
   boardHidePath = null,
@@ -534,6 +551,7 @@ export async function buildSfx({
   const extFlyby = resolveExternalAudio('--flyby', flybyPath || defaultSfxFile('plane-flyby.ogg', synthOnly));
   const extTrain = resolveExternalAudio('--train', trainPath || defaultSfxFile('train-cruise.ogg', synthOnly));
   const extCar = resolveExternalAudio('--car', carPath || defaultSfxFile('car-driving.ogg', synthOnly));
+  const extShip = resolveExternalAudio('--ship', shipPath || defaultSfxFile('ship-cruise.ogg', synthOnly));
   const extChime = resolveExternalAudio('--chime', chimePath);
   const extBoardShow = boardSfx
     ? resolveExternalAudio('--board-show', boardShowPath || defaultSfxFile('board-show.ogg', synthOnly))
@@ -563,6 +581,7 @@ export async function buildSfx({
     plane: extFlyby.path ? { path: resolvedFlyby, dur: flybyDur, volume: 1.85 } : null,
     train: extTrain.path ? { path: extTrain.path, dur: extTrain.duration, volume: 1.35 } : null,
     car: extCar.path ? { path: extCar.path, dur: extCar.duration, volume: 1.35 } : null,
+    ship: extShip.path ? { path: extShip.path, dur: extShip.duration, volume: 1.2 } : null,
   };
 
   for (let i = 0; i < legs.length; i += 1) {
@@ -572,6 +591,9 @@ export async function buildSfx({
     const legDur = Math.max(0.2, legEnd - legStart);
     const { panStart, panEnd, eastbound } = legDirectionPan(leg);
     const extLeg = externalLegMap[leg.mode] || null;
+    if (leg.mode === 'ship') {
+      addSynthesizedShipHornCue(L, R, legStart, legDur, panStart);
+    }
 
     if (extLeg) {
       const inputIdx = externalInputs.length + 1;
@@ -598,7 +620,11 @@ export async function buildSfx({
       const fadeOutSt = Math.max(0, clipDur - fadeDur);
       const delayMs = Math.max(0, Math.round(legStart * 1000));
       const panFilter = eastbound ? 'aformat=channel_layouts=stereo,pan=stereo|c0=c1|c1=c0,' : 'aformat=channel_layouts=stereo,';
-      const freqBand = leg.mode === 'plane' ? 'highpass=f=65,lowpass=f=8500' : 'highpass=f=80,lowpass=f=7500';
+      // A ship's engine sits lower than a car or train, so its high-pass leaves that rumble in.
+      const freqBand = {
+        plane: 'highpass=f=65,lowpass=f=8500',
+        ship: 'highpass=f=45,lowpass=f=7000',
+      }[leg.mode] || 'highpass=f=80,lowpass=f=7500';
       const label = `[ext_leg_${i}]`;
       externalFilterChains.push(
         `[${inputIdx}:a]atrim=start=${clipStart.toFixed(2)}:duration=${clipDur.toFixed(3)},asetpts=PTS-STARTPTS,` +
@@ -610,7 +636,7 @@ export async function buildSfx({
     } else if (leg.mode === 'plane') {
       addSynthesizedJetLegCue(L, R, legStart, legDur, panStart, panEnd, 3101 + i * 17);
     } else if (leg.mode === 'ship') {
-      addSynthesizedShipHornCue(L, R, legStart, legDur, panStart);
+      addSynthesizedShipWakeCue(L, R, legStart, legDur, panStart, 5301 + i * 17);
     } else if (leg.mode === 'train') {
       addSynthesizedTrainLegCue(L, R, legStart, legDur, panStart, panEnd, 4201 + i * 17);
     } else {
@@ -765,7 +791,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (args.help) {
     console.log(
-      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--train <file>] [--car <file>] [--chime <file>] [--board-show <file>] [--board-hide <file>] [--no-board-sfx] [--no-splitflap] [--synth-only] [--quiet]'
+      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--train <file>] [--car <file>] [--ship <file>] [--chime <file>] [--board-show <file>] [--board-hide <file>] [--no-board-sfx] [--no-splitflap] [--synth-only] [--quiet]'
     );
     process.exit(0);
   }
@@ -775,6 +801,7 @@ if (isEntryPoint(import.meta.url)) {
     flybyPath: args.flyby || null,
     trainPath: args.train || null,
     carPath: args.car || null,
+    shipPath: args.ship || null,
     chimePath: args.chime || null,
     boardShowPath: args['board-show'] || null,
     boardHidePath: args['board-hide'] || null,
