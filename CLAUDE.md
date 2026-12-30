@@ -153,5 +153,5 @@ LLM-as-judge evaluation: `evals/judge-prompts/code-quality-judge.md` scores 0–
 
 ### CI/CD (`.github/workflows/`)
 
-- **validate.yml** (PR/push): copilot install smoke → verify:generated (build, clean-worktree freshness gate, generator determinism dry-runs) → validate → eval:gate (main only)
-- **release.yml** (push to main): build → validate → eval:gate → auto-bump VERSION → commit + tag → force-push to `canary` branch
+- **validate.yml** (PR/push): `checks` (copilot install smoke → verify:generated: build, clean-worktree freshness gate, generator determinism dry-runs → validate) in parallel with `tests` (split across runners) → required `validate` result → eval:gate (main only)
+- **release.yml** (after validate.yml passes on main): auto-bump VERSION → build → validate → commit + tag → force-push to `canary` branch

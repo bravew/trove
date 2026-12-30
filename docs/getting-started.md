@@ -170,7 +170,7 @@ For the full skill inventory with file-glob auto-attach and natural-language tri
 
 ## Updating
 
-Releases are automated. On every merge to `main`, `release.yml` runs validate → build → eval:gate → version bump → tag → force-push to the `canary` branch. Users tracking `canary` get updates as soon as they land.
+Releases are automated. Once a merge to `main` passes `validate.yml`, `release.yml` runs version bump → build → validate → tag → force-push to the `canary` branch. Users tracking `canary` get updates as soon as they land.
 
 To force a refresh:
 

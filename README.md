@@ -224,7 +224,10 @@ The release flow is **automated on merge to `main`** — don't hand-bump VERSION
 PR → main           feature work, no VERSION bump, no CHANGELOG header
    │
    ▼ merge
-release.yml         build → validate → eval:gate → bump-version → tag → force-push canary
+validate.yml        checks + tests → eval:gate
+   │
+   ▼ passed
+release.yml         bump-version → build → validate → tag → force-push canary
    │
    ▼ 48h soak
 canary              early adopters; auto-update for users tracking canary
