@@ -421,6 +421,15 @@
     disc(ctx, INK, 50, -24, 2.6, 3.4, false);
   }
 
+  function drawShip(ctx) {
+    pen(ctx, 3.5);
+    shape(ctx, '#2F5D8A', [[-66, -18], [70, -18], [50, 8], [-54, 8]]);
+    shape(ctx, '#FFFFFF', [[-52, -40], [36, -40], [48, -18], [-58, -18]]);
+    shape(ctx, '#FFFFFF', [[-36, -56], [16, -56], [26, -40], [-40, -40]]);
+    shape(ctx, '#F59E0B', [[-24, -74], [-6, -74], [-2, -56], [-26, -56]]);
+    for (const x of [-38, -18, 2, 22]) disc(ctx, '#A8DDF0', x, -29, 4.5, 4.5);
+  }
+
   // ── the map ────────────────────────────────────────────────────────────────
 
   function create(container, route, { landmasses = [] } = {}) {
@@ -858,6 +867,7 @@
         ctx.scale(size, size);
         if (leg.mode === 'train') trainCar(ctx, n === 0);
         else if (leg.mode === 'plane') drawPlane(ctx);
+        else if (leg.mode === 'ship') drawShip(ctx);
         else drawCar(ctx);
         ctx.restore();
       }

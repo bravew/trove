@@ -7,6 +7,18 @@ question when the travellers did not visit a sight. A b-roll
 clip never leads the story and is always shown to the user as `proposed` when
 it came from the web.
 
+## Resolution and shot length
+
+- Take the largest version of a clip or picture. A 4K film needs 3840 × 2160
+  sources where they exist. `broll fetch` and `broll add` print a
+  `resolution_warning` when a file is smaller than the film: tell the user and
+  look for a larger one.
+- When you cut a section from a long video, keep the source's own resolution and
+  do not re-encode it smaller.
+- Give scenery room to be seen: about 6 to 8 seconds where the source shot lasts
+  that long. Stay inside one source shot, so no cut of the other film-maker
+  appears by accident.
+
 ## Where to look, in order
 
 1. **A folder the user names**, including a `trove-broll-ingest` library.

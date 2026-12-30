@@ -60,6 +60,15 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: transparen
 .chapter.plate .words { background: var(--plate); padding: calc(var(--u) * .5) calc(var(--u) * .95); border-radius: calc(var(--u) * .16); }
 .chapter.left .words { text-align: left; } .chapter.left .rule { margin-left: 0; }
 .chapter.right .words { text-align: right; } .chapter.right .rule { margin-right: 0; }
+
+/* postcard: holiday lettering with an outline and a coloured drop shadow, no panel */
+.postcard .words { text-align: center; padding: calc(var(--u) * .12); }
+.postcard .line { color: var(--ink); -webkit-text-stroke: calc(var(--u) * .13) var(--rim); paint-order: stroke fill;
+  text-shadow: 0 calc(var(--u) * .08) 0 var(--lift), 0 calc(var(--u) * .12) calc(var(--u) * .24) rgba(0,0,0,.45); }
+.postcard .line.main { --s: 1.5; letter-spacing: 0.04em; }
+.postcard .line.more { --s: 0.68; color: var(--ink2); margin-top: .12em; -webkit-text-stroke-width: calc(var(--u) * .09); }
+.postcard.left .words { text-align: left; }
+.postcard.right .words { text-align: right; }
 </style>
 </head>
 <body>
@@ -113,6 +122,10 @@ const build = {
     move(make(line, 'bar'), 0, 'grow');
     const text = make(line, 'words');
     S.lines.forEach((_, index) => move(words(make(text, 'clip'), index), 0.12 + index * 0.2, own === 'rise' || S.plate ? 'lift' : own));
+  },
+  postcard() {
+    const text = make(box, 'words');
+    S.lines.forEach((_, index) => move(words(make(text, 'line-row'), index), index * 0.28, index && own === 'pop' ? 'rise' : own));
   },
   chapter() {
     const text = move(make(box, 'words'), 0, S.plate ? 'fade' : 'none');

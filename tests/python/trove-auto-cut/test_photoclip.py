@@ -241,6 +241,23 @@ def test_the_films_theme_reaches_every_clip(job, no_drawing):
     assert saved_gallery(job) == {"theme": "classic"}
 
 
+def test_gallery_mix_rotates_saved_designs_and_backgrounds(tmp_path, job):
+    paths = [tmp_path / "sea.png", tmp_path / "sand.png"]
+    for path in paths:
+        Image.new("RGB", (64, 36), "blue").save(path)
+    theme(job, "--mix", "scrapbook", "polaroid", "postmark", "--image", *map(str, paths), "--credit", "Sea by Ada")
+    saved = saved_gallery(job)
+    pages = [themes.resolve(themes.for_turn(saved, i)) for i in range(4)]
+    assert [page["album"]["theme"] for page in pages] == ["scrapbook", "polaroid", "postmark", "scrapbook"]
+    assert [page["background"]["image"] for page in pages] == saved["background"]["images"] * 2
+    assert all((job.directory / name).is_file() for name in saved["background"]["images"])
+    theme(job, "--image", str(paths[0]))
+    assert "images" not in saved_gallery(job)["background"]
+    theme(job, "--mix", "scrapbook", "polaroid")
+    theme(job, "--scene", "wall")
+    assert "mix" not in saved_gallery(job) and saved_gallery(job)["scenes"] == ["wall"]
+
+
 def test_your_picture_and_template_are_kept_inside_the_job(tmp_path, job):
     Image.new("RGB", (64, 36), (10, 20, 30)).save(tmp_path / "desk.png")
     (tmp_path / "mine.html").write_text("<script>window.seek = () => {};</script>", "utf-8")

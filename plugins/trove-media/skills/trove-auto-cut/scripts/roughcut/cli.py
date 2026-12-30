@@ -548,13 +548,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from-place", help="starting place id")
     p.add_argument("--to-place", help="ending place id")
     p.add_argument("--places", nargs="+", metavar="ID", help="show these places as pins without a route, in this order (plan, place)")
-    p.add_argument("--mode", choices=["car", "train", "plane", "walk", "cycle", "ferry", "bus", "boat"], default=None,
-                   help="travel mode the user confirmed (the renderer animates only car, train and plane)")
+    p.add_argument("--mode", choices=["car", "train", "plane", "ship", "walk", "cycle", "ferry", "bus", "boat"], default=None,
+                   help="travel mode the user confirmed (the renderer animates only car, train, plane and ship)")
     p.add_argument("--engine", choices=["offline", "maplibre", "google"], default=None)
     p.add_argument("--style", choices=["3d-terrain", "classic-terrain", "satellite", "dark", "cartoon"], default=None,
                    help="cartoon is an illustrated map drawn on this computer")
     p.add_argument("--resolution", choices=["1080p", "4k"], default=None,
-                   help="size of the map clip (default: the film's; 1080p for the plain relief and for Google)")
+                   help="size of the map clip (default: the film's)")
     p.add_argument("--seconds", type=float, help="length of the map clip")
     p.add_argument("--scene", metavar="ID", help="put the clip before this scene: one on the way to the arrival, or any scene for --places")
     p.add_argument("--online-approved", action="store_true",
@@ -597,10 +597,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ground", type=int, choices=(1, 2), help="coordinated background number")
     p.add_argument("--presentation", choices=("hero-first", "detail-each", "assemble", "detail-off"))
     p.add_argument("--theme", metavar="NAME", help="one of 16 designs from photos theme --catalog, or classic or cork (theme, clip)")
+    p.add_argument("--mix", nargs="+", metavar="NAME", help="designs from the catalog that the film's galleries take in turn (theme)")
     p.add_argument("--scene", nargs="+", metavar="SCENE", help="gallery, table, film, postcards, mosaic, stack or wall; a theme may name several (theme, clip)")
     p.add_argument("--background", metavar="KIND", help="auto, paper, linen, cork, solid, gradient, blur, footage or image (theme, clip)")
     p.add_argument("--color", nargs="+", metavar="HEX", help="colour of the background, two for a gradient (theme, clip)")
-    p.add_argument("--image", metavar="FILE", help="your own background picture (theme, clip)")
+    p.add_argument("--image", nargs="+", metavar="FILE", help="your own background picture (theme, clip); several take turns from gallery to gallery (theme)")
+    p.add_argument("--credit", action="append", metavar="LINE", help="credit line for a downloaded background: maker, site, licence and link (theme)")
     p.add_argument("--frame", metavar="STYLE", help="print, polaroid, gilt or none (theme, clip)")
     p.add_argument("--motion", metavar="PRESET", help="calm, lift, fade, slide, unveil, illuminate, reduced or legacy travel/lively (theme, clip)")
     p.add_argument("--template", metavar="FILE", help="your own HTML scene, drawn from window.SCENE (theme, clip)")

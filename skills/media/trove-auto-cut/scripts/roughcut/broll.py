@@ -371,7 +371,7 @@ def _number(value: Any) -> Optional[float]:
 
 
 def _stock_file(service: str, files: list) -> Optional[dict]:
-    """The largest rendition no wider or taller than 4K, on the service's own hosts."""
+    """The largest available MP4 rendition, on the service's own hosts."""
     usable = []
     for file in files:
         if not isinstance(file, dict):
@@ -379,10 +379,10 @@ def _stock_file(service: str, files: list) -> Optional[dict]:
         url = ledger.safe_url(file.get("link") or file.get("url"), FILE_HOSTS[service])
         width, height = _number(file.get("width")) or 0, _number(file.get("height")) or 0
         if url and str(file.get("file_type", "video/mp4")).lower() == "video/mp4":
-            usable.append((max(width, height) <= 3840, width * height, url, [int(width), int(height)]))
+            usable.append((width * height, url, [int(width), int(height)]))
     if not usable:
         return None
-    _, _, url, size = max(usable)
+    _, url, size = max(usable)
     return {"url": url, "size": size}
 
 
@@ -824,9 +824,18 @@ def placing_help(media_id: str, seconds: Optional[float]) -> str:
 
 def _added(job: Job, asset: dict, **extra: Any) -> dict:
     seconds: Optional[float] = None
+    size: Optional[list] = None
     for entry in load_media(job.media_file)["files"]:
-        if entry["id"] == asset["media"] and entry.get("duration"):
-            seconds = float(parse_fraction(entry["duration"]))
+        if entry["id"] == asset["media"]:
+            size = entry.get("size")
+            if entry.get("duration"):
+                seconds = float(parse_fraction(entry["duration"]))
+    film = (_timeline(job) or {}).get("size")
+    if size and film and max(size) < max(film):
+        extra["resolution_warning"] = (f"this file is {size[0]} × {size[1]} and the film is {film[0]} × {film[1]}, so it will be enlarged. "
+                                       "Look for a larger version of it before using it")
+    if size:
+        extra["size"] = size
     return {"command": "broll", "ok": True, "asset": asset["id"], "media": asset["media"], "file": asset["file"],
             "licence": asset["licence"]["name"], "rights": asset["licence"]["status"],
             "next": placing_help(asset["media"], seconds), **extra}

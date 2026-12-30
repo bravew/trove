@@ -113,17 +113,23 @@ an answer is recorded. Read `references/story-craft.md`, "The interview".
   with a guess, and do not ask what the footage already answers.
 - Record questions, options and answers under `interview` in the notes.
 
+**Keep asking as the film takes shape,** with a preview to see or hear: places,
+names and dates before the story; candidate songs before the first build;
+pictures and clips (maker, licence, size) before any download; route and map
+service before a map; titles, gallery designs and backgrounds after the first
+build; `preview.mp4` before the export.
+
 Then ask only the rows below that apply.
 
 | Question | When | Default |
 |---|---|---|
 | Length and shape | Always, with the audience | YouTube, 16:9. Offer a length you judged from the material, story, audience and goal, with the reason (`references/story-craft.md`) |
-| Make the film 4K, or keep the footage's size? | The largest footage is about 1080p to 1440p | 4K (recommended): photos, titles and maps get sharper, the footage does not. `"resolution": "source"` in the draft keeps its size |
 | Which way does the screen face? Should the last image flow back into the first? | Photo film or display | Follow the photos. Loop only on request |
 | Prefer smooth conversion or faster nearest frames? | Uneven rates such as 25 and 29.97 | Motion interpolation: slow, and 8-bit. For 10-bit footage, name the shots and offer `--uneven-rates nearest`, which keeps 10-bit but can stutter |
 | Which LUT belongs to these clips? | `ingest` found log footage. Name the clips, camera and mode | Show log clips with a viewing stretch |
-| Which gallery? Show `photos theme --catalog` | There are photos | `album`. Photos of one moment share the frame and move |
-| Which title style? Show the sheet of `labels --stills` | After the first build, when there are titles | `ribbon`, coloured from the footage |
+| Which gallery designs? Show `photos theme --catalog` | There are photos | `album`; with many galleries, `--mix` three or four |
+| Backgrounds that match the place? | Many galleries | The design's paper; see `references/photos.md`, "Backgrounds" |
+| Which title style? Show the sheet of `labels --stills` | After the first build, when there are titles | `ribbon`, coloured from the footage; `postcard` for a cruise or beach holiday |
 | Should the edit follow the music: key moments, full rhythm, or background only? | The user supplied a soundtrack | Key moments |
 | The film never shows these well-known sights. Which should I add, and from where: your own folder, unused shots, Wikimedia Commons, Pexels and Pixabay, or YouTube? | Always for a travel film, and whenever the story lacks a place, season or time of day. Name each missing sight | Search and show candidates. Fetch only what they approve |
 | Show a map: pins, a route, or both? Which look: true open map, cartoon, plain, or none? | A travel film, or `map_ideas` in `pins list` has a place. Name the places and legs | The true open map (`maplibre`). No map until they say yes |
@@ -132,8 +138,8 @@ Then ask only the rows below that apply.
 
 If the user says "just do it", take the recommended options and list each one
 under `assumptions` in the draft, so the storyboard shows them at the top.
-Leave out names, relationships and places you are not sure of. That shortcut
-never switches on downloads or shows exact locations.
+Leave out unsure names, relationships and places. That shortcut never
+switches on downloads or shows exact locations.
 
 Trove ships no camera maker's LUT. Point to the maker's download page, and
 never guess one. See `references/color.md`.
@@ -227,9 +233,8 @@ review and an applied storyboard, run `scenes plan`. Offer intro, outro and
 cover catalogues. Confirm content and preview with music before applying.
 `derive --title --catalog` compares title themes; `music --cue SONG@end` ends on the song.
 
-**Photos** (`references/photos.md`). `photos plan` draws sheets, marks the
-sharpest of a burst and offers snapshots over the clip a photo was taken during.
-The user edits a gallery's photos in one row: `a.jpg + b.jpg`. Without Node.js and
+**Photos** (`references/photos.md`). `photos plan` draws sheets and offers snapshots.
+A gallery is one row: `a.jpg + b.jpg`. Without Node.js and
 Chrome it shows as collages. Join photos with smooth transitions, not hard cuts.
 
 `photos theme` changes every gallery at once: `--theme NAME`, one part of it, or
@@ -240,6 +245,7 @@ videos go in with `--clip FILE`.
 ```sh
 ... photos theme --catalog --photos m061 m062 m064 --job JOB
 ... photos theme --theme linen --job JOB
+... photos theme --mix scrapbook polaroid postmark --job JOB   # galleries take turns
 ... photos clip --photos m061 m062 m064 --scene postcards --place "十八梯 // Eighteen Stairs" --job JOB
 ```
 
@@ -254,10 +260,8 @@ window, after the analysis:
 Open the sheets and edit the draft before building. Set `focus` for faces,
 products and signs. Keep every photo unless asked to select. Check the loop
 across the file boundary and fine detail at full zoom.
-Leave descriptions off screen unless requested and reviewed for privacy.
 
-**Music** (`references/music.md`). Without `--apply` it only reports what would
-move. When it finds no steady beat, ask the user to listen to the `points` it
+**Music** (`references/music.md`). Without `--apply` it only reports. When it finds no steady beat, ask the user to listen to the `points` it
 offers. Report the cuts that stayed off the beat and why. Use at most three
 full-frame impacts in a film.
 
@@ -270,7 +274,8 @@ full-frame impacts in a film.
 Use a `--cue` for each song when one is too short or the mood changes. `+12`
 starts 12 seconds into the song. Songs that touch fade into each other.
 
-**B-roll** (`references/broll-sourcing.md`). Open the sheet for each local
+**B-roll** (`references/broll-sourcing.md`). Take the largest version, and act on
+a `resolution_warning`. Open the sheet for each local
 result, then record what you see with `broll score`. "Unknown" is never a
 match. Wikimedia Commons needs no key and has many photos of famous places, which
 become shots with a slow move. Show the user each `preview`
@@ -336,9 +341,8 @@ log footage stays flat. See `references/export-matrix.md`.
 ... check --job JOB
 ```
 
-**Editor projects are optional. Make one only when the user asks for it**, and
-only for the editor they name. Do not ask which editor they use, and do not make
-one just in case.
+**Editor projects are optional. Make one only when the user asks for it**, for
+the editor they name. Do not ask which editor they use.
 
 ```sh
 ... export --to resolve --job JOB     # .otio, also for Premiere 26 and later
@@ -352,7 +356,7 @@ its `loss-report.json` lists, because no editor receives everything. Name
 `grade.md` when colour is on: it says which LUT goes on which clip. Name
 `credits.md` when it exists, and every clip whose rights are not confirmed.
 Premiere opens the original files, so those must stay where they are. Explain
-Remotion's licence before making that project.
+Remotion's licence first.
 
 Resolve only opens media under its Media Storage locations. When the job is
 outside them, add `--into DIR` with a new folder inside one, and verify the links
@@ -361,10 +365,9 @@ in Resolve before calling them online. `references/export-matrix.md` has the ste
 At the final review, state the film's resolution, frame rate and length, and why
 each was chosen. `preview`, `check` and `export --to mp4` return them as `film`.
 Say which clips were enlarged and by how much. `storyboard size source` or
-`size 4k` changes it.
+`size 4k` changes it; then remake what its `notes` name. New films default to 4K unless the draft says `"resolution": "source"`.
 
-Before calling the cut finished, watch the preview or say plainly that nobody
-has. Offer `trove-video-review` for an independent check.
+Before calling the cut finished, watch the preview or say nobody has. Offer `trove-video-review` for an independent check.
 
 ## Recovery
 

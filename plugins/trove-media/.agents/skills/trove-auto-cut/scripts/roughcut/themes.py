@@ -75,7 +75,7 @@ def selection(value: dict) -> dict:
     return value
 
 
-KEYS = ("edition", "variant", "ground", "presentation", "theme", "scenes", "background", "frame", "motion", "template")
+KEYS = ("mix", "edition", "variant", "ground", "presentation", "theme", "scenes", "background", "frame", "motion", "template")
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
@@ -95,6 +95,12 @@ def validate(value: Any) -> list[str]:
         errors.append("unsupported gallery edition")
     if "presentation" in value and value["presentation"] not in PRESENTATIONS:
         errors.append(f"presentation must be one of {', '.join(PRESENTATIONS)}")
+    mix = value.get("mix")
+    if mix is not None:
+        if not (isinstance(mix, list) and mix and all(isinstance(name, str) and name in CURATED for name in mix)):
+            errors.append(f"mix must be a list of {', '.join(CURATED)}")
+        if value.get("scenes") or value.get("template"):
+            errors.append("mix takes turns between designs, so it goes with no scene or template")
     scenes = value.get("scenes")
     if scenes is not None and not (isinstance(scenes, list) and all(scene in SCENES for scene in scenes)):
         errors.append(f"scenes must be a list of {', '.join(SCENES)}")
@@ -104,6 +110,10 @@ def validate(value: Any) -> list[str]:
             errors.append(f"background.kind must be one of {', '.join(BACKGROUNDS)}")
         elif not all(isinstance(c, str) and _HEX.fullmatch(c) for c in ground.get("colors") or []):
             errors.append("background.colors must look like '#c42c1e'")
+        if isinstance(ground, dict) and "images" in ground:
+            images = ground["images"]
+            if not isinstance(images, list) or not images or not all(isinstance(path, str) and path for path in images):
+                errors.append("background.images must list picture paths")
     for key, allowed, inner in (("frame", FRAMES, "style"), ("motion", MOTIONS, "preset")):
         part = value.get(key)
         if part is not None and not (isinstance(part, dict) and part.get(inner) in (None, *allowed)):
@@ -113,6 +123,20 @@ def validate(value: Any) -> list[str]:
     if value.get("template") is not None and not isinstance(value["template"], str):
         errors.append("template must be a path inside the job")
     return errors
+
+
+def for_turn(saved: Optional[dict], turn: int) -> Optional[dict]:
+    """The saved settings for one gallery of a film whose designs and background pictures take turns."""
+    if not isinstance(saved, dict):
+        return saved
+    value = dict(saved)
+    mix = value.pop("mix", None)
+    if mix:
+        value.update(theme=mix[turn % len(mix)], edition=2)
+    images = (value.get("background") or {}).get("images")
+    if images:
+        value["background"] = {**value["background"], "image": images[turn % len(images)]}
+    return value
 
 
 def resolve(saved: Optional[dict], chosen: Optional[dict] = None) -> dict:

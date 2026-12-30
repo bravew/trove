@@ -345,6 +345,7 @@ def _group_measurements(doc: dict, job: Job, job_doc: dict, media_doc: dict, tim
         for media_id in group.get("media", []):
             group_of_media[media_id] = group["id"]
     per_group: dict[str, list[np.ndarray]] = {}
+    left_out = {i.get("id") for i in (timeline or {}).get("rejected", []) if isinstance(i, dict)}
     for item in used:
         entry = entries.get(item["media"])
         if entry is None or entry["kind"] not in ("video", "photo"):
@@ -352,8 +353,14 @@ def _group_measurements(doc: dict, job: Job, job_doc: dict, media_doc: dict, tim
         group = next((g for g in doc["groups"] if g["id"] == group_of_media.get(entry["id"])), None)
         if group is None:
             continue
-        raw = _measure_media(entry, job, job_doc, _sample_times(item, entry, timeline),
-                             profile=entry["kind"] == "photo" and group.get("convert") == "icc-to-rec709")
+        try:
+            raw = _measure_media(entry, job, job_doc, _sample_times(item, entry, timeline),
+                                 profile=entry["kind"] == "photo" and group.get("convert") == "icc-to-rec709")
+        except RoughCutError:
+            # Shots are often left out because they are damaged; that must not stop the plan.
+            if item["id"] not in left_out:
+                raise
+            continue
         converted = _converted_pixels(entry, job, job_doc, group, raw)
         by_item[item["id"]] = {"group": group["id"], "kind": item.get("type") or "rejected", "stats": _stats(converted)}
         per_group.setdefault(group["id"], []).append(converted)
@@ -1406,15 +1413,15 @@ def _action_sheet(job: Job, args) -> dict:
             recorded = _photo_to_pixels(recorded_picture.resize(SHEET_SIZE, Image.Resampling.LANCZOS)).reshape(pixels.shape)
             converted = _photo_to_pixels(converted_picture.resize(SHEET_SIZE, Image.Resampling.LANCZOS)).reshape(pixels.shape)
         else:
-            conversion = _split_steps(grader, spec)[:1]
-            converted = cm.chain(conversion)(pixels.reshape(-1, 3)).reshape(pixels.shape) if spec and conversion else pixels
+            conversion = _split_steps(grader, spec)[0] if spec else []
+            converted = cm.chain(conversion)(pixels.reshape(-1, 3)).reshape(pixels.shape) if conversion else pixels
         flat = converted.reshape(-1, 3)
         # matched: the trims without the look.  final: the one baked cube, which
         # includes the conversion, so a video is fed its recorded pixels; a
         # photo is fed its sRGB pixels because the cube has no ICC step.
         source_flat = flat if entry["kind"] == "photo" else pixels.reshape(-1, 3)
         if spec is not None:
-            trim_only = [s for s in _split_steps(grader, spec)[1:] if s is not None]
+            trim_only = _split_steps(grader, spec)[1]
             matched = cm.chain(trim_only)(flat).reshape(pixels.shape) if trim_only else converted
             baked = grader.cube(spec)
             if baked is not None:
@@ -1451,16 +1458,17 @@ def _action_sheet(job: Job, args) -> dict:
             "problems": problems, "enabled": bool(doc.get("enabled"))}
 
 
-def _split_steps(grader: Grader, spec: GradeSpec) -> list:
-    steps = []
+def _split_steps(grader: Grader, spec: GradeSpec) -> tuple[list, list]:
+    """The conversion step and the trim step, each as a list that may be empty."""
+    conversion, trim = [], []
     if spec.convert in CONVERT_KINDS.values():
-        steps.append(_conversion_step(spec.convert))
+        conversion.append(_conversion_step(spec.convert))
     elif spec.convert and spec.convert != "icc-to-rec709":
-        steps.append(cm.lut_step(cm.read_cube(grader.job.color_dir / spec.convert)))
+        conversion.append(cm.lut_step(cm.read_cube(grader.job.color_dir / spec.convert)))
     if spec.trim:
         values = dict(spec.trim)
-        steps.append(lambda rgb, v=values: cm.trim(rgb, v))
-    return steps
+        trim.append(lambda rgb, v=values: cm.trim(rgb, v))
+    return conversion, trim
 
 
 def run_color_command(args) -> dict:

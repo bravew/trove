@@ -40,7 +40,8 @@ export function safeResolve(baseDir, relPath) {
 
 /**
  * Start a static HTTP server serving `<projectDir>` at `/`,
- * `<SKILL_ROOT>/assets/templates/` at `/_travelmap/`, `<projectDir>/city-icons/` at
+ * `<SKILL_ROOT>/assets/templates/` at `/_travelmap/`, bundled models at `/_travelmap/models/`,
+ * `<projectDir>/city-icons/` at
  * `/_travelmap/city-icons/`, the installed `three` package at `/_travelmap/vendor/three/`,
  * and `/_travelmap/runtime-config.json` dynamically from env + CLI overrides.
  */
@@ -58,6 +59,7 @@ export function startProjectServer(
 ) {
   const absProjectDir = path.resolve(projectDir);
   const templatesDir = path.join(SKILL_ROOT, 'assets', 'templates');
+  const modelsDir = path.join(SKILL_ROOT, 'assets', 'models');
   const cityIconsDir = path.join(absProjectDir, 'city-icons');
   // `npm ci --prefix <skill>/scripts` installs into scripts/node_modules; the other
   // candidates cover a hoisted install next to the skill.
@@ -124,6 +126,8 @@ export function startProjectServer(
     let filePath = null;
     if (pathname.startsWith('/_travelmap/vendor/three/')) {
       filePath = safeResolve(threeDir, pathname.slice('/_travelmap/vendor/three/'.length));
+    } else if (pathname.startsWith('/_travelmap/models/')) {
+      filePath = safeResolve(modelsDir, pathname.slice('/_travelmap/models/'.length));
     } else if (pathname.startsWith('/_travelmap/city-icons/')) {
       filePath = safeResolve(cityIconsDir, pathname.slice('/_travelmap/city-icons/'.length));
     } else if (pathname.startsWith('/_travelmap/')) {

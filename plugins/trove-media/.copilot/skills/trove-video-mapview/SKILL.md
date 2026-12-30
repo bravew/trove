@@ -1,6 +1,6 @@
 ---
 name: trove-video-mapview
-description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, or airplane, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Also draws a map of place pins with no route. Not for editing existing footage. Use when: create a 3d travel map animation; animate a multi-leg travel route video; make a 4k travel map video; render a 3d globe or terrain route video; show places as pins on an animated map."
+description: "Render a deterministic 3D travel map animation video (4K or 1080p, 16:9 or 9:16) of a single or multi-leg trip by car, high-speed train, airplane or cruise ship, with globe and terrain views, multilingual labels, layover turns, Airport FIDS flight summary boards, pure-SFX audio synthesis, and measured frame QA. Also draws a map of place pins with no route. Not for editing existing footage. Use when: create a 3d travel map animation; animate a multi-leg travel route video; make a 4k travel map video; render a 3d globe or terrain route video; show places as pins on an animated map."
 license: MIT
 ---
 <!-- AUTO-GENERATED from SKILL.md.tmpl — do not edit directly -->
@@ -100,6 +100,14 @@ non-layover intermediate stops):
    (always omit `icon` on same-mode layover stops so the vehicle stays visible
    and smoothly turns toward the next leg).
 
+## Gate 3: confirm the places and the route
+
+Ask where the trip went when the request does not say. Before writing `trip.json`,
+show the stops in order with their dates, the mode of each leg and, for a cruise,
+the sea route you plan to draw, and let the user correct them. A cruise line's
+usual itinerary is a starting point only: check it against the traveller's own
+photos, dates or booking, and say which stops you could not confirm.
+
 ## Stage 1: write `PROJECT/trip.json`
 
 Use the shorthand (`origin`, `destination`, `mode`) for one leg, or `stops[]`
@@ -117,6 +125,12 @@ script for bilingual labels.
 - **High-speed rail waypoints:** Give every `train` leg its major intermediate
   stations as `waypoints` so the path follows the real line when live rail
   routing is unavailable.
+- **Cruises:** use `"mode": "ship"` and give each leg `waypoints` that keep the course in
+  open water. The ship sails exactly those points with corners rounded, at 12–20 seconds a
+  leg, while one camera tilted 45° holds the whole voyage. A bundled original Oasis-class-inspired ship GLB is the default, with a procedural fallback; see
+  `references/transport-modes.md` to use the user's own.
+- **Camera tilt:** terrain maps look down at 45° from vertical. `"tilt"` on the trip or a
+  leg changes it, and `"camera": "voyage"` holds the whole route still for any mode.
 - **Scenic drives:** add `"camera": "chase"` (on the trip or one car leg) for a low camera over
   3D terrain that turns gradually. Offer it for mountain or coast roads; see
   `references/camera-grammar.md`.
@@ -191,12 +205,15 @@ Other flags: `--view auto|globe|terrain`,
 Optional: `node "[skill-dir]/scripts/preview.mjs" --dir "$PROJECT"` opens an
 interactive scrubber in the browser.
 
-## Stage 3 and Gate 3: 1080p check, then approval
+## Stage 3 and Gate 4: 1080p check, then approval
 
 ```bash
 node "[skill-dir]/scripts/qa.mjs" --dir "$PROJECT" --res 1080p --out "$PROJECT/qa"
 node "[skill-dir]/scripts/render.mjs" --dir "$PROJECT" --res 1080p --out "$PROJECT/preview-1080p.mp4"
 ```
+
+For a ship, look at the whole route in the contact sheet and confirm that no part of
+it crosses land. Add waypoints where it does.
 
 Fix any QA failure, then show the user `preview-1080p.mp4` and wait for
 approval. A 4K render takes many times longer, so do not start it on an
@@ -204,6 +221,8 @@ unreviewed route. Skip this gate only when the user explicitly asked for an
 unattended run.
 
 ## Stage 4: final render with pure SFX
+
+The default output is 4K. Keep it unless the user asks for another size.
 
 ```bash
 node "[skill-dir]/scripts/render.mjs" --dir "$PROJECT" --res 4k --out "$PROJECT/out.mp4"

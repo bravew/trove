@@ -2,7 +2,9 @@
 
 ## 1. Distance-Adaptive View Rule (`800 km` Default)
 1. **Precedence:** `--view` CLI flag > `leg.view` > `trip.view` > `"auto"`.
-2. **Under `"auto"`:** `"globe"` when `leg.distanceKm > globeThresholdKm` (default `800`) **OR** `leg.mode === "plane"`; otherwise `"terrain"`.
+2. **Under `"auto"`:** `"globe"` when `leg.distanceKm > globeThresholdKm` (default `800`) **OR** `leg.mode === "plane"`; otherwise `"terrain"`. A `ship` leg is always `"terrain"` under `"auto"`.
+3. **Tilt:** terrain legs look down at `45°` from vertical (`trip.tilt` or `leg.tilt`, `0`–`67`).
+4. **Voyage camera (`"camera": "voyage"`, the default for ships):** one still, north-up view fitted around every voyage leg, clear of the title and port names.
 
 ## 2. Map Styles (`mapStyle`) & 3-Tier Engine
 - **`3d-terrain` *(default)*:** Google `Map3DElement` (`HYBRID`) when `GOOGLE_MAPS_API_KEY` is set; MapLibre GL v5 + AWS Terrarium 3D DEM when online without a key; Canvas2D when `--offline`.
@@ -20,7 +22,7 @@
    - **Full-route pull-back (`outroCamera`):** Smoothly zooms out over `min(pullDur, 1.85s)` to either `route.bounds.center` at `route.fullRouteRangeM` or an explicit `outroCamera: { center: { lat, lng }, rangeM, tilt, heading }` (for example a North Pole framing at `lat: 80, heading: -38` so trans-polar arcs sit cleanly above bottom FIDS dashboards). Holds cleanly for the remainder of `outroDurationSec` and fades in `outroSummary` (`outroSummaryOpacity`, `outroSummaryElapsed`).
 
 ## Low drive camera (`"camera": "chase"`)
-The default overview camera looks almost straight down with north up, which flattens mountains. For scenic drives, set `"camera": "chase"` on the trip (every car leg) or on one leg; `"camera": "overview"` turns it off for a leg.
+The default overview camera looks north at a `45°` tilt, which flattens mountains. For scenic drives, set `"camera": "chase"` on the trip (every car leg) or on one leg; `"camera": "overview"` turns it off for a leg.
 - **Low:** tilt `64°` to `68°`, range set by the ground covered per second of film (`6`–`25 km`).
 - **Gradual turns:** the view runs along the drive's overall direction and follows its bends by at most `30°` either side.
 - **Between drives:** where the view must swing to the next drive, the stop (and a pull-back outro) lasts longer: about `1 s` per `50°`.

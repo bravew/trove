@@ -209,11 +209,11 @@ def at_4k(size: Iterable[int]) -> tuple[int, int]:
     return round(width * scale / 2) * 2, round(height * scale / 2) * 2
 
 
-def film_size_choice(native: Iterable[int], draft: dict, previous: Optional[dict], moving: bool) -> tuple[tuple[int, int], Optional[str]]:
+def film_size_choice(native: Iterable[int], draft: dict, previous: Optional[dict]) -> tuple[tuple[int, int], Optional[str]]:
     """``(size, resolution)`` for a cut whose footage or draft gives ``native``.
 
     The draft decides first, then what an earlier build was given.  A new cut
-    becomes 4K when its footage is at least Full HD.  A size written in the
+    defaults to 4K.  A size written in the
     draft is kept as it is, unless the draft asks for a resolution too.
     """
     native = tuple(native)
@@ -226,7 +226,7 @@ def film_size_choice(native: Iterable[int], draft: dict, previous: Optional[dict
         if previous:
             wanted = (previous.get("features") or {}).get("resolution")
         else:
-            wanted = "4k" if moving and max(native) >= FULL_HD else "source"
+            wanted = "4k"
     return (at_4k(native) if wanted == "4k" else native), wanted
 
 

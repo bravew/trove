@@ -742,6 +742,17 @@
 
       for (let i = 0; i < route.legs.length; i += 1) {
         const leg = route.legs[i];
+        // On a voyage the whole course shows from the start, in white, under the part already sailed.
+        const ahead = leg.voyage
+          ? new Polyline3DElement({
+              path: leg.points.map((p) => ({ lat: p.lat, lng: p.lng })),
+              strokeColor: 'rgba(255, 255, 255, 0.65)',
+              strokeWidth: 5,
+              altitudeMode: 'CLAMP_TO_GROUND',
+            })
+          : null;
+        if (ahead) map3d.append(ahead);
+
         const poly = new Polyline3DElement({
           path: [leg.points[0], leg.points[0]],
           strokeColor: hexToRgba(leg.color, 0.70),
@@ -915,6 +926,13 @@
         }
       }
 
+      // Google draws an upright ship model lying down unless it is tilted 270 degrees.
+      const modelOrientation = (mode, vehicle) => ({
+        heading: vehicle.heading,
+        tilt: (mode === 'ship' ? 270 : 0) + (vehicle.pitch || 0),
+        roll: 0,
+      });
+
       const activeLeg = route.legs[state.legIndex];
       const stageW = route.viewportWidth || container.clientWidth || 1920;
       const stageH = route.viewportHeight || container.clientHeight || 1080;
@@ -954,13 +972,13 @@
               src: modelSrc,
               position: { lat: v.lat, lng: v.lng, altitude: activeLeg.mode === 'plane' ? v.altitude || 0 : 12 },
               altitudeMode: activeLeg.mode === 'plane' ? 'ABSOLUTE' : 'RELATIVE_TO_GROUND',
-              orientation: { heading: v.heading, tilt: v.pitch || 0, roll: 0 },
+              orientation: modelOrientation(activeLeg.mode, v),
               scale: dynamicScale,
             });
             map3d.append(vehicleModel);
           } else {
             vehicleModel.position = { lat: v.lat, lng: v.lng, altitude: activeLeg.mode === 'plane' ? v.altitude || 0 : 12 };
-            vehicleModel.orientation = { heading: v.heading, tilt: v.pitch || 0, roll: 0 };
+            vehicleModel.orientation = modelOrientation(activeLeg.mode, v);
             vehicleModel.scale = dynamicScale;
           }
           if (vehicleMarker) vehicleMarker.position = { lat: v.lat, lng: v.lng, altitude: -500 };

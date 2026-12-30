@@ -24,6 +24,7 @@ Only needed when `sfx.mjs` ran without `--synth-only` and the sound is in the fi
 | `plane-flyby.ogg` | `plane` legs | `"Airplane, Boeing, Flyby, Right to Left, A" by InspectorJ (www.jshaw.co.uk), CC BY 4.0, via Wikimedia Commons` | CC BY 4.0 |
 | `car-driving.ogg` | `car` legs | `"SB-I-55-Stevenson@68MPH" by Illinois_Roadbuff, CC BY 4.0, via Wikimedia Commons` | CC BY 4.0 |
 | `train-cruise.ogg` | `train` legs | Optional: `"Northern Trains 323239" by TheFrog001, CC0` | CC0 1.0 |
+| `ship-cruise.ogg` | `ship` legs | `"LS_34803-2_FR_ShipCruising" by kevp888, CC BY 4.0, via Freesound` | CC BY 4.0 |
 | `board-show.ogg`, `board-hide.ogg` | landmark stickers | none | CC0 1.0 |
 
-Files passed with `--flyby`, `--train`, `--car`, `--chime`, `--board-show`, or `--board-hide` replace the bundled ones; credit them under their own licenses instead. `--synth-only` needs no audio credit.
+Files passed with `--flyby`, `--train`, `--car`, `--ship`, `--chime`, `--board-show`, or `--board-hide` replace the bundled ones; credit them under their own licenses instead. `--synth-only` needs no audio credit.

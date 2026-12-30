@@ -17,6 +17,7 @@ import {
   enclosingCap,
   globePinRangeM,
   haversineKm,
+  normalizeLng,
   pinRangeM,
   recommendedCameraRangeM,
   recommendedFullRouteRangeM,
@@ -33,6 +34,7 @@ import {
   resolveLegView,
   resolveMapStyle,
 } from './lib/view-selector.mjs';
+import { buildSeaRoute, carMotion, fitVoyageCamera, shipMotion } from './lib/voyage.mjs';
 
 const VALID_ENGINES = new Set(['auto', 'google', 'maplibre', 'offline']);
 const VALID_HUD_THEMES = new Set(['cinematic-dark', 'editorial-light', 'minimal-pill', 'cartoon']);
@@ -41,6 +43,7 @@ const MODE_COLORS = {
   car: '#F59E0B',
   train: '#06B6D4',
   plane: '#F43F5E',
+  ship: '#FBBF24',
 };
 
 /**
@@ -314,7 +317,7 @@ function normalizeTripInput(trip) {
 async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
   const mode = String(leg.mode || 'car').toLowerCase();
   if (!VALID_MODES.has(mode)) {
-    throw new Error(`Invalid leg mode "${leg.mode}". Expected "car", "train", or "plane".`);
+    throw new Error(`Invalid leg mode "${leg.mode}". Expected "car", "train", "plane", or "ship".`);
   }
 
   const waypoints = Array.isArray(leg.waypoints)
@@ -327,6 +330,18 @@ async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
       points: pts,
       distanceKm: pts[pts.length - 1].distanceKm,
       routingSource: 'explicit-points',
+    };
+  }
+
+  if (mode === 'ship') {
+    if (!waypoints.length) {
+      console.warn(`[travelmap] Ship leg ${from.id} -> ${to.id} has no "waypoints", so it sails a straight line. Check that it crosses no land.`);
+    }
+    const pts = buildSeaRoute([from, ...waypoints, to]);
+    return {
+      points: pts,
+      distanceKm: pts[pts.length - 1].distanceKm,
+      routingSource: 'sea-waypoints',
     };
   }
 
@@ -408,6 +423,8 @@ async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
 }
 
 function defaultLegDurationSec(distanceKm, mode) {
+  // A ship that hurries across the map does not look like a ship.
+  if (mode === 'ship') return Math.min(20, Math.max(12, 10 + distanceKm / 150));
   if (mode === 'plane') return Math.min(9, Math.max(5.5, 4.5 + distanceKm / 2500));
   if (mode === 'train') return Math.min(8, Math.max(5.0, 4.2 + distanceKm / 220));
   return Math.min(7.5, Math.max(4.5, 3.8 + distanceKm / 150));
@@ -451,7 +468,19 @@ function pinCamera(trip, stops, bounds, { aspect, cliView, globeThresholdKm }) {
 /**
  * Resolve trip.json into deterministic route.json (and scaffold index.html if needed).
  */
-const LEG_CAMERAS = new Set(['overview', 'chase']);
+const LEG_CAMERAS = new Set(['overview', 'chase', 'voyage']);
+
+/** Degrees from straight down for a terrain map. */
+const DEFAULT_TILT_DEG = 45;
+
+function readTilt(value) {
+  const tilt = value === undefined ? DEFAULT_TILT_DEG : Number(value);
+  if (!(tilt >= 0 && tilt <= 67)) throw new Error(`"tilt" is a number of degrees from 0 to 67, not "${value}".`);
+  return tilt;
+}
+
+const askedCamera = (rawLeg, trip, mode) =>
+  String(rawLeg.camera || trip.camera || (mode === 'ship' ? 'voyage' : 'overview')).toLowerCase();
 
 /** The compass direction the camera looks at one end of a leg (`index` 0 or -1). */
 const chaseHeading = (leg, index) => (leg.chase ? leg.chase.frames.at(index)[5] : 0);
@@ -465,9 +494,9 @@ function chaseTurnSec(from, to, chasing) {
 /** Give each drive that asks for `"camera": "chase"` its low camera path. */
 async function addChaseCameras(resolvedLegs, rawLegs, trip, { offline, mapStyle, quiet }) {
   const wanted = resolvedLegs.filter((leg, i) => {
-    const camera = String(rawLegs[i].camera || trip.camera || 'overview').toLowerCase();
+    const camera = askedCamera(rawLegs[i], trip, leg.mode);
     if (!LEG_CAMERAS.has(camera)) {
-      throw new Error(`Unsupported camera "${camera}". Expected "overview" or "chase".`);
+      throw new Error(`Unsupported camera "${camera}". Expected "overview", "chase", or "voyage".`);
     }
     return camera === 'chase' && leg.mode === 'car' && leg.view === 'terrain';
   });
@@ -624,6 +653,8 @@ export async function buildRoute({
       viewLabel: hudStrings.views[view] || view,
       color: rawLeg.color || MODE_COLORS[mode] || '#38BDF8',
       modelUrl: rawLeg.modelUrl || null,
+      ...(Number.isFinite(Number(rawLeg.modelYawDeg)) ? { modelYawDeg: Number(rawLeg.modelYawDeg) } : {}),
+      tiltDeg: readTilt(rawLeg.tilt ?? trip.tilt),
       distanceKm,
       startCumulativeKm,
       endCumulativeKm: Number(cumulativeDistanceKm.toFixed(2)),
@@ -632,10 +663,25 @@ export async function buildRoute({
       bounds,
       cameraHints,
       points: geometry.points,
+      ...(mode === 'ship' ? { motion: shipMotion(geometry.points, durationSec) } : {}),
+      ...(mode === 'car' ? { motion: carMotion(geometry.points, durationSec) } : {}),
     });
   }
 
   await addChaseCameras(resolvedLegs, normalized.legs, trip, { offline, mapStyle, quiet });
+
+  // Every voyage leg shares one camera that holds all of them, so the whole route can be read.
+  const voyageLegs = resolvedLegs.filter(
+    (leg, i) => askedCamera(normalized.legs[i], trip, leg.mode) === 'voyage' && leg.view === 'terrain'
+  );
+  let voyageCamera = null;
+  if (voyageLegs.length) {
+    voyageCamera = fitVoyageCamera(
+      voyageLegs.flatMap((leg) => leg.points),
+      { tilt: voyageLegs[0].tiltDeg, width: format.viewportWidth, height: format.viewportHeight }
+    );
+    for (const leg of voyageLegs) leg.voyage = voyageCamera;
+  }
 
   const introDurationSec = Number(
     Number.isFinite(Number(trip.introDurationSec)) ? Number(trip.introDurationSec) : 1.0
@@ -707,7 +753,13 @@ export async function buildRoute({
       const next = resolvedLegs[i + 1];
       const turnSec = chaseTurnSec(chaseHeading(leg, -1), chaseHeading(next, 0), leg.chase || next.chase);
       const stopSec = turnSec ? turnSec + (stopMap.get(leg.toId)?.icon ? 1.55 : 1.0) : 0;
-      const durationSec = Number(Math.max(transitionDurationSec, stopSec).toFixed(3));
+      // Leave a second alongside, then swing the bow through the shorter arc.
+      let dockSec = 0;
+      if (leg.motion && next.motion) {
+        const delta = next.motion[0].heading - leg.motion.at(-1).heading;
+        dockSec = 1 + Math.max(0.8, Math.abs(normalizeLng(delta)) / 45);
+      }
+      const durationSec = Number(Math.max(transitionDurationSec, stopSec, dockSec).toFixed(3));
       const trEnd = Number((cursor + durationSec).toFixed(3));
       segments.push({
         id: `transition-${i + 1}`,
@@ -782,7 +834,11 @@ export async function buildRoute({
     ...(outroPopupScale !== undefined ? { outroPopupScale } : {}),
     ...(outroPopupCameraLatOffset !== undefined ? { outroPopupCameraLatOffset } : {}),
     ...(outroPopupDownFraction !== undefined ? { outroPopupDownFraction } : {}),
-    ...(trip.outroCamera && typeof trip.outroCamera === 'object' ? { outroCamera: trip.outroCamera } : {}),
+    ...(trip.outroCamera && typeof trip.outroCamera === 'object'
+      ? { outroCamera: trip.outroCamera }
+      : voyageLegs.length && voyageLegs.length === resolvedLegs.length
+        ? { outroCamera: { ...voyageCamera, heading: 0 } }
+        : {}),
     ...(trip.outroSummary && typeof trip.outroSummary === 'object' ? { outroSummary: trip.outroSummary } : {}),
     duration: Number(cursor.toFixed(3)),
     totalDistanceKm: Number(cumulativeDistanceKm.toFixed(2)),

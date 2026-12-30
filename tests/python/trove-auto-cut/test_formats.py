@@ -139,24 +139,25 @@ def test_the_film_has_the_highest_resolution_of_its_shape_in_the_users_own_foota
     ((2704, 1520), (3840, 2158)), ((3840, 2160), (3840, 2160)), ((5312, 2988), (5312, 2988)),
 ])
 def test_a_new_cut_is_4k_in_its_own_shape_and_never_reduced(native, film):
-    size, resolution = formats.film_size_choice(native, {}, None, True)
+    size, resolution = formats.film_size_choice(native, {}, None)
     assert (size, resolution) == (film, "4k") and not any(side % 2 for side in size)
 
 
 def test_who_decides_the_size_of_the_film():
     choose, hd, small = formats.film_size_choice, (1920, 1080), (1280, 720)
-    assert choose(small, {}, None, True) == (small, "source")  # too small to gain anything
-    assert choose(small, {"resolution": "4k"}, None, True) == ((3840, 2160), "4k")
-    assert choose(hd, {"resolution": "source"}, None, True) == (hd, "source")
-    assert choose((2560, 1440), {}, None, False) == ((2560, 1440), "source")  # photos alone: as large as they stay sharp
+    assert choose(small, {}, None) == ((3840, 2160), "4k")
+    assert choose((960, 540), {}, None) == ((3840, 2160), "4k")
+    assert choose(small, {"resolution": "4k"}, None) == ((3840, 2160), "4k")
+    assert choose(hd, {"resolution": "source"}, None) == (hd, "source")
+    assert choose((2560, 1440), {}, None) == ((3840, 2160), "4k")  # photos alone are 4K too
     # An exact size stays, and an earlier build is not changed by building again.
-    assert choose(hd, {"size": list(hd)}, None, True) == (hd, None)
-    assert choose(hd, {"size": list(hd), "resolution": "4k"}, None, True) == ((3840, 2160), "4k")
-    assert choose(hd, {}, {"features": {}}, True) == (hd, None)
-    assert choose(hd, {}, {"features": {"resolution": "4k"}}, True) == ((3840, 2160), "4k")
-    assert choose(hd, {"resolution": "4k"}, {"features": {"resolution": "source"}}, True) == ((3840, 2160), "4k")
+    assert choose(hd, {"size": list(hd)}, None) == (hd, None)
+    assert choose(hd, {"size": list(hd), "resolution": "4k"}, None) == ((3840, 2160), "4k")
+    assert choose(hd, {}, {"features": {}}) == (hd, None)
+    assert choose(hd, {}, {"features": {"resolution": "4k"}}) == ((3840, 2160), "4k")
+    assert choose(hd, {"resolution": "4k"}, {"features": {"resolution": "source"}}) == ((3840, 2160), "4k")
     with pytest.raises(ValueError, match="4k, source"):
-        choose(hd, {"resolution": "8k"}, None, True)
+        choose(hd, {"resolution": "8k"}, None)
 
 
 def test_the_encoder_is_tried_at_the_size_of_the_film(monkeypatch):

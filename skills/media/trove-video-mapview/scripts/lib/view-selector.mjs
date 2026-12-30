@@ -1,6 +1,6 @@
 export const DEFAULT_GLOBE_THRESHOLD_KM = 800;
 
-export const VALID_MODES = new Set(['car', 'train', 'plane']);
+export const VALID_MODES = new Set(['car', 'train', 'plane', 'ship']);
 export const VALID_VIEWS = new Set(['auto', 'globe', 'terrain']);
 export const VALID_MAP_STYLES = new Set(['3d-terrain', 'classic-terrain', 'satellite', 'dark', 'dark-3d', 'cartoon']);
 export const VALID_LANDMARKS = new Set([
@@ -23,7 +23,7 @@ export function resolveLegView({
 }) {
   const normMode = String(mode || 'car').toLowerCase();
   if (!VALID_MODES.has(normMode)) {
-    throw new Error(`Unsupported transport mode "${mode}". Expected "car", "train", or "plane".`);
+    throw new Error(`Unsupported transport mode "${mode}". Expected "car", "train", "plane", or "ship".`);
   }
 
   const candidates = [cliView, legView, tripView, 'auto'];
@@ -47,6 +47,11 @@ export function resolveLegView({
   const threshold = Number.isFinite(Number(globeThresholdKm))
     ? Number(globeThresholdKm)
     : DEFAULT_GLOBE_THRESHOLD_KM;
+
+  // A voyage is read on the tilted map, however long it is.
+  if (normMode === 'ship') {
+    return 'terrain';
+  }
 
   if (normMode === 'plane' || Number(distanceKm) > threshold) {
     return 'globe';

@@ -8,10 +8,14 @@
   const CANVAS_SIZE_PX = 620;
   const CAM_DIST = 10.2;
 
+  const BUNDLED_SHIP_URL = '/_travelmap/models/oasis-class-cruise-ship.glb';
+
   const MODEL_YAW_OFFSET_DEG = {
     plane: 90,
     train: 180,
     car: 180,
+    // glTF models face +Z by convention.
+    ship: 180,
   };
 
   // On-screen vehicle size inside the 620px / camDist=10.2 canvas (plane: longest side)
@@ -19,6 +23,7 @@
     plane: 0.95 * 0.775,
     train: 1.0,
     car: 0.5,
+    ship: 0.72,
   };
 
   function clamp(v, min, max) {
@@ -1045,6 +1050,51 @@
     return plane;
   }
 
+  // A generic white cruise ship, bow towards -Z and waterline at y = 0. No shipping line's design or colours.
+  function buildCruiseShip(THREE) {
+    const paint = (color, roughness = 0.45) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.05 });
+    const white = paint(0xf8fafc);
+    const navy = paint(0x1e3a5f);
+    const glass = paint(0x1f6f9f, 0.2);
+    const gold = paint(0xf59e0b);
+    const ship = new THREE.Group();
+
+    // A deck outline: x is half the beam, -z is the bow.
+    function slab(halfBeam, bowZ, sternZ, baseY, height, material) {
+      const shape = new THREE.Shape();
+      shape.moveTo(-halfBeam, -sternZ);
+      shape.lineTo(halfBeam, -sternZ);
+      shape.lineTo(halfBeam, -bowZ - (sternZ - bowZ) * 0.28);
+      shape.quadraticCurveTo(halfBeam * 0.75, -bowZ - 0.25, 0, -bowZ);
+      shape.quadraticCurveTo(-halfBeam * 0.75, -bowZ - 0.25, -halfBeam, -bowZ - (sternZ - bowZ) * 0.28);
+      shape.closePath();
+      const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+      geometry.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.y = baseY;
+      ship.add(mesh);
+    }
+
+    function box(width, height, depth, x, y, z, material) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+      mesh.position.set(x, y, z);
+      ship.add(mesh);
+    }
+
+    slab(0.5, -3.0, 2.6, 0, 0.18, navy);
+    slab(0.52, -3.0, 2.6, 0.18, 0.34, white);
+    for (let deck = 0; deck < 5; deck += 1) {
+      const y = 0.52 + deck * 0.17;
+      slab(0.46 - deck * 0.015, -2.25 + deck * 0.14, 2.35 - deck * 0.08, y, 0.07, glass);
+      slab(0.5 - deck * 0.015, -2.3 + deck * 0.14, 2.4 - deck * 0.08, y + 0.07, 0.1, white);
+    }
+    box(0.72, 0.18, 0.42, 0, 1.46, -1.45, white);
+    box(0.26, 0.02, 1.6, 0, 1.38, 0.1, glass);
+    box(0.3, 0.46, 0.5, 0, 1.6, 1.35, white);
+    box(0.32, 0.12, 0.52, 0, 1.78, 1.35, gold);
+    return ship;
+  }
+
   // Custom GLB models keep their own textures; only tune reflections to the scene IBL.
   function calibrateMaterial(mat) {
     if (!mat) return mat;
@@ -1161,8 +1211,7 @@
         return yawWrapper;
       }
 
-      async function loadModeModel(mode, url) {
-        const gltf = await loader.loadAsync(url);
+      function prepareLoadedModel(gltf) {
         const raw = gltf.scene || gltf.scenes[0];
         raw.traverse((obj) => {
           if (obj.isMesh && obj.material) {
@@ -1170,24 +1219,39 @@
             mats.forEach((m) => calibrateMaterial(m));
           }
         });
-        return normalizeModel(mode, raw, MODEL_YAW_OFFSET_DEG[mode]);
+        return raw;
+      }
+
+      async function loadModeModel(mode, url, yawDeg) {
+        const raw = prepareLoadedModel(await loader.loadAsync(url));
+        return normalizeModel(mode, raw, yawDeg ?? MODEL_YAW_OFFSET_DEG[mode]);
       }
 
       // Procedural airliner by default; authored facing -Z, so no yaw correction.
       loadedModels.set('plane', normalizeModel('plane', buildWidebodyAirliner(THREE), 0));
 
-      // A leg's custom modelUrl replaces the procedural plane. A failed load keeps the
+      // The bundled GLB is the default ship. The lightweight procedural ship remains
+      // available when that local asset cannot be read.
+      loadedModels.set('ship', normalizeModel('ship', buildCruiseShip(THREE), 0));
+      try {
+        const bundled = prepareLoadedModel(await loader.loadAsync(BUNDLED_SHIP_URL));
+        loadedModels.set('ship', normalizeModel('ship', bundled, 0));
+      } catch (err) {
+        console.warn(`[TravelMapVehicle3D] Could not load ${BUNDLED_SHIP_URL}; using the procedural ship:`, err && err.message ? err.message : err);
+      }
+
+      // A leg's custom modelUrl replaces the procedural plane or ship. A failed load keeps the
       // procedural model instead of dropping every vehicle back to SVG.
       const customUrls = new Map();
       for (const leg of route.legs || []) {
         if (leg.modelUrl && leg.mode && leg.mode !== 'train' && leg.mode !== 'car') {
-          customUrls.set(leg.mode, leg.modelUrl);
+          customUrls.set(leg.mode, { url: leg.modelUrl, yawDeg: leg.modelYawDeg });
         }
       }
       await Promise.all(
-        Array.from(customUrls.entries()).map(async ([mode, url]) => {
+        Array.from(customUrls.entries()).map(async ([mode, { url, yawDeg }]) => {
           try {
-            loadedModels.set(mode, await loadModeModel(mode, url));
+            loadedModels.set(mode, await loadModeModel(mode, url, yawDeg));
           } catch (err) {
             console.warn(`[TravelMapVehicle3D] Could not load ${url}; using built-in ${mode}:`, err && err.message ? err.message : err);
           }

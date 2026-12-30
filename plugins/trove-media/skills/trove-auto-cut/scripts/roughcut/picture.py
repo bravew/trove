@@ -12,6 +12,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -837,22 +838,40 @@ def clip_chain(canvas: Canvas, item: dict, entry: dict, source: Path, first: int
     return [*(shrink[0] if shrink else decode.hwaccel_args()), "-ss", f"{float(seek):.6f}", "-i", str(source)], ",".join(chain)
 
 
+# A file whose picture stops a few frames before its stated length holds its last frame for them.
+MAX_HELD_FRAMES = 6
+
+
 def _raw_frames(command: list[str], samples: int, count: int, name: str, kind: type = np.uint8) -> Iterator[np.ndarray]:
+    """``count`` frames from an ffmpeg command, read again in software if the hardware decoder gives up."""
     frame_bytes = samples * np.dtype(kind).itemsize
-    with tempfile.TemporaryFile() as log:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log)
-        try:
-            for _ in range(count):
-                data = process.stdout.read(frame_bytes)
-                if len(data) < frame_bytes:
-                    process.wait()
-                    log.seek(0)
-                    tail = log.read().decode("utf-8", "replace").strip().splitlines()[-3:]
-                    raise RoughCutError(f"could not read {name}: {' | '.join(tail) or 'it ended early'}")
-                yield np.frombuffer(data, dtype=kind)
-        finally:
-            process.kill()
-            process.wait()
+    software = decode.software_command(command)
+    attempts = [command] if software == command else [command, software]
+    done, last, tail = 0, None, []
+    for attempt in attempts:
+        with tempfile.TemporaryFile() as log:
+            process = subprocess.Popen(attempt, stdout=subprocess.PIPE, stderr=log)
+            try:
+                for index in range(count):
+                    data = process.stdout.read(frame_bytes)
+                    if len(data) < frame_bytes:
+                        process.wait()
+                        log.seek(0)
+                        tail = log.read().decode("utf-8", "replace").strip().splitlines()[-3:]
+                        break
+                    if index >= done:  # frames the first attempt already gave are read past
+                        done, last = index + 1, data
+                        yield np.frombuffer(data, dtype=kind)
+            finally:
+                process.kill()
+                process.wait()
+        if done == count:
+            return
+    if last is None or count - done > MAX_HELD_FRAMES:
+        raise RoughCutError(f"could not read {name}: {' | '.join(tail) or 'it ended early'}")
+    print(f"warning: {name} ended {count - done} frame(s) early; its last frame is held", file=sys.stderr)
+    for _ in range(count - done):
+        yield np.frombuffer(last, dtype=kind)
 
 
 def _gallery_frames(canvas: Canvas, item: dict, first: int, count: int) -> Iterator[np.ndarray]:

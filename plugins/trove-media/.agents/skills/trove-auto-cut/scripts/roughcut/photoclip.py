@@ -31,7 +31,7 @@ from typing import Any, BinaryIO, Iterable, Iterator, Optional
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-from . import decode, themes
+from . import decode, ledger, themes
 from .common import (
     Job, RoughCutError, display_path, frac_str, frames_to_seconds, job_from_args, parse_fraction, parse_rate, rate_text,
     read_json, round_frames, sha256_file, write_json,
@@ -121,13 +121,20 @@ def chosen_settings(args: Any) -> dict:
     if args.image:
         if ground["kind"] != "image":
             raise RoughCutError("--image goes with --background image")
-        ground["image"] = args.image
+        ground["image"] = args.image[0]
+        if len(args.image) > 1:
+            ground["images"] = list(args.image)
     motion = {key: value for key, value in (("preset", args.motion), ("pace", args.pace)) if value}
     chosen = {
         "theme": args.theme, "scenes": list(args.scene or []), "background": ground,
         "frame": {"style": args.frame} if args.frame else {}, "motion": motion, "template": args.template,
     }
     chosen = {key: value for key, value in chosen.items() if value}
+    mix = getattr(args, "mix", None)
+    if mix:
+        chosen["mix"] = list(mix)
+        chosen["edition"] = 2
+        chosen.setdefault("theme", mix[0])
     for key in ("variant", "ground"):
         if getattr(args, key, None) is not None:
             chosen[key] = getattr(args, key) - 1
@@ -666,10 +673,12 @@ def gallery_turn(items: Iterable[dict], item: dict) -> int:
 def _gallery(canvas: Any, item: dict) -> tuple[Path, int, dict]:
     """The film of one gallery item, its spare frames at each end, and what it is drawn from.  Draws nothing."""
     features = canvas.features or {}
-    settings = themes.resolve(features.get("gallery"))
+    turn = gallery_turn(canvas.items.values(), item)
+    saved = themes.for_turn(features.get("gallery"), turn)
+    settings = themes.resolve(saved)
     _usable(settings)
     if item.get("layout") and settings.get("album"):
-        settings = themes.resolve(features.get("gallery"), {"scenes": [item["layout"]]})
+        settings = themes.resolve(saved, {"scenes": [item["layout"]]})
     ground = settings["background"]
     if ground["kind"] == "footage":  # that needs a shot picked for each clip
         ground.update(kind="blur", colors=[])
@@ -677,7 +686,6 @@ def _gallery(canvas: Any, item: dict) -> tuple[Path, int, dict]:
     template = _file(canvas.job, settings["template"], "template", False) if settings["template"] and not item.get("layout") else None
     image = _file(canvas.job, ground["image"], "background picture", False) if ground["kind"] == "image" else None
     shapes = [width / max(1, height) for width, height in (upright_size(entry) for entry, _ in photos)]
-    turn = gallery_turn(canvas.items.values(), item)
     kind = "template" if template else item.get("layout") or gallery_scene(shapes, settings["scenes"], turn)
     if settings.get("album") and not item.get("layout"):
         kind = "album-page"
@@ -764,7 +772,7 @@ def _film_format(job: Job, media_doc: dict) -> tuple[tuple[int, int], Fraction, 
 
     footage = [entry for entry in media_doc["files"] if entry.get("origin") != "derived"]
     rate, size = _default_format([({}, entry) for entry in footage], footage)
-    size, _ = film_size_choice(size, {}, None, any(entry["kind"] == "video" for entry in footage))
+    size, _ = film_size_choice(size, {}, None)
     return size, parse_rate(rate), {}
 
 
@@ -789,6 +797,9 @@ def _theme_stills(job: Job, args: Any, chosen: dict) -> dict:
 def _merged(saved: Optional[dict], chosen: dict) -> dict:
     """The saved settings with this request on top."""
     value = dict(saved) if isinstance(saved, dict) else {}
+    if "image" in (chosen.get("background") or {}) and value.get("background"):
+        # New pictures replace the whole earlier set.
+        value["background"] = {key: part for key, part in value["background"].items() if key != "images"}
     for key, part in chosen.items():
         if key == "background":
             old = value.get(key) or {}
@@ -799,6 +810,8 @@ def _merged(saved: Optional[dict], chosen: dict) -> dict:
             value[key] = part
     if "scenes" in chosen and "template" not in chosen:
         value.pop("template", None)  # asking for scenes puts the template away
+    if "scenes" in chosen or "template" in chosen:
+        value.pop("mix", None)
     return value
 
 
@@ -849,7 +862,11 @@ def theme_command(args: Any) -> dict:
         value["template"] = _keep_in_job(job, chosen["template"], "template")
     if (chosen.get("background") or {}).get("image"):
         value["background"] = {**value["background"], "image": _keep_in_job(job, chosen["background"]["image"], "background picture")}
+    if (chosen.get("background") or {}).get("images"):
+        value["background"]["images"] = [_keep_in_job(job, image, "background picture") for image in chosen["background"]["images"]]
     features["gallery"] = value
+    for credit in getattr(args, "credit", None) or []:
+        ledger.add_credit(job, "background", credit)
     timeline["requests"] = waiting.requests if waiting else timeline.get("requests", [])
     commit(job, timeline, media_doc, places)
     return {"command": "photos", "action": "theme", "ok": True, "revision": timeline["revision"], "current": themes.resolve(value),

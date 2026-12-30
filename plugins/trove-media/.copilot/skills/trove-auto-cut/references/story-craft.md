@@ -112,6 +112,7 @@ alone becomes a `chapter` over a dark, soft view of the shot beside it.
 | `ticket` | A stub and a paper card: stations, shows, museums, markets |
 | `lower-third` | A bar and two quiet lines: people, documentary, photo films |
 | `chapter` | Large and centred with a rule: a new day or part |
+| `postcard` | Holiday lettering with a sea-blue outline and coral drop shadow: cruises, beaches, resorts. It also serves a title on its own. On macOS it uses Wawa SC and SignPainter unless the film sets its own fonts |
 | `plain`, `label`, `big`, `poster` | Still words: a sentence low down, a small corner tag, a jump in time, a punchline under faces |
 
 Each label takes its colour from the footage under it, stands in the calmest

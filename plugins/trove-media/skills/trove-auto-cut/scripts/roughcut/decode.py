@@ -24,10 +24,30 @@ _PTS_RE = re.compile(r"pts_time:\s*(-?[\d.]+)")
 _VENDORS = ("videotoolbox",) if sys.platform == "darwin" else ("nvenc", "qsv", "amf", "mf")
 
 
+_GPU_CHAIN_RE = re.compile(r"scale_(?:vt|cuda)=w=(\d+):h=(\d+),hwdownload,format=\w+")
+
+
+def software_command(command: list[str]) -> list[str]:
+    """The same ffmpeg command with the pictures decoded and scaled by the processor.
+
+    Hardware decoders give up on some files that software reads cleanly, such as
+    a seek into a damaged stretch of an AVCHD recording.
+    """
+    plain: list[str] = []
+    skip = False
+    for part in command:
+        if skip or part in ("-hwaccel", "-hwaccel_output_format"):
+            skip = not skip
+            continue
+        plain.append(_GPU_CHAIN_RE.sub(r"scale=\1:\2", part))
+    return plain
+
+
 def run_ffmpeg(args: list[str], what: str) -> None:
-    completed = subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostdin", *args], capture_output=True, text=True
-    )
+    command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostdin", *args]
+    completed = subprocess.run(command, capture_output=True, text=True)
+    if completed.returncode != 0 and software_command(command) != command:
+        completed = subprocess.run(software_command(command), capture_output=True, text=True)
     if completed.returncode != 0:
         tail = (completed.stderr or "").strip().splitlines()[-3:]
         raise RoughCutError(f"{what} failed: {' | '.join(tail) or 'ffmpeg gave no reason'}")

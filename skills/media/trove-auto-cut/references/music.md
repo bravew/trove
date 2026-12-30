@@ -4,8 +4,11 @@
 
 Without a soundtrack, make music part of the interview: a song of theirs, two or
 three free tracks you propose, or camera sound only. Downloading a track needs a
-yes for that download. Record its licence page and the credit it asks for. To
-let the user choose by ear, render the same cut once per track.
+yes for that download. Show each proposed track's title, maker, licence page,
+length and a link to listen, and download only the ones they pick. Look in a
+music folder the user names before searching the web. Record each licence page
+and the credit it asks for. To let the user choose by ear, render the same cut
+once per track.
 
 When there is a soundtrack, ask this before building the storyboard:
 
@@ -74,6 +77,13 @@ crowd stay `under`, and talk that has nothing to do with the scene is `off`.
 `level` finding of more than about 8 dB at the edge of a leading stretch means
 the shot needs `--gain`: turn a loud train down, or a quiet voice up, until it is
 within about 4 dB of the song. A few dB more for a voice is fine.
+
+**Many shots that lead.** Dinners, shows and parties are often the point of a
+family film, so do not leave them silent. When many such shots become `lead`,
+camera sound recorded close to loud speakers can be 10 dB louder than the music
+around it. Measure it, then lower those shots together (often `--gain=-6`) and
+listen again. Keep ambient pool, beach and street shots `under`, so the song
+carries them.
 
 **Check the end.** A song that ends before the film leaves its last shots nearly
 silent. Move the last `--cue` so the song's own ending falls on the last shot, and

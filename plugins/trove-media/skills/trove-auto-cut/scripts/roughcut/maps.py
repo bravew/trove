@@ -51,7 +51,7 @@ from .timeline import (
 )
 
 MIN_CHANGE_KM = 1.0
-MAP_MODES = ("car", "train", "plane")
+MAP_MODES = ("car", "train", "plane", "ship")
 OTHER_MODES = ("walk", "cycle", "ferry", "bus", "boat")
 ENGINES = ("offline", "maplibre", "google")
 STYLES = ("3d-terrain", "classic-terrain", "satellite", "dark", "cartoon")
@@ -135,6 +135,7 @@ CREDIT_CARTOON = (
 CREDIT_SOUNDS = {
     "car": ("sound", '"SB-I-55-Stevenson@68MPH" by Illinois_Roadbuff, CC BY 4.0, via Wikimedia Commons', "CC BY 4.0"),
     "plane": ("sound", '"Airplane, Boeing, Flyby, Right to Left, A" by InspectorJ (www.jshaw.co.uk), CC BY 4.0, via Wikimedia Commons', "CC BY 4.0"),
+    "ship": ("sound", '"LS_34803-2_FR_ShipCruising" by kevp888, CC BY 4.0, via Freesound', "CC BY 4.0"),
     "train": ("sound", '"Northern Trains 323239" by TheFrog001, CC0', "CC0 1.0"),
 }
 CREDIT_GEONAMES = (
@@ -875,11 +876,11 @@ def _leg_timing(args: Any, style: Optional[str]) -> dict[str, float]:
     return {"intro": round(intro, 2), "outro": round(outro, 2), "leg": round(seconds - round(intro, 2) - round(outro, 2), 2)}
 
 
-def _map_resolution(timeline: dict, style: Optional[str], engine: str = "offline", asked: Optional[str] = None) -> str:
-    """4K for a larger film. The plain relief gains nothing from it, and paid Google frames wait for the user's yes."""
+def _map_resolution(timeline: dict, asked: Optional[str] = None) -> str:
+    """A map is drawn at the film's size: 4K for any film larger than Full HD, unless asked otherwise."""
     if asked:
         return asked
-    return "4k" if style and engine != "google" and max(timeline.get("size") or [0]) > 1920 else "1080p"
+    return "4k" if max(timeline.get("size") or [0]) > 1920 else "1080p"
 
 
 def _render_commands(
@@ -1058,7 +1059,7 @@ def run_map_command(args: Any) -> dict:
         if not from_id and not to_id:
             listing = {"command": "map", "action": "plan", "ok": True, "breaks": breaks,
                        "pin_clip": _pin_clip_idea(timeline, places),
-                       "next": "Choose a break and a travel mode (car, train or plane), then pass --from-place and --to-place. "
+                       "next": "Choose a break and a travel mode (car, train, plane or ship), then pass --from-place and --to-place. "
                                "For a map of pins without a route, pass --places."}
             if not getattr(args, "style", None) and not getattr(args, "engine", None):
                 listing["question"] = MAP_LOOK_QUESTION
@@ -1077,15 +1078,15 @@ def run_map_command(args: Any) -> dict:
         mode = getattr(args, "mode", None)
         if not mode:
             return {"command": "map", "action": "plan", "ok": True, "break": match, "suggested": True,
-                    "next": "Choose the travel mode: car, train or plane."}
+                    "next": "Choose the travel mode: car, train, plane or ship."}
         if mode in OTHER_MODES or mode not in MAP_MODES:
             return {
                 "command": "map", "action": "plan", "ok": True, "suggested": False, "excluded": True, "break": match,
                 "mode": mode, "pins_instead": f"map plan --places {from_id} {to_id}",
                 "message": (
-                    f"A {mode} leg is left out: the map renderer animates only car, train and plane. "
+                    f"A {mode} leg is left out: the map renderer animates only car, train, plane and ship. "
                     + ("Show both places as pins instead (pins_instead); a car would be wrong." if mode == "walk" else
-                       "Offer both places as pins (pins_instead), or ask whether to draw it as a car, train or plane.")
+                       "Offer both places as pins (pins_instead), or ask whether to draw it as a car, train, plane or ship.")
                 ),
             }
         before_scene = _scene_for_map(args, match)
@@ -1126,7 +1127,12 @@ def run_map_command(args: Any) -> dict:
         trip_file = project / "trip.json"
         # Changes made by hand stay: towns the real line passes through, the panel, and drawn rivers.
         earlier = read_json(trip_file) if trip_file.is_file() else {}
-        waypoints = ((earlier.get("legs") or [{}])[0] or {}).get("waypoints")
+        previous_leg = (earlier.get("legs") or [{}])[0] or {}
+        if mode == "ship":
+            for key in ("modelUrl", "modelYawDeg", "camera", "tilt"):
+                if key in previous_leg:
+                    trip["legs"][0][key] = previous_leg[key]
+        waypoints = previous_leg.get("waypoints")
         if isinstance(waypoints, list) and waypoints:
             trip["legs"][0]["waypoints"] = waypoints
             _check_trip_privacy(trip, pins)
@@ -1188,11 +1194,8 @@ def _write_plan(
         plan["style"] = style
     write_json(project / "plan.json", plan)
     asked = getattr(args, "resolution", None)
-    if engine == "google" and not asked and max(timeline.get("size") or [0]) > 1920:
-        warnings.append("this map is drawn at 1080p and the film is larger. Google's map data is a paid service, so ask the user "
-                        "before drawing it in 4K with --resolution 4k")
     commands = _render_commands(
-        sibling_skill_dir("trove-video-mapview"), project, engine, style, _map_resolution(timeline, style, engine, asked),
+        sibling_skill_dir("trove-video-mapview"), project, engine, style, _map_resolution(timeline, asked),
     )
     rows = _credit_rows_for(engine, style, [plan["mode"]], False, [], places=places, job=job)
     with_logo = {stop["id"] for stop in trip["stops"] if stop.get("logo")}
@@ -1335,7 +1338,7 @@ def _place_map(job: Job, args: Any, timeline: dict, media_doc: dict, places: dic
     if plan and (plan.get("from"), plan.get("to"), plan.get("mode")) != (from_id, to_id, mode):
         raise RoughCutError("the clip's plan.json is for another leg; pass the matching --from-place, --to-place and --mode")
     if mode not in MAP_MODES:
-        raise RoughCutError(f"map place only accepts car, train or plane, not {mode!r}")
+        raise RoughCutError(f"map place only accepts car, train, plane or ship, not {mode!r}")
     pins = places.get("places", [])
     by_id = {p["id"]: p for p in pins}
     from_pin, to_pin = by_id.get(from_id), by_id.get(to_id)
