@@ -127,7 +127,7 @@ script for bilingual labels.
   routing is unavailable.
 - **Cruises:** use `"mode": "ship"` and give each leg `waypoints` that keep the course in
   open water. The ship sails exactly those points with corners rounded, at 12–20 seconds a
-  leg, while one camera tilted 45° holds the whole voyage. A ship model is built in; see
+  leg, while one camera tilted 45° holds the whole voyage. A bundled original Oasis-class-inspired ship GLB is the default, with a procedural fallback; see
   `references/transport-modes.md` to use the user's own.
 - **Camera tilt:** terrain maps look down at 45° from vertical. `"tilt"` on the trip or a
   leg changes it, and `"camera": "voyage"` holds the whole route still for any mode.

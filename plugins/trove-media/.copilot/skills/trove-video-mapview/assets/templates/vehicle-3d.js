@@ -8,6 +8,8 @@
   const CANVAS_SIZE_PX = 620;
   const CAM_DIST = 10.2;
 
+  const BUNDLED_SHIP_URL = '/_travelmap/models/oasis-class-cruise-ship.glb';
+
   const MODEL_YAW_OFFSET_DEG = {
     plane: 90,
     train: 180,
@@ -1209,8 +1211,7 @@
         return yawWrapper;
       }
 
-      async function loadModeModel(mode, url, yawDeg) {
-        const gltf = await loader.loadAsync(url);
+      function prepareLoadedModel(gltf) {
         const raw = gltf.scene || gltf.scenes[0];
         raw.traverse((obj) => {
           if (obj.isMesh && obj.material) {
@@ -1218,13 +1219,26 @@
             mats.forEach((m) => calibrateMaterial(m));
           }
         });
+        return raw;
+      }
+
+      async function loadModeModel(mode, url, yawDeg) {
+        const raw = prepareLoadedModel(await loader.loadAsync(url));
         return normalizeModel(mode, raw, yawDeg ?? MODEL_YAW_OFFSET_DEG[mode]);
       }
 
       // Procedural airliner by default; authored facing -Z, so no yaw correction.
       loadedModels.set('plane', normalizeModel('plane', buildWidebodyAirliner(THREE), 0));
 
+      // The bundled GLB is the default ship. The lightweight procedural ship remains
+      // available when that local asset cannot be read.
       loadedModels.set('ship', normalizeModel('ship', buildCruiseShip(THREE), 0));
+      try {
+        const bundled = prepareLoadedModel(await loader.loadAsync(BUNDLED_SHIP_URL));
+        loadedModels.set('ship', normalizeModel('ship', bundled, 0));
+      } catch (err) {
+        console.warn(`[TravelMapVehicle3D] Could not load ${BUNDLED_SHIP_URL}; using the procedural ship:`, err && err.message ? err.message : err);
+      }
 
       // A leg's custom modelUrl replaces the procedural plane or ship. A failed load keeps the
       // procedural model instead of dropping every vehicle back to SVG.

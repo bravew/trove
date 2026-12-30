@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { startProjectServer } from "../skills/media/trove-video-mapview/scripts/lib/server.mjs";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -78,6 +79,30 @@ describe("a cruise", () => {
     expect(motion[mid].time - motion[mid - 1].time).toBeGreaterThan(2 * (motion[20].time - motion[19].time));
     expect(motion[mid].heading).toBeCloseTo(45, -1);
     expect(sample(0)).toBeCloseTo(route.legs[0].motion[0].heading);
+  });
+
+  test("bundles and serves an original detailed cruise ship GLB", async () => {
+    const path = join(SKILL, "assets/models/oasis-class-cruise-ship.glb");
+    const bytes = readFileSync(path);
+    expect(bytes.subarray(0, 4).toString()).toBe("glTF");
+    expect(bytes.readUInt32LE(4)).toBe(2);
+    expect(bytes.readUInt32LE(8)).toBe(bytes.length);
+    const document = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString());
+    expect(document.meshes.length).toBeGreaterThan(100);
+    expect(document.materials.length).toBeGreaterThanOrEqual(10);
+    expect(document.images).toBeUndefined();
+    expect(JSON.stringify(document)).not.toMatch(/Royal Caribbean|Oasis of the Seas/i);
+    expect(document.nodes.some((node: any) => node.extras?.license?.includes("MIT"))).toBe(true);
+
+    const started = await startProjectServer(dir, {});
+    try {
+      const response = await fetch(new URL("/_travelmap/models/oasis-class-cruise-ship.glb", started.baseUrl));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("model/gltf-binary");
+      expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true);
+    } finally {
+      await started.close();
+    }
   });
 
   test("frames a voyage across the date line", () => {
