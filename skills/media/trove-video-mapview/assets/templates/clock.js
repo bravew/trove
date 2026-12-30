@@ -177,11 +177,17 @@
     };
   }
 
+  function sampleMotionHeading(motion, u) {
+    const index = clamp(u, 0, 1) * (motion.length - 1);
+    const a = motion[Math.floor(index)];
+    const b = motion[Math.ceil(index)];
+    return interpolateAngleDeg(a.heading, b.heading, index % 1);
+  }
+
   function sampleLegPoint(leg, u) {
     const clampedU = clamp(u, 0, 1);
     const rawPt = sampleRawPoint(leg, clampedU);
     let pt = rawPt;
-
     const isGround = leg.mode === 'car' || leg.mode === 'train';
     if (isGround) {
       const smoothPos = sampleGaussianPathPoint(
@@ -199,13 +205,18 @@
       };
     }
 
-    const offsets = isGround
+    if (leg.motion) {
+      return { ...pt, heading: sampleMotionHeading(leg.motion, clampedU), camLat: pt.lat, camLng: pt.lng, altitudeNorm: 0 };
+    }
+
+    const turnsGently = isGround || leg.mode === 'ship';
+    const offsets = turnsGently
       ? [-0.064, -0.048, -0.032, -0.016, 0, 0.016, 0.032, 0.048, 0.064]
       : [-0.028, -0.014, 0, 0.014, 0.028];
-    const weights = isGround
+    const weights = turnsGently
       ? [0.04, 0.08, 0.12, 0.16, 0.20, 0.16, 0.12, 0.08, 0.04]
       : [0.1, 0.22, 0.36, 0.22, 0.1];
-    const tangentStep = isGround ? 0.016 : 0.01;
+    const tangentStep = turnsGently ? 0.016 : 0.01;
     let sumSin = 0;
     let sumCos = 0;
     for (let i = 0; i < offsets.length; i += 1) {
@@ -248,6 +259,16 @@
     const clampedU = clamp(u, 0, 1);
     const pt = sampleLegPoint(leg, clampedU);
     if (leg.chase && leg.view !== 'globe') return chaseCameraForLeg(leg, clampedU, pt);
+    if (leg.voyage && leg.view !== 'globe') {
+      const { center, rangeM, tilt } = leg.voyage;
+      return {
+        center: { ...center, altitude: 0 },
+        range: rangeM,
+        tilt,
+        heading: 0,
+        vehicle: { ...pt, pitch: 0 },
+      };
+    }
     const bell = Math.sin(Math.PI * clampedU);
 
     if (leg.view === 'globe') {
@@ -271,7 +292,7 @@
     const endR = leg.cameraHints ? leg.cameraHints.endpointRangeM : 110000;
     const range = Math.exp(lerp(Math.log(endR), Math.log(Math.max(endR, chase)), Math.pow(bell, 0.85)));
     const camCenter = sampleOverviewCameraCenter(leg, clampedU, pt, Math.max(endR, chase));
-    const tilt = lerp(42, 34, bell);
+    const tilt = leg.tiltDeg ?? 45;
     const vehicle = { ...pt, pitch: 0 };
     return {
       center: { lat: camCenter.lat, lng: camCenter.lng, altitude: 0 },
@@ -586,7 +607,9 @@
         route.viewPreference === 'globe' ||
         route.viewPreference === 'terrain'
           ? route.viewPreference
-          : route.totalDistanceKm > (route.globeThresholdKm || 800) ||
+          : legs.every((l) => l.voyage)
+            ? 'terrain'
+            : route.totalDistanceKm > (route.globeThresholdKm || 800) ||
             legs.some((l) => l.view === 'globe')
             ? 'globe'
             : leg.view;
@@ -673,7 +696,7 @@
         const turnDur = Math.max(0.001, dur - stopDur);
         const inStop = elapsed < stopDur;
         const turnRaw = inStop ? 0 : clamp((elapsed - stopDur) / turnDur, 0, 1);
-        const turnU = easeInOutCubic(turnRaw);
+        const turnU = fromLeg.motion ? turnRaw * turnRaw * (3 - 2 * turnRaw) : easeInOutCubic(turnRaw);
         const nextStopFade = inStop ? 0 : clamp(turnRaw / 0.70, 0, 1);
         const vis = buildStopVisibility(legs, seg.fromLegIndex, toLeg.toId, nextStopFade);
         const heading = interpolateAngleDeg(cA.vehicle.heading || 0, cB.vehicle.heading || 0, turnU);
@@ -810,7 +833,19 @@
     const segElapsed = Math.max(0, t - seg.start);
     const remainingSec = Math.max(0, seg.end - t);
     const rawU = clamp(segElapsed / Math.max(0.001, seg.duration), 0, 1);
-    const u = smoothTravelEase(rawU);
+    const travel = smoothTravelEase(rawU);
+    // Turn time is spent slowing and turning, so distance advances more slowly there.
+    let u = travel;
+    if (leg.motion) {
+      let lo = 0;
+      let hi = leg.motion.length - 1;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (leg.motion[mid].time <= travel) lo = mid;
+        else hi = mid;
+      }
+      u = (lo + (travel - leg.motion[lo].time) / (leg.motion[hi].time - leg.motion[lo].time)) / (leg.motion.length - 1);
+    }
     const cam = cameraForLeg(leg, u);
     const traveledKm = leg.startCumulativeKm + cam.vehicle.distanceKm;
     const completedLegIndices = [];
@@ -849,7 +884,7 @@
 
     const vehicleOpacity = Number((enterOpacity * exitOpacity).toFixed(4));
     const vehicleScale = Number((enterScale * exitScale).toFixed(4));
-    const vehicleLiftOffset = leg.mode === 'plane' ? 0 : Number((enterLift + exitLift).toFixed(4));
+    const vehicleLiftOffset = leg.mode === 'plane' || leg.motion ? 0 : Number((enterLift + exitLift).toFixed(4));
     const vis = buildStopVisibility(legs, seg.legIndex);
 
     return {

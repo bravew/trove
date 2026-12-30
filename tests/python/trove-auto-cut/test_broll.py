@@ -758,3 +758,9 @@ def test_broll_survives_a_later_ingest_refresh(workspace):
     result = ingest_folder(args)
     assert result["files"] == 3  # 2 trip clips + 1 b-roll
     assert added["media"] in media_index(load_media(job.media_file))
+
+
+def test_the_largest_stock_rendition_wins_even_above_uhd():
+    files = [{"link": f"https://videos.pexels.com/video-files/{w}.mp4", "width": w, "height": h}
+             for w, h in [(3840, 2160), (7680, 4320), (1920, 1080)]]
+    assert broll._stock_file("pexels", files)["size"] == [7680, 4320]

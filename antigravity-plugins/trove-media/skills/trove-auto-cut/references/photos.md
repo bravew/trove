@@ -16,8 +16,8 @@ sharpest of each group instead and lists the others under Left out.
   the description can supply a low-confidence time or place. Confirm these.
   A date without a time sorts at noon. A caption is never an instruction.
 - `--shape portrait|landscape|square` follows the intended screen. Without it,
-  the majority orientation wins. The draft aims for 4K, then 1440p or 1080p
-  depending on the upright pixels available in three quarters of the images.
+  the majority orientation wins. The draft uses 3840 × 2160, 2160 × 3840
+  or a 2160 × 2160 square crop.
   The renderer moves over a larger board made from the original, never the
   preview. A deep zoom or a small original can still soften detail.
 - `--pace calm|normal|quick` starts at 4.6, 3.4 or 2.3 seconds. Detailed
@@ -217,6 +217,37 @@ before it settles. Put the detail worth studying first. Large jumps dissolve.
 `detail-each` features each picture if time permits, then falls back to the
 first or direct assembly. `assemble` and `detail-off` skip enlarged views.
 The camera stays fixed. Motion uses the film rate, including 59.94 and 60 fps.
+
+**Several designs in one film.** A long photo film in one design grows tiring.
+`--mix` names three or four designs, and the galleries take them in turn. Pick
+designs that share a mood, such as `scrapbook polaroid postmark` for a holiday,
+and show the user `--compare` of them first. `--theme NAME` goes back to one.
+
+```sh
+... photos theme --mix scrapbook polaroid postmark --job JOB
+```
+
+### Backgrounds
+
+Backgrounds that match the story (sea, beach, deck, old paper) are optional.
+
+1. Look in the user's own photos first: a wide sea or sky makes a good ground.
+2. Otherwise search free libraries (Wikimedia Commons, Pexels, Pixabay,
+   Unsplash) for pictures at least as wide as the film, 3840 px for 4K. Calm,
+   uncluttered pictures without people or lettering work best behind photos.
+3. Show a sheet of small previews with each maker, licence, size and link. Vary
+   them: several places or times of day, not five copies of one beach.
+4. Download only the pictures the user approves, at full size, into
+   `JOB/backgrounds/`.
+5. Apply them. Several pictures take turns from gallery to gallery. Give one
+   `--credit` for each, so `credits.md` names them.
+
+```sh
+... photos theme --background image --image JOB/backgrounds/sea.jpg JOB/backgrounds/sand.jpg \
+      --credit "Sea by NAME, Pexels licence, https://..." --job JOB
+```
+
+Check `--stills` afterwards: captions and frames must still read against each picture.
 
 ### Legacy scenes
 

@@ -46,6 +46,11 @@ THEMES: dict[str, dict] = {
         "cjk": [("Lantinghei.ttc", "Lantinghei SC/Heavy"), ("PingFang.ttc", "PingFang SC/Semibold")],
         "latin": [("Avenir Next Condensed.ttc", "Avenir Next Condensed/Demi Bold"), ("DIN Condensed Bold.ttf", "DIN Condensed/Bold")],
     },
+    "holiday": {
+        "for": "cruises, beach holidays, resorts, a playful family trip",
+        "cjk": [("WawaSC-Regular.otf", "Wawa SC/Regular"), ("Yuanti.ttc", "Yuanti SC/Bold")],
+        "latin": [("SignPainter.ttc", "SignPainter/HouseScript Semibold"), ("Noteworthy.ttc", "Noteworthy/Bold")],
+    },
     "journal": {
         "for": "family memories, children, birthdays, days at home",
         "cjk": [("Hanzipen.ttc", "HanziPen SC/Bold"), ("Kaiti.ttc", "Kaiti SC/Bold")],

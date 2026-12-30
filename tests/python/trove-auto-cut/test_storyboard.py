@@ -608,10 +608,10 @@ def test_maps_and_photo_clips_drawn_for_another_size_are_named(job):
     media = json.loads(job.media_file.read_text())
     entries = {entry["id"]: entry for entry in media["files"]}
     entries["m001"].update(origin="map", map={"style": "dark"})
-    entries["m002"].update(origin="map", map={"style": None})  # the plain relief is always 1080p
+    entries["m002"].update(origin="map", map={"style": None})  # every kind of map is drawn at the size of the film
     entries["m003"].update(photo_clip={"look": "stack"})
     notes = storyboard.redraw_notes(timeline(job), media)
-    assert len(notes) == 2 and notes[0].startswith("s001: this map") and notes[1].startswith("s003: this photo clip")
+    assert len(notes) == 2 and notes[0].startswith("s001, s002: this map") and notes[1].startswith("s003: this photo clip")
     small = {**timeline(job), "size": [1920, 1080]}
     assert storyboard.redraw_notes(small, media) == []
 

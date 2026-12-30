@@ -204,11 +204,15 @@ without it. A map shorter than 3 seconds cannot be read and is refused.
 
 Travel modes:
 
-- The renderer animates only **car**, **train** and **plane**.
+- The renderer animates **car**, **train**, **plane** and **ship**.
+- For cruises use `--mode ship`. Confirm ports in order, add offshore `waypoints`
+  to the leg in `trip.json` and preview each turn against the coast before export.
+  The renderer fits the course at 45° and slows the ship during turns. A later
+  plan keeps the waypoints, `camera`, `tilt`, `modelUrl` and `modelYawDeg`.
 - A walking, cycling, ferry, bus or boat leg is left out with
   `excluded: true`, and `pins_instead` holds the command that shows both places
   as pins. Use it for a walk. For the others, offer it, or ask whether to draw
-  the leg as a car, train or plane. Never pass a missing mode: the renderer
+  the leg as a car, train, plane or ship. Never pass a missing mode: the renderer
   treats a missing mode as a car.
 - For a flight, put the airport in the stop's `airport` field with
   `pins set pXXX --airport LAT,LNG`. The flight starts and ends at those
@@ -246,8 +250,7 @@ could not confirm that they do, so the user should check the
 publishing. `map plan` and `map place` repeat the warning.
 
 The key stays in the system keychain; see the `trove-video-mapview` skill. The
-map is drawn at 1080p even for a 4K film, because its data is a paid service. Ask
-before adding `--resolution 4k`. Keep Google's logo visible.
+map follows the film resolution. Offer `--resolution 1080p` for a lighter render. Keep Google's logo visible.
 
 ## The cartoon map
 
@@ -290,8 +293,8 @@ and prints the renderer commands to run in order. A map of pins goes to
 ```sh
 npm ci --prefix <trove-video-mapview>/scripts    # once per install
 node <trove-video-mapview>/scripts/route.mjs --trip .../trip.json --out ... --offline   # or --engine maplibre
-node <trove-video-mapview>/scripts/render.mjs --dir ... --engine offline --res 1080p --out .../map.mp4
-node <trove-video-mapview>/scripts/qa.mjs --dir ... --video .../map.mp4 --engine offline --res 1080p --out .../qa
+node <trove-video-mapview>/scripts/render.mjs --dir ... --engine offline --res 4k --out .../map.mp4
+node <trove-video-mapview>/scripts/qa.mjs --dir ... --video .../map.mp4 --engine offline --res 4k --out .../qa
 ```
 
 Open `qa/contact-sheet.png` before placing the clip. `map place` checks that

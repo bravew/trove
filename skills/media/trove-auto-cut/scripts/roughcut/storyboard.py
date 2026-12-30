@@ -1163,7 +1163,7 @@ def from_draft(draft: dict, media_doc: dict, places: Optional[dict], previous: O
     native, resolution = tuple(draft.get("size") or size), None
     size = native
     try:
-        size, resolution = film_size_choice(native, draft, previous, moving)
+        size, resolution = film_size_choice(native, draft, previous)
     except ValueError as exc:
         problems.append(f"resolution: {exc}")
     timeline = empty_timeline(draft.get("rate", rate), list(size), title=draft.get("title"))
@@ -1547,7 +1547,7 @@ def redraw_notes(timeline: dict, media_doc: dict) -> list[str]:
     for _, item, _ in _rows(timeline):
         entry = entries.get(item.get("media") or "") or {}
         drawn = tuple(entry.get("size") or film)
-        if entry.get("origin") == "map" and (entry.get("map") or {}).get("style") and max(film) > 1920 >= max(drawn):
+        if entry.get("origin") == "map" and max(film) > 1920 >= max(drawn):
             maps.append(item["id"])
         elif entry.get("photo_clip") and drawn != film:
             clips.append(item["id"])

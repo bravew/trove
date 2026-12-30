@@ -14,7 +14,6 @@ import numpy as np
 
 from .common import Job, RoughCutError, read_json, write_json
 from .photos import _look, _order, _shape, _sheet, capture_time, group_bursts, likeness, seconds_between
-from .picture import MOVE_ZOOM, fills_frame
 from .timeline import load_media
 
 DRAFT = "film-draft.json"
@@ -29,30 +28,14 @@ LOOKS = {
     "display": (("slide-left", "zoom", "wipe-left", "slide-up", "blur", "wipe-right"), ("light", "zoom"), 0.8),
 }
 MOVES = ("push-in", "pan-right", "push-out", "pan-left")
-SIZES = {  # long side first
-    "4k": (3840, 2160), "1440p": (2560, 1440), "1080p": (1920, 1080),
-}
 
 
 def film_size(sizes: list[tuple[int, int]], shape: Optional[str] = None) -> tuple[list[int], str]:
-    """Keep the native frame where possible, allowing up to 6% enlargement at maximum zoom."""
-    if not sizes:
-        return [1920, 1080], "landscape"
+    """Use a UHD canvas in the chosen or majority orientation."""
     if shape is None:
         shape = "portrait" if sum(1 if h > w else -1 for w, h in sizes) > 0 else "landscape"
-
-    def enough(frame: tuple[int, int]) -> bool:
-        good = 0
-        for photo in sizes:
-            fit = max if fills_frame(photo, frame) else min
-            good += fit(frame[0] / photo[0], frame[1] / photo[1]) * MOVE_ZOOM <= 1.06
-        return good * 4 >= len(sizes) * 3
-
-    for long_side, short in SIZES.values():
-        frame = {"landscape": (long_side, short), "portrait": (short, long_side), "square": (short, short)}[shape]
-        if enough(frame):
-            return list(frame), shape
-    return list(frame), shape
+    frames = {"landscape": [3840, 2160], "portrait": [2160, 3840], "square": [2160, 2160]}
+    return frames[shape], shape
 
 
 def _day_part(hour: int) -> str:

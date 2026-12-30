@@ -364,7 +364,7 @@ def test_unsupported_travel_modes_are_left_out_until_a_substitute_is_chosen(tmp_
     for mode in ("walk", "cycle", "ferry"):
         result = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", mode)
         assert result["excluded"] is True and result["suggested"] is False
-        assert "only car, train and plane" in result["message"] and mode in result["message"]
+        assert "only car, train, plane and ship" in result["message"] and mode in result["message"]
         assert not (job.maps_dir / f"p001-p002-{mode}").exists()
         assert result["pins_instead"] == "map plan --places p001 p002"  # a walk is two pins, never a car
     no_mode = run(job, "map", "plan", "--from-place", "p001", "--to-place", "p002")
@@ -987,15 +987,12 @@ def test_the_cartoon_map_is_drawn_here_at_the_wanted_length(tmp_path):
         run(job, *leg, "--engine", "google", "--online-approved")
     with pytest.raises(RoughCutError, match="--seconds"):
         run(job, *leg, "--seconds", "1")
-    assert maps._map_resolution({"size": [3840, 2160]}, "cartoon") == "4k"
-    assert maps._map_resolution({"size": [3840, 2160]}, "3d-terrain") == "4k"
-    assert maps._map_resolution({"size": [1920, 1080]}, "3d-terrain") == "1080p"
-    assert maps._map_resolution({"size": [3840, 2160]}, None) == "1080p"
-    assert maps._map_resolution({"size": [3840, 2160]}, None, "google") == maps._map_resolution({"size": [3840, 2160]}, "dark", "google") == "1080p"
-    assert maps._map_resolution({"size": [3840, 2160]}, None, "google", "4k") == "4k"
+    assert maps._map_resolution({"size": [3840, 2160]}) == "4k"
+    assert maps._map_resolution({"size": [1920, 1080]}) == "1080p"
+    assert maps._map_resolution({"size": [3840, 2160]}, "1080p") == "1080p"
 
 
-def test_a_4k_google_map_waits_for_a_yes(tmp_path):
+def test_a_google_map_takes_the_size_of_a_4k_film(tmp_path):
     job = unit_job(tmp_path)
     run(job, "pins", "on")
     timeline = read_json(job.timeline_file)
@@ -1003,10 +1000,9 @@ def test_a_4k_google_map_waits_for_a_yes(tmp_path):
     write_json(job.timeline_file, timeline)
     leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "train", "--engine", "google", "--online-approved")
     plan = run(job, *leg)
-    assert "--resolution 4k" in " ".join(plan["warnings"]) and plan["argv"][1][plan["argv"][1].index("--res") + 1] == "1080p"
-    plan = run(job, *leg, "--resolution", "4k")
-    assert not any("--resolution" in line for line in plan["warnings"])
     assert all(argv[argv.index("--res") + 1] == "4k" for argv in plan["argv"][1:])
+    plan = run(job, *leg, "--resolution", "1080p")
+    assert all(argv[argv.index("--res") + 1] == "1080p" for argv in plan["argv"][1:])
 
 
 def test_the_landmark_list_is_the_one_the_map_renderer_draws():
@@ -1074,3 +1070,15 @@ def test_the_rough_offline_map_is_not_sold_for_places_close_together(tmp_path):
         assert maps.COARSE_WARNING not in run(job, *near, *better)["warnings"]
     run(job, "pins", "set", "p002", "--lat", "48.1", "--lng", "11.5", "--visibility", "exact")
     assert maps.COARSE_WARNING not in run(job, *near)["warnings"]
+
+
+def test_ship_plan_preserves_the_confirmed_course_and_model(tmp_path):
+    job = unit_job(tmp_path)
+    run(job, "pins", "on")
+    leg = ("map", "plan", "--from-place", "p001", "--to-place", "p002", "--mode", "ship")
+    path = job.directory / run(job, *leg)["trip"]
+    trip = read_json(path)
+    trip["legs"][0].update(waypoints=[{"lat": 38.8, "lng": -9.2}], modelUrl="/ship.glb", modelYawDeg=90, tilt=45)
+    write_json(path, trip)
+    run(job, *leg)
+    assert read_json(path)["legs"] == trip["legs"]

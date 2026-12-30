@@ -22,6 +22,7 @@ import numpy as np
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 from . import labels, photoclip
+from . import title_themes
 from .common import Job, RoughCutError, job_from_args, parse_rate, sha256_file
 from .fonts import font_for, has_cjk, title_font_stamp
 from .picture import SDR, TITLE_BREAK, WORKERS, Space, _draw_text, _fit, _length, frame_values, rgb_to_yuv, title_font
@@ -31,10 +32,17 @@ CARD_RENDERER = 1  # the same for the ground of a card
 PAGE = Path(__file__).resolve().parents[2] / "assets" / "labels" / "label.html"
 FOLDER = Path("cache") / "labels"
 ENTER_S, LEAVE_S = Fraction(7, 10), Fraction(7, 20)
-SCALE = {"ribbon": 0.074, "stamp": 0.068, "ticket": 0.066, "lower-third": 0.07, "chapter": 0.076}  # letters, of the short side
+SCALE = {"ribbon": 0.074, "stamp": 0.068, "ticket": 0.066, "lower-third": 0.07, "chapter": 0.076, "postcard": 0.082}  # letters, of the short side
 CARD_SCALE = 1.25
 _drawing: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
+
+
+def fonts_for(item: dict, fonts: Optional[dict]) -> Optional[dict]:
+    """The film's title font; postcard lettering brings holiday faces when the film chose none."""
+    if fonts or item.get("style") != "postcard":
+        return fonts
+    return title_themes.fonts_of("holiday")[0]
 
 
 def spans(frames: int, rate: Fraction) -> tuple[int, int]:
@@ -75,11 +83,12 @@ def _folder(job: Job, item: dict, size: tuple[int, int], design: tuple[int, int]
 
 def label_name(canvas: Any, item: dict) -> str:
     """Names everything that decides how a label is drawn."""
-    return _folder(canvas.job, item, canvas.size, canvas.design or canvas.size, canvas.rate, canvas.title_font)[0].name
+    return _folder(canvas.job, item, canvas.size, canvas.design or canvas.size, canvas.rate, fonts_for(item, canvas.title_font))[0].name
 
 
 def pictures(job: Job, item: dict, size: tuple[int, int], design: tuple[int, int], rate: Fraction, fonts: Optional[dict]) -> list[Path]:
     """The label's transparent pictures at this size, drawn once.  See ``picture_number`` for their order."""
+    fonts = fonts_for(item, fonts)
     out, scene = _folder(job, item, tuple(size), tuple(design), rate, fonts)
     names = [out / f"{number:03d}.png" for number in range(scene["pictures"])]
     with _guard:
@@ -177,12 +186,13 @@ def draw_simple(scene: dict, size: tuple[int, int], fonts: Optional[dict] = None
     ink = {"ribbon": colour.get("ink"), "stamp": colour.get("fill"), "ticket": colour.get("ink2")}.get(style, colour.get("ink"))
     rows = []
     for number, line in enumerate(scene["lines"]):
-        points = round(side * scene["scale"] * (0.56 if number else 1.5 if style == "chapter" else 1))
+        points = round(side * scene["scale"] * (0.56 if number else 1.5 if style in ("chapter", "postcard") else 1))
         lines, font, outline, points = _fit(probe, line["text"], points, (room, round(height * (0.4 if scene["card"] else 0.2))), not number, fonts)
-        rows += [(text, font, outline, round(points * 1.25)) for text in lines]
+        line_ink = colour["ink2"] if number and style == "postcard" else ink
+        rows += [(text, font, outline, line_ink, round(points * 1.25)) for text in lines]
     wide = round(max(_length(probe, text, font) for text, font, *_ in rows)) + 2 * pad
-    tall = sum(step for *_, step in rows) + round(1.4 * pad)
-    bar = 0 if style in ("chapter", "stamp") else max(3, round(side * 0.012))
+    tall = sum(row[-1] for row in rows) + round(1.4 * pad)
+    bar = 0 if style in ("chapter", "stamp", "postcard") else max(3, round(side * 0.012))
     left = edge_x if column == "left" else width - edge_x - wide - bar if column == "right" else (width - wide - bar) // 2
     floor = round(height * 0.2) if scene["raised"] and row == "bottom" else edge_y
     top = edge_y if row == "top" else height - floor - tall if row == "bottom" else (height - tall) // 2
@@ -199,19 +209,27 @@ def draw_simple(scene: dict, size: tuple[int, int], fonts: Optional[dict] = None
         draw.rectangle((left, top, left + bar, top + tall), fill=colour["ink"] if style == "ribbon" else colour["fill"])
     y = top + round(0.7 * pad)
     places = []
-    for text, font, outline, step in rows:
+    for text, font, outline, line_ink, step in rows:
         space = wide - 2 * pad - _length(probe, text, font)
-        places.append((left + bar + pad + (space / 2 if column == "middle" or style == "stamp" else 0), y, text, font, outline))
+        places.append((left + bar + pad + (space / 2 if column == "middle" or style == "stamp" else 0), y, text, font, outline, line_ink))
         y += step
+    if style == "postcard":
+        rim = max(2, round(side * scene["scale"] * 0.07))
+        drop = max(2, round(side * scene["scale"] * 0.07))
+        for x, y_at, text, font, outline, line_ink in places:
+            _draw_text(draw, (x, y_at + drop), text, font, fill=colour["lift"], stroke_width=outline + rim, stroke_fill=colour["lift"])
+            _draw_text(draw, (x, y_at), text, font, fill=colour["rim"], stroke_width=outline + rim, stroke_fill=colour["rim"])
+            _draw_text(draw, (x, y_at), text, font, fill=line_ink, stroke_width=outline, stroke_fill=line_ink)
+        return art
     if not ground and not scene["plate"] and not scene["card"]:
         dark = (0, 0, 0, 190) if scene["light"] else (255, 255, 255, 190)
         soft = Image.new("RGBA", size, (*dark[:3], 0))  # the same colour where it is clear, or the glow turns grey
-        for x, y_at, text, font, outline in places:
+        for x, y_at, text, font, outline, _ in places:
             _draw_text(ImageDraw.Draw(soft), (x, y_at), text, font, fill=dark, stroke_width=outline + 2, stroke_fill=dark)
         art = Image.alpha_composite(soft.filter(ImageFilter.GaussianBlur(max(1, side / 200))), art)
         draw = ImageDraw.Draw(art)
-    for x, y_at, text, font, outline in places:
-        _draw_text(draw, (x, y_at), text, font, fill=(*ImageColor.getrgb(ink), 255), stroke_width=outline, stroke_fill=(*ImageColor.getrgb(ink), 255))
+    for x, y_at, text, font, outline, line_ink in places:
+        _draw_text(draw, (x, y_at), text, font, fill=(*ImageColor.getrgb(line_ink), 255), stroke_width=outline, stroke_fill=(*ImageColor.getrgb(line_ink), 255))
     return art
 
 

@@ -19,20 +19,21 @@ from PIL import Image
 
 from .common import Job, RoughCutError, parse_fraction, parse_rate, frames_to_seconds
 
-STYLES = ("ribbon", "stamp", "ticket", "lower-third", "chapter")
+STYLES = ("ribbon", "stamp", "ticket", "lower-third", "chapter", "postcard")
 CLASSIC = ("plain", "big", "label", "poster")  # drawn by picture.py, as they always were
 MOTIONS = ("slide", "rise", "wipe", "pop", "fade")
 POSITIONS = ("top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right")
 KEYS = ("style", "motion", "position", "accent")
 DEFAULT = {"style": "ribbon"}  # what a new project starts with
 CARD = "chapter"  # a title on its own, when it follows the film
-USUAL_MOTION = {"ribbon": "slide", "stamp": "pop", "ticket": "slide", "lower-third": "rise", "chapter": "rise"}
+USUAL_MOTION = {"ribbon": "slide", "stamp": "pop", "ticket": "slide", "lower-third": "rise", "chapter": "rise", "postcard": "pop"}
 ACCENT = "#ffc43d"
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 MARGIN = 0.05  # nothing to read comes closer to an edge than this share of the picture
 CONTRAST = 4.5  # WCAG for small text; large text needs 3
 LIGHT, DARK, PAPER = "#fafafa", "#101216", "#f6efe0"
 PLATE = "rgba(12, 14, 18, 0.66)"
+SEA_BLUE, CORAL = "#0b4f75", "#ff6f61"  # the outline and the drop shadow of postcard lettering
 # Where a style looks for a calm area, best first, and the share of the picture it takes there.
 PLACES = {
     "ribbon": (("bottom-left", "top-left", "bottom-right", "top-right"), (0.5, 0.22)),
@@ -40,6 +41,7 @@ PLACES = {
     "stamp": (("top-right", "bottom-right", "top-left", "bottom-left"), (0.38, 0.28)),
     "lower-third": (("bottom-left", "bottom-right"), (0.5, 0.24)),
     "chapter": (("center",), (0.7, 0.4)),
+    "postcard": (("bottom", "top", "bottom-left", "bottom-right"), (0.7, 0.3)),
 }
 
 
@@ -127,7 +129,8 @@ def style_of(item: dict, features: Optional[dict], card: bool) -> str:
     if item.get("style"):
         return item["style"]
     film = ((features or {}).get("labels") or {}).get("style") or "plain"
-    return CARD if card and film in STYLES else film
+    # Postcard lettering carries its own outline, so it also serves a title on its own.
+    return CARD if card and film in STYLES and film != "postcard" else film
 
 
 def _cards(timeline: dict) -> set[str]:
@@ -235,6 +238,8 @@ def colours(style: str, look: dict) -> dict:
         return {"fill": against(accent, PAPER), "ink": LIGHT, "fill2": PAPER, "ink2": DARK}
     if style == "ticket":
         return {"fill": accent, "ink": ink_on(accent), "fill2": PAPER, "ink2": DARK}
+    if style == "postcard":  # white letters over any picture; the accent colours the second line
+        return {"ink": LIGHT, "ink2": against(accent, SEA_BLUE), "rim": SEA_BLUE, "lift": CORAL}
     # Here the colour is only a bar or a rule, on the dark ground that white words have or the light one of dark words.
     return {"fill": against(accent, DARK if ink == LIGHT else LIGHT, 3), "ink": ink, "plate": PLATE}
 

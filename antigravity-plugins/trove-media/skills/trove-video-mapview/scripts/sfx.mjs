@@ -334,6 +334,23 @@ function addSynthesizedCarLegCue(L, R, startSec, durSec, panStart, panEnd) {
   }
 }
 
+/** A ship's horn, sounded once as the ship leaves port. The voyage itself stays quiet under the music. */
+function addSynthesizedShipHornCue(L, R, startSec, durSec, pan) {
+  const startIdx = Math.floor(startSec * SR);
+  const hornSec = Math.min(1.8, durSec);
+  for (let n = 0; n < Math.floor(hornSec * SR); n += 1) {
+    const idx = startIdx + n;
+    if (idx < 0 || idx >= L.length) continue;
+    const t = n / SR;
+    const env = clamp(t / 0.18, 0, 1) * clamp((hornSec - t) / 0.6, 0, 1);
+    const tone =
+      Math.sin(2 * Math.PI * 138.6 * t) * 0.6 +
+      Math.sin(2 * Math.PI * 174.6 * t) * 0.4 +
+      Math.sin(2 * Math.PI * 277.2 * t) * 0.15;
+    addStereoSample(L, R, idx, tone * env * 0.09, pan);
+  }
+}
+
 /** Clean two-tone cabin arrival chime fallback when no external --chime file is supplied. */
 function addSynthesizedArrivalChimeCue(L, R, startSec, pan = 0.10) {
   const notes = [
@@ -592,6 +609,8 @@ export async function buildSfx({
       mixLabels.push(label);
     } else if (leg.mode === 'plane') {
       addSynthesizedJetLegCue(L, R, legStart, legDur, panStart, panEnd, 3101 + i * 17);
+    } else if (leg.mode === 'ship') {
+      addSynthesizedShipHornCue(L, R, legStart, legDur, panStart);
     } else if (leg.mode === 'train') {
       addSynthesizedTrainLegCue(L, R, legStart, legDur, panStart, panEnd, 4201 + i * 17);
     } else {
