@@ -82,7 +82,7 @@ test("copilot marketplace fixture pins plugin versions to the repository version
   expect(marketplace.plugins.every((plugin) => plugin.version === marketplace.metadata.version)).toBe(true);
 });
 
-test("validation and release block on pinned native install checks before build", () => {
+test("validation blocks on pinned native install checks before build, and release waits for validation", () => {
   const validate = fs.readFileSync(path.join(ROOT, ".github", "workflows", "validate.yml"), "utf8");
   const release = fs.readFileSync(path.join(ROOT, ".github", "workflows", "release.yml"), "utf8");
   const upstream = fs.readFileSync(path.join(ROOT, ".github", "workflows", "upstream-sync.yml"), "utf8");
@@ -94,18 +94,27 @@ test("validation and release block on pinned native install checks before build"
   }
   // The native install smoke runs on the pristine checkout, before the build that
   // `verify:generated` performs, so it proves the committed artifacts install on
-  // their own. `verify:generated` is the only build in these jobs, and it fails on
+  // their own. `verify:generated` is the only build in that job, and it fails on
   // any committed artifact the build had to repair.
-  for (const workflow of [validate, release]) {
-    const smoke = workflow.indexOf("      - run: bun run test:acceptance:copilot\n");
-    const verify = workflow.indexOf("      - run: bun run verify:generated\n");
-    expect(smoke).toBeGreaterThan(-1);
-    expect(verify).toBeGreaterThan(smoke);
-    expect(workflow.indexOf("@github/copilot@1.0.69")).toBeLessThan(smoke);
-    expect(workflow.indexOf("      - run: bun run validate\n")).toBeGreaterThan(verify);
-  }
+  const smoke = validate.indexOf("      - run: bun run test:acceptance:copilot\n");
+  const verify = validate.indexOf("      - run: bun run verify:generated\n");
+  expect(smoke).toBeGreaterThan(-1);
+  expect(verify).toBeGreaterThan(smoke);
+  expect(validate.indexOf("@github/copilot@1.0.69")).toBeLessThan(smoke);
+  expect(validate.indexOf("      - run: bun run validate\n")).toBeGreaterThan(verify);
   expect(validate).toContain("@github/copilot@latest");
   expect(validate).toContain("COPILOT_EXPECTED_VERSION: latest");
+
+  // Branch protection requires `validate`, which passes only when both jobs did.
+  expect(YAML.parse(validate).jobs.validate.needs).toEqual(["checks", "tests"]);
+
+  // Release repeats none of this. It runs only for a push to main that passed.
+  const { on, jobs } = YAML.parse(release);
+  expect(on).toEqual({ workflow_run: { workflows: ["Validate"], types: ["completed"], branches: ["main"] } });
+  expect(jobs.current.if).toContain("github.event.workflow_run.conclusion == 'success'");
+  expect(jobs.current.if).toContain("github.event.workflow_run.event == 'push'");
+  expect(jobs.current.if).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
+  expect(jobs.release.needs).toBe("current");
 });
 
 test("every path to the CLI resolves the pinned copy, not node_modules/.bin", () => {

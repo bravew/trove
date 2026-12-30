@@ -9,8 +9,9 @@ const SKILL = "trove-auto-cut";
 // Skills whose scripts it runs. Every host installs them side by side.
 const SIBLINGS = ["trove-ffmpeg", "trove-cinetic-studio", "trove-broll-ingest", "trove-video-mapview"];
 
-// The suite renders real video and takes about ten minutes on one core.
+// The suite renders real video, so it runs on several workers. CI also splits it with TROVE_TEST_SHARD.
 const LIMIT_MS = 1_800_000;
+const WORKERS = Math.min(4, os.availableParallelism());
 
 describe("trove-auto-cut Python suite", () => {
   const has = (command: string, args: string[]) =>
@@ -41,9 +42,9 @@ describe("trove-auto-cut Python suite", () => {
         const result = spawnSync(
           "uv",
           [
-            "run", "--frozen", "--with", "pytest",
+            "run", "--frozen", "--with", "pytest", "--with", "pytest-xdist==3.8.0",
             "--project", path.join(installedSkill, "scripts"),
-            "pytest", "-q", "-p", "no:cacheprovider", tests,
+            "pytest", "-q", "-p", "no:cacheprovider", "-n", String(WORKERS), "--dist", "worksteal", tests,
           ],
           {
             cwd: install,

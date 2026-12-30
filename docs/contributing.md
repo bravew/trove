@@ -53,22 +53,22 @@ External plugins live as JSON stubs in `curated/`. Each requires a SHA pin on `s
         │
         ▼  open PR against main
    ┌──────────────┐
-   │  validate.yml │   copilot smoke → verify:generated (build + freshness) → validate
+   │  validate.yml │   copilot smoke → verify:generated (build + freshness) → validate, with tests in parallel
    └──────────────┘
         │
         ▼  peer review
    merge to main
         │
-        ▼  release.yml fires
-   build → validate → eval:gate → bump-version → update CHANGELOG → tag → publish Release → force-push canary
+        ▼  validate.yml passes on main (including eval:gate), then release.yml fires
+   bump-version → build → validate → update CHANGELOG → tag → publish Release → force-push canary
         │
         ▼  48-hour soak
    bun run promote-stable   →  stable channel
 ```
 
-**Don't bump `VERSION` or write a `## [x.y.z]` CHANGELOG header in your PR.** `release.yml` owns both — it bumps on merge, prepends the auto-generated release notes (PR-driven, grouped by label) to `CHANGELOG.md`, commits, tags, force-pushes the result to `canary`, and publishes a GitHub Release with the same body. The in-repo `CHANGELOG.md` and the [Releases page](https://github.com/bravew/trove/releases) stay in lockstep. Hand-bumping in a feature branch collides with the release workflow.
+**Don't bump `VERSION` or write a `## [x.y.z]` CHANGELOG header in your PR.** `release.yml` owns both — it bumps after a merge passes validation, prepends the auto-generated release notes (PR-driven, grouped by label) to `CHANGELOG.md`, commits, tags, force-pushes the result to `canary`, and publishes a GitHub Release with the same body. The in-repo `CHANGELOG.md` and the [Releases page](https://github.com/bravew/trove/releases) stay in lockstep. Hand-bumping in a feature branch collides with the release workflow.
 
-The version is calendar-based and monotonic within a day: the first merge of the day is `YYYY.M.D`, and each later merge is `YYYY.M.D.N`. The counter matters because hosts compare the generated `plugin.json` version against the installed one and skip an update when they match. A same-day merge under an unchanged version would ship new files that nobody installs. Every merge therefore gets its own tag, Release, and `CHANGELOG.md` entry.
+The version is calendar-based and monotonic within a day: the first release of the day is `YYYY.M.D`, and each later one is `YYYY.M.D.N`. The counter matters because hosts compare the generated `plugin.json` version against the installed one and skip an update when they match. A same-day release under an unchanged version would ship new files that nobody installs. Every release therefore gets its own tag, GitHub Release, and `CHANGELOG.md` entry. A merge that lands before the previous one finishes validating shares the next release with it.
 
 ## Naming conventions
 
@@ -113,7 +113,7 @@ See [eval-system.md](./eval-system.md) for rubric and task format.
 - **canary** — auto-deployed on merge to `main` (force-push from `release.yml`). Early adopters track this branch and get updates immediately.
 - **stable** — promoted manually from `canary` after a ~48-hour soak. Run `bun run promote-stable` from `main` or `canary` once the soak passes without regressions.
 
-There is no per-PR version bump. Every merge to `main` produces exactly one canary release.
+There is no per-PR version bump. Each merge to `main` that passes validation goes out in one canary release, together with any merge still waiting for one.
 
 ## Questions?
 
