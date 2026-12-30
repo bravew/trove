@@ -299,6 +299,14 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2026.12.30] - 2026-12-30
+
+### What's Changed
+* feat(video): add cruise voyages, 4K defaults and gallery mixes by @bravew in https://github.com/bravew/trove/pull/167
+
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.29...v2026.12.30
+
 ## [2026.12.29] - 2026-12-29
 
 ### What's Changed
