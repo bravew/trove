@@ -143,3 +143,34 @@ Folders that Trove's OpenFilm plugin creates for media inside the media root
 (`assets/trove-autocut/`, `maps/`) get a marker file `.trove-openfilm-output`. In
 `ingest.py`, the directory walk skips any directory containing that file. Only
 write the marker when the folder is inside the job's `media_root`.
+
+## Pinned builder interfaces (amendment 2 — frozen, do not deviate)
+
+CP1's `filmplan.py` builds a `ctx` (`types.SimpleNamespace`) with these attributes:
+- `job` (`roughcut.common.Job`), `timeline` (dict), `media_doc` (dict), `media_index` (dict id→entry),
+  `rate` (`fractions.Fraction` programme fps), `size` (`(w, h)`), `project_root` (`Path | None`),
+  `notes` (`list[str]`), `keyframe_dict` (`dict[str, str]` keyframe name → body string),
+  `asset_dir` (`Path` — where to write baked/converted media and pages: `<project_root>/assets/trove-autocut` when `project_root` is set, else `<jobDir>/openfilm/standalone/assets`),
+  `rel_to_film(abs_path: Path | str) -> str` (returns POSIX path relative to the target `film.html` dir; for standalone builds target dir is `<jobDir>/openfilm/standalone`).
+- `ctx.place_asset(src_path: Path, sub: str, ext: str | None = None) -> str` — optional helper in CP1 `media.py`; modules may instead write directly into `ctx.asset_dir / sub` and call `ctx.rel_to_film(...)`, appending to `ctx.assets_written` (`list[str]`) if present.
+
+CP1's `filmplan.py` calls these functions inside `try/except Exception` (logging to `ctx.notes` on failure and falling back to CP1's basic mapping):
+
+1. **CP2 `picture.py`**:
+   `build_main_track(items: list[dict], ctx) -> dict`
+   Returns `{"main": list[Clip], "heads": list[Clip]}` covering all main-track picture items (`clip`, `broll`, `photo`, `map`, main-track `title` cards) in programme order, with dissolves applied: incoming head pieces in `heads` (`id` = `<itemId>-h`, `attrs["data-link"] = itemId`, `attrs["data-trove"] = itemId`), main pieces in `main` (`id` = `<itemId>`). Any item it cannot build goes into `ctx.notes` and is skipped (do not raise for one bad item). Writes `ctx.keyframe_dict[name] = body` for `<id>--scale` / `<id>--translate`.
+   Also export helper `place_map_clip(clip_rel_src: str, duration_s: float, at_s: float, volume: float = 1.0, clip_id: str = ...) -> dict` if useful.
+
+2. **CP3 `titles.py` and `audio.py`**:
+   - `titles.build_titles(items: list[dict], ctx) -> list[dict]` — given `title` items from non-main tracks, returns OpenFilm page Clips (`id` = item `id`, `src` relative `.html`, `time: [0, length_s]`, `box: {x:0, y:0, w, h}`, `overrides` with `at: ".line.main"` / `at: ".line.more"` `text` entries so Cut can edit words). Writes pages into `ctx.asset_dir / "titles"`.
+   - `audio.build_audio(tracks: list[dict], ctx) -> dict[str, list[dict]]` — returns `{"music": [Clip], "sfx": [Clip]}`: `<audio>` Clips (`src` relative to audio file, `time` `[in_s, out_s]`, `attrs: {"data-sound-role": "music"}` on music clips, `overrides: [{"volume": [[srcSec, level], ...]}]` implementing `mixplan.gains` ducking with ≤ 900 points per clip). Camera sound on `<video>` clips: `picture.py` sets `volume` from `item.get("gain")` dB (`10**(gain/20)`, `0` when `mute`); `audio.py` may provide `camera_volume(item, ctx) -> float` helper if needed.
+
+3. **CP4 `maps.py`**:
+   `build_maps(ctx) -> list[dict]` — returns OpenFilm Clip dicts for `map` items on the main track (already placed via `autocut map place`, `origin: "map"` media). If `picture.py` already includes `map` items in `build_main_track`, CP1 prefers `picture.py`'s output and skips `maps.build_maps(ctx)` — so to avoid duplicates `picture.py` must SKIP `type == "map"` items and let `maps.py` (or CP1 fallback) handle them. Pin: `picture.py` skips `type == "map"`; `filmplan.py` calls `maps.build_maps(ctx)` (or CP1 fallback placing `entry["path"]`) for map items and merges them into `main` sorted by `at`.
+
+4. **CP4 JS side**:
+   - `map-run.mjs` exports `export async function mapAction(input, context)`.
+   - `runtime-fetch.mjs` exports `export async function ensureMapRuntime({ destDir, ref, fetchImpl, say, execImpl }) -> { ok, dir, source, lines }` (used by `installRuntime` if present via dynamic import, AND by `mapAction` when `runtime/` is missing).
+
+5. **CP5 JS side**:
+   - `film-merge.mjs` exports `export function mergeFilmValue(basePlan, currentValue, newPlan, opts = {})` returning `{ value, conflicts: string[], applied: string[], kept: string[], notes: string[], changed: boolean }` (pure, deterministic, no I/O).
