@@ -12,10 +12,11 @@ after(() => Promise.all(made.map((dir) => rm(dir, { recursive: true, force: true
 const media = 'skills/media/';
 const wanted = {
   'trove-auto-cut/scripts/uv.lock': 'lock', 'trove-auto-cut/scripts/roughcut/cli.py': 'cli', 'trove-auto-cut/assets/labels/label.html': 'page',
+  'trove-auto-cut/SKILL.md': 'guide', 'trove-auto-cut/references/music.md': 'music', 'trove-video-mapview/references/credits.md': 'credits',
   'trove-ffmpeg/scripts/a.py': 'a', 'trove-ffmpeg/SKILL.md': 'skill', 'trove-cinetic-studio/scripts/rhythm.py': 'beat',
 };
 const unwanted = {
-  'trove-auto-cut/SKILL.md': 'no', 'trove-auto-cut/scripts/../../x.py': 'no', 'trove-auto-cut/scripts-old/x.py': 'no',
+  'trove-auto-cut/scripts/../../x.py': 'no', 'trove-auto-cut/scripts-old/x.py': 'no',
   'trove-cinetic-studio/scripts/other.py': 'no', 'trove-voice-dub/scripts/x.py': 'no',
 };
 

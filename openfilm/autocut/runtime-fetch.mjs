@@ -13,12 +13,12 @@ const sections = ['scripts', 'assets'];
 const mapParts = sections.map((part) => [`${skill}/${part}`, part]);
 // The layout ../install.mjs makes: roughcut finds its companion skills beside its own scripts folder.
 const pythonParts = [
-  ...sections.map((part) => [`${media}/trove-auto-cut/${part}`, part]),
+  ...[...sections, 'references', 'SKILL.md'].map((part) => [`${media}/trove-auto-cut/${part}`, part]),
   ...[
     'trove-ffmpeg/scripts', 'trove-ffmpeg/SKILL.md',
     'trove-cinetic-studio/scripts/rhythm.py', 'trove-cinetic-studio/SKILL.md',
     'trove-broll-ingest/assets/luts', 'trove-broll-ingest/SKILL.md',
-    'trove-video-mapview/scripts', 'trove-video-mapview/SKILL.md',
+    'trove-video-mapview/scripts', 'trove-video-mapview/references', 'trove-video-mapview/SKILL.md',
   ].map((part) => [`${media}/${part}`, part]),
 ];
 const limit = 40 * 1024 * 1024;

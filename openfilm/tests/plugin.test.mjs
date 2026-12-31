@@ -33,6 +33,7 @@ describe('install', () => {
     const skills = folder(), target = join(skills, 'trove-autocut');
     assert.equal(install(skills).status, 0);
     for (const path of ['plugin.json', 'skills/trove-autocut/SKILL.md', 'python-runtime/scripts/uv.lock', 'python-runtime/assets/labels/label.html',
+      'python-runtime/SKILL.md', 'python-runtime/references/story-craft.md', 'python-runtime/trove-video-mapview/references/credits.md',
       'python-runtime/trove-ffmpeg/SKILL.md', 'runtime/scripts/render.mjs']) assert.ok(existsSync(join(target, path)), path);
     const names = readdirSync(target, { recursive: true });
     assert.deepEqual(names.filter((name) => /(^|\/)(\.venv|node_modules|__pycache__|\.env)(\/|$)/.test(name)), []);

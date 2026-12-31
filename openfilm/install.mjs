@@ -26,6 +26,9 @@ async function assemble(folder) {
     await copy(join(media, 'trove-auto-cut', part), join(python, part));
     await copy(join(media, 'trove-video-mapview', part), join(folder, 'runtime', part));
   }
+  // The plugin's skill sends agents to these guides.
+  for (const part of ['references', 'SKILL.md']) await copy(join(media, 'trove-auto-cut', part), join(python, part));
+  await copy(join(media, 'trove-video-mapview/references'), join(python, 'trove-video-mapview/references'));
   // roughcut resolves companion scripts by walking up from its own file.
   for (const [skill, part] of Object.entries({
     'trove-ffmpeg': 'scripts', 'trove-cinetic-studio': 'scripts/rhythm.py',
