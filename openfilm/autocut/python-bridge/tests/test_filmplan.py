@@ -23,8 +23,9 @@ sys.path.insert(0, str(REPO / "tests/python/trove-auto-cut"))
 import numpy as np  # noqa: E402
 from fixture_builder import build_fixture  # noqa: E402
 
+from roughcut import color_math  # noqa: E402
 from roughcut.common import Job, RoughCutError, write_json  # noqa: E402
-from trove_openfilm import audio, filmplan  # noqa: E402
+from trove_openfilm import audio, filmplan, media  # noqa: E402
 
 CLOCK_OFFSET = 1.041711  # what a camcorder's first .MTS timestamp looks like
 
@@ -169,6 +170,29 @@ class FilmPlanTest(unittest.TestCase):
         path = Path(json.loads(done.stdout)["path"])
         self.assertEqual(path, self.project.job.directory / "openfilm/plan.json")
         self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(self.plan)))
+
+
+class HdrTest(unittest.TestCase):
+    def test_hdr_footage_becomes_rec709_like_troves_own_film(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            job = Job(root / "autocut")
+            job.directory.mkdir()
+            write_json(job.job_file, {"schema": 1, "media_root": str(root)})
+            # 75 % HLG grey is HDR reference white; left alone it would show as a dull 0.75.
+            ffmpeg("-f", "lavfi", "-i", "color=gray:s=320x180:r=25:d=1", "-vf",
+                   "format=yuv420p10le,geq=lum=721:cb=512:cr=512,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+                   "-c:v", "libx265", "-x265-params", "log-level=none:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+                   "-tag:v", "hvc1", str(root / "phone.mov"))
+            assets = root / "assets/trove-autocut"
+            assets.mkdir(parents=True)
+            ctx = SimpleNamespace(job=job, project_root=root, asset_dir=assets, assets_written=[], probes={},
+                                  rel_to_film=lambda path: Path(path).relative_to(root).as_posix())
+            src = root / media.make_playable({"path": "phone.mov", "kind": "video"}, {"type": "clip"}, ctx)
+            shown = media.probe(src)[0]
+            self.assertEqual((shown["codec_name"], shown["pix_fmt"], shown["color_transfer"]), ("h264", "yuv420p", "bt709"))
+            expected = 255 * float(color_math.hlg_to_rec709(np.full((1, 3), 0.75))[0, 1])
+            self.assertAlmostEqual(np.frombuffer(frame(src, 0.4), np.uint8).mean(), expected, delta=4)
 
 
 class TrackTest(unittest.TestCase):

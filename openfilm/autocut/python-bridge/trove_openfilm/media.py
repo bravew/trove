@@ -8,15 +8,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from roughcut import decode
-from roughcut.common import RoughCutError, ensure_within
-from roughcut.picture import load_photo
+from roughcut import color_math, decode
+from roughcut.common import Job, RoughCutError, ensure_within
+from roughcut.formats import HDR_TRANSFERS, Space
+from roughcut.picture import _between, load_photo
 
 
 def probe(path: Path) -> tuple[dict, dict]:
     result = subprocess.run([
         'ffprobe', '-v', 'error', '-show_entries',
-        'stream=codec_type,codec_name,pix_fmt,field_order,width,height', '-of', 'json', str(path),
+        'stream=codec_type,codec_name,pix_fmt,field_order,color_transfer,width,height', '-of', 'json', str(path),
     ], capture_output=True, text=True, check=True)
     streams = json.loads(result.stdout)['streams']
     video = next((s for s in streams if s['codec_type'] == 'video'), None)
@@ -26,14 +27,24 @@ def probe(path: Path) -> tuple[dict, dict]:
     return video, audio
 
 
-def _video(src: Path, dest: Path, copy: bool, interlaced: bool, size: tuple[int, int]) -> None:
+def _to_rec709(src: Path, job: Job) -> tuple[str, ...]:
+    """The colours Trove's own SDR film gets: HDR is tone-mapped, any other matrix converted."""
+    info = decode.probe(src)
+    hdr = info.get('hdr') or {}
+    if hdr.get('transfer') in HDR_TRANSFERS:
+        return _between(job, (), None, hdr['transfer'], Space(), src)[0]
+    matrix = color_math.matrix_name(hdr.get('space'), int(info['size'][1]))
+    return (f'scale=in_color_matrix={matrix}:out_color_matrix=bt709:out_range=tv',)
+
+
+def _video(src: Path, dest: Path, copy: bool, interlaced: bool, size: tuple[int, int], job: Job) -> None:
     # Let ffmpeg subtract the recording start timestamp. -copyts would shift
     # camera in-points by the recorder's clock offset on MPEG-TS sources.
     video = ['-c:v', 'copy']
     if not copy:
         encoder, _ = decode.film_encoder('h264', 8, size)
         filters = ['bwdif=mode=send_frame'] if interlaced else []
-        filters.append('pad=ceil(iw/2)*2:ceil(ih/2)*2')
+        filters += [*_to_rec709(src, job), 'pad=ceil(iw/2)*2:ceil(ih/2)*2', 'format=yuv420p', Space().tags]
         video = ['-vf', ','.join(filters), *encoder]
         if '-crf' not in encoder:
             video.extend(['-b:v', '30M'])
@@ -60,7 +71,7 @@ def place_asset(src: Path, sub: str, ext: str | None, ctx: SimpleNamespace, *,
             if mode == 'jpeg':
                 load_photo(src, rotate).convert('RGB').save(part, quality=95)
             elif mode in ('rewrap', 'transcode'):
-                _video(src, part, mode == 'rewrap', interlaced, size)
+                _video(src, part, mode == 'rewrap', interlaced, size, ctx.job)
             else:
                 shutil.copyfile(src, part)
             part.replace(dest)
@@ -86,7 +97,8 @@ def make_playable(entry: dict, item: dict, ctx: SimpleNamespace) -> str:
         interlaced = video.get('field_order') in {'tt', 'bb', 'tb', 'bt'}
         eight_bit = video.get('pix_fmt') in {'yuv420p', 'yuvj420p', 'nv12'}
         codec = video.get('codec_name')
-        if not interlaced and eight_bit and (
+        hdr = video.get('color_transfer') in HDR_TRANSFERS
+        if not interlaced and eight_bit and not hdr and (
             (ext in {'.mp4', '.m4v', '.mov'} and codec in {'h264', 'hevc'}
              and audio.get('codec_name') in {None, 'aac', 'mp3'})
             or (ext == '.webm' and codec in {'vp8', 'vp9', 'av1'}
@@ -94,7 +106,7 @@ def make_playable(entry: dict, item: dict, ctx: SimpleNamespace) -> str:
         ):
             pass
         else:
-            mode = 'rewrap' if codec == 'h264' and eight_bit and not interlaced else 'transcode'
+            mode = 'rewrap' if codec == 'h264' and eight_bit and not interlaced and not hdr else 'transcode'
             return place_asset(src, 'media', '.mp4', ctx, mode=mode, interlaced=interlaced,
                                size=(video['width'], video['height']))
     if ctx.project_root and src.is_relative_to(ctx.project_root):
