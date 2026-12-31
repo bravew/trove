@@ -61,9 +61,9 @@ applied). Shape:
   "durationSeconds": 938.433,   // programme length from main track (or -1 for loop)
   "loop": null,                 // or { "frames": 28000, "style": "..." }
   "tracks": [
+    { "name": "Titles", "role": "titles", "clips": [Clip] },
     { "name": "Dissolve heads", "role": "heads", "clips": [Clip] },
     { "name": "V1", "role": "main", "clips": [Clip] },
-    { "name": "Titles", "role": "titles", "clips": [Clip] },
     { "name": "Music", "role": "music", "clips": [Clip] }
   ],
   "keyframes": { "p001--scale": "0% { scale: 1 } 100% { scale: 1.12 }" },
@@ -73,12 +73,15 @@ applied). Shape:
 ```
 
 Tracks are ordered **top to bottom** (index 0 = top). Convention:
-0. `heads` ("Dissolve heads") — dissolve head clips only (`id` = `<itemId>-h`),
-   sharing `attrs["data-link"] = <itemId>` with the main piece `<itemId>`. Omit if none.
-1. `main` ("V1") — main track clips in order, `id` = Trove item `id`.
-2. `titles` ("Titles") — overlay `title` items. Omit if none.
-3. `music` ("Music") — `<audio>` items. Omit if none.
-4. `sfx` ("Sound") — other `<audio>` items, if any.
+- `titles` ("Titles") — page clips, including title cards and overlays.
+- B-roll overlays, above both sides of a dissolve.
+- `heads` ("Dissolve heads") — dissolve head clips only (`id` = `<itemId>-h`),
+  sharing `attrs["data-link"] = <itemId>` with the main piece `<itemId>`.
+- `main` ("V1") — main track clips in order, `id` = Trove item `id`.
+- `music` ("Music") — `<audio>` items.
+- `sfx` ("Sound") — other `<audio>` items.
+
+Omit empty tracks and use parallel tracks for overlapping overlays.
 
 Every clip carries `attrs["data-trove"] = "<trove item id>"` (dissolve heads use the
 same `data-trove` as their main item, with `id` ending `-h`). Main-track clips carry
