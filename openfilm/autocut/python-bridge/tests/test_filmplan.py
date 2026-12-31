@@ -20,10 +20,11 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO / "tests/python/trove-auto-cut"))
 
+import numpy as np  # noqa: E402
 from fixture_builder import build_fixture  # noqa: E402
 
 from roughcut.common import Job, RoughCutError, write_json  # noqa: E402
-from trove_openfilm import filmplan  # noqa: E402
+from trove_openfilm import audio, filmplan  # noqa: E402
 
 CLOCK_OFFSET = 1.041711  # what a camcorder's first .MTS timestamp looks like
 
@@ -111,6 +112,23 @@ class FilmPlanTest(unittest.TestCase):
         roles = [track["role"] for track in self.plan["tracks"]]
         self.assertLess(roles.index("overlay"), roles.index("main"))
         self.assertEqual([clip["id"] for clip in self.clips("overlay")], ["b001", "b002"])
+
+    def test_broll_is_silent(self) -> None:
+        volumes = [clip["volume"] for clip in self.clips("overlay") if "volume" in clip]
+        self.assertTrue(volumes)
+        self.assertEqual(set(volumes), {0})
+
+    def test_camera_sound_is_lowered_where_the_music_leads(self) -> None:
+        def build_audio(tracks: list[dict], ctx: SimpleNamespace) -> dict:
+            ctx.camera_curve = audio._CameraCurve(np.full(20_000, 0.125), [])
+            return {}
+
+        with mock.patch("trove_openfilm.audio.build_audio", build_audio):
+            plan = filmplan.build_plan(self.project.job, self.project.root)
+        lowered = [clip["overrides"][0]["volume"] for track in plan["tracks"] if track["role"] == "main"
+                   for clip in track["clips"] if clip.get("overrides")]
+        self.assertTrue(lowered)
+        self.assertEqual({gain for points in lowered for _, gain in points}, {0.125})
 
     def test_titles_are_topmost_and_include_main_track_cards(self) -> None:
         given = []

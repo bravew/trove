@@ -257,7 +257,7 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   if [[ "${HOST_ARGS[*]:-}" == openfilm ]]; then
     exec node "$SCRIPT_DIR/openfilm/install.mjs" --uninstall
   fi
-  if [[ -f "${TROVE_OPENFILM_SKILLS_DIR:-${OPENFILM_SKILLS:-$HOME/Movies/OpenFilm/Skills}}/trove-autocut/.trove-plugin" ]]; then
+  if command -v node &>/dev/null && node "$SCRIPT_DIR/openfilm/install.mjs" --installed; then
     node "$SCRIPT_DIR/openfilm/install.mjs" --uninstall || failed=1
   fi
   if [[ -d "$TROVE_STATE_DIR" ]]; then
@@ -605,7 +605,7 @@ for host in $HOSTS; do
       header "OpenFilm"
       node "$SCRIPT_DIR/openfilm/install.mjs"
       ;;
-    *)       warn "Unknown host: $host" ;;
+    *)        warn "Unknown host: $host" ;;
   esac
 done
 

@@ -1,12 +1,14 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
-const skills = resolve(process.env.TROVE_OPENFILM_SKILLS_DIR || process.env.OPENFILM_SKILLS ||
-  join(homedir(), 'Movies/OpenFilm/Skills'));
+// Where OpenFilm looks (mySkillsDir): beside the default projects library. A Videos folder moved on Windows needs OPENFILM_SKILLS.
+const library = process.env.OPENFILM_LIBRARY ||
+  join(homedir(), process.platform === 'darwin' ? 'Movies' : 'Videos', 'OpenFilm', 'Projects');
+const skills = resolve(process.env.TROVE_OPENFILM_SKILLS_DIR || process.env.OPENFILM_SKILLS || join(dirname(library), 'Skills'));
 const target = join(skills, 'trove-autocut');
 const marker = '.trove-plugin';
 const owner = 'trove/openfilm/autocut\n';
@@ -35,8 +37,10 @@ async function assemble(folder) {
 }
 
 const present = existsSync(target);
-if (present && (!lstatSync(target).isDirectory() ||
-    await readFile(join(target, marker), 'utf8').catch(() => '') !== owner)) {
+const ours = present && lstatSync(target).isDirectory() &&
+  await readFile(join(target, marker), 'utf8').catch(() => '') === owner;
+if (process.argv.includes('--installed')) process.exit(ours ? 0 : 1);
+if (present && !ours) {
   throw new Error(`Not a Trove-managed installation; leaving ${target} alone.`);
 }
 if (process.argv.includes('--uninstall')) {

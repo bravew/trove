@@ -9,6 +9,7 @@ from roughcut.common import Job, RoughCutError, ensure_within, parse_fraction, p
 from roughcut.picture import fills_frame
 from roughcut.timeline import load_media, load_timeline, main_track, media_index, visible_tracks
 
+from .audio import duck_camera
 from .media import make_playable, place_asset
 
 
@@ -101,9 +102,14 @@ def assemble(ctx: SimpleNamespace) -> dict:
     map_clips = extension(ctx, 'maps', 'build_maps', (), lambda: straight(maps, ctx)) if maps else []
     title_clips = extension(ctx, 'titles', 'build_titles', (titles,), list) if titles else []
     audio = extension(ctx, 'audio', 'build_audio', (timeline['tracks'],), dict)
+    duck_camera(picture['main'] + picture['heads'] + map_clips, ctx)
+    overlay_clips = straight(overlays, ctx)
+    for clip in overlay_clips:
+        if 'volume' in clip:
+            clip['volume'] = 0  # Trove's mix never plays b-roll sound
     tracks = []
     add_tracks(tracks, 'Titles', 'titles', title_clips)
-    add_tracks(tracks, 'B-roll', 'overlay', straight(overlays, ctx))
+    add_tracks(tracks, 'B-roll', 'overlay', overlay_clips)
     add_tracks(tracks, 'Dissolve heads', 'heads', picture['heads'])
     add_tracks(tracks, 'V1', 'main', picture['main'] + map_clips)
     add_tracks(tracks, 'Music', 'music', audio.get('music', []))

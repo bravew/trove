@@ -45,6 +45,19 @@ describe('install', () => {
     assert.equal(install(skills, '--uninstall').status, 0);
   });
 
+  test('goes where OpenFilm looks for skills', () => {
+    const home = folder(), library = join(folder(), 'Projects');
+    const { TROVE_OPENFILM_SKILLS_DIR, OPENFILM_SKILLS, OPENFILM_LIBRARY, ...env } = process.env;
+    const run = (extra, ...args) => spawnSync('node', [join(repo, 'openfilm/install.mjs'), ...args],
+      { encoding: 'utf8', env: { ...env, HOME: home, USERPROFILE: home, ...extra } }).status;
+    assert.equal(run({}, '--installed'), 1);
+    assert.equal(run({}), 0);
+    assert.equal(run({}, '--installed'), 0);
+    assert.deepEqual(readdirSync(join(home, process.platform === 'darwin' ? 'Movies' : 'Videos', 'OpenFilm/Skills')), ['trove-autocut']);
+    assert.equal(run({ OPENFILM_LIBRARY: library }), 0);
+    assert.deepEqual(readdirSync(join(library, '../Skills')), ['trove-autocut']);
+  });
+
   test('leaves a folder it did not make alone', () => {
     const skills = folder(), theirs = join(skills, 'trove-autocut');
     mkdirSync(theirs);

@@ -63,7 +63,8 @@
               "mode": { "type": "string", "enum": ["status", "plan", "render", "place"] },
               "dir": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } },
               "job": { "type": "string" }, "clip": { "type": "string" }, "at": { "type": "number" },
-              "beforeScene": { "type": "string" }, "end": { "type": "boolean" }, "projectDir": { "type": "string" }
+              "beforeScene": { "type": "string" }, "end": { "type": "boolean" }, "volume": { "type": "number", "minimum": 0 },
+              "projectDir": { "type": "string" }
             }
           },
           "args": ["mode"], "run": "map-run.mjs#mapAction"
