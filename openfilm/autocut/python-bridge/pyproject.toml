@@ -1,0 +1,7 @@
+[project]
+name = "trove-openfilm"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+# Run this source package on PYTHONPATH inside the frozen roughcut project.
+[tool.uv]
+package = false

@@ -1,0 +1,172 @@
+"""Plan building on synthetic footage.
+
+Run from the repository root:
+PYTHONPATH=openfilm/autocut/python-bridge uv run --frozen --project skills/media/trove-auto-cut/scripts \
+    python -m unittest discover -s openfilm/autocut/python-bridge/tests
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO / "tests/python/trove-auto-cut"))
+
+from fixture_builder import build_fixture  # noqa: E402
+
+from roughcut.common import Job, RoughCutError, write_json  # noqa: E402
+from trove_openfilm import filmplan  # noqa: E402
+
+CLOCK_OFFSET = 1.041711  # what a camcorder's first .MTS timestamp looks like
+
+
+def ffmpeg(*args: str) -> bytes:
+    done = subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args], capture_output=True, check=True)
+    return done.stdout
+
+
+def make_mts(path: Path) -> None:
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=10",
+           "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+           "-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "ac3",
+           "-output_ts_offset", str(CLOCK_OFFSET), "-f", "mpegts", str(path))
+
+
+def frame(path: Path, seconds: float) -> bytes:
+    """The frame shown ``seconds`` into a file, found by timestamp.
+
+    Not with ``-ss``: on a raw .MTS that seeks to a later keyframe and returns the wrong picture.
+    """
+    return ffmpeg("-i", str(path), "-vf", f"trim=start={seconds}", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+
+
+def make_project(root: Path) -> SimpleNamespace:
+    """An OpenFilm project holding the shared fixture job, with one clip as camera .MTS."""
+    built = build_fixture(root)
+    media_root = built["media_root"]
+    make_mts(media_root / "00000.MTS")
+    media = copy.deepcopy(built["media_doc"])
+    next(entry for entry in media["files"] if entry["id"] == "m_25")["path"] = "00000.MTS"
+    job = Job(built["job_dir"])
+    write_json(job.job_file, {"schema": 1, "media_root": str(media_root)})
+    write_json(job.media_file, media)
+    write_json(job.timeline_file, built["timeline"])
+    return SimpleNamespace(root=root.resolve(), job=job, media_root=media_root, timeline=built["timeline"])
+
+
+class FilmPlanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.project = make_project(Path(cls.tmp.name))
+        cls.before = cls.originals()
+        cls.plan = filmplan.build_plan(cls.project.job, cls.project.root)
+
+    @classmethod
+    def originals(cls) -> dict[str, str]:
+        return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in cls.project.media_root.iterdir()}
+
+    def clips(self, role: str) -> list[dict]:
+        return [clip for track in self.plan["tracks"] if track["role"] == role for clip in track["clips"]]
+
+    def test_every_picture_is_placed_at_its_time(self) -> None:
+        items = {item["id"]: item for item in self.project.timeline["tracks"][0]["items"] if item["type"] != "title"}
+        clips = {clip["id"]: clip for clip in self.clips("main")}
+        self.assertEqual(clips.keys(), items.keys())
+        rate = 30000 / 1001
+        for item_id, item in items.items():
+            clip = clips[item_id]
+            self.assertAlmostEqual(clip["at"], item["at"] / rate)
+            self.assertAlmostEqual(clip["time"][1] - clip["time"][0], item["frames"] / rate)
+            self.assertTrue((self.project.root / clip["src"]).is_file(), clip["src"])
+
+    def test_mts_copy_shows_the_same_frames_at_the_same_seconds(self) -> None:
+        clip = next(clip for clip in self.clips("main") if clip["id"] == "s002")
+        self.assertTrue(clip["src"].endswith(".mp4"))
+        self.assertEqual(clip["time"][0], 2.0)
+        copied = self.project.root / clip["src"]
+        for seconds in (0.0, clip["time"][0], 5.0, 9.0):
+            # The picture is stream-copied, so an aligned frame is identical and a shifted one is not.
+            self.assertEqual(frame(copied, seconds), frame(self.project.media_root / "00000.MTS", seconds), seconds)
+        self.assertNotEqual(frame(copied, 2.0), frame(copied, 2.04))
+
+    def test_originals_are_untouched_and_a_second_build_adds_nothing(self) -> None:
+        assets = self.project.root / "assets/trove-autocut"
+        files = {path: path.stat().st_mtime_ns for path in assets.rglob("*")}
+        again = filmplan.build_plan(self.project.job, self.project.root)
+        self.assertEqual(again, self.plan)
+        self.assertEqual({path: path.stat().st_mtime_ns for path in assets.rglob("*")}, files)
+        self.assertEqual(self.originals(), self.before)
+
+    def test_overlays_sit_above_the_main_track(self) -> None:
+        roles = [track["role"] for track in self.plan["tracks"]]
+        self.assertLess(roles.index("overlay"), roles.index("main"))
+        self.assertEqual([clip["id"] for clip in self.clips("overlay")], ["b001", "b002"])
+
+    def test_titles_are_topmost_and_include_main_track_cards(self) -> None:
+        given = []
+
+        def build_titles(items: list[dict], ctx: SimpleNamespace) -> list[dict]:
+            given.extend(item["id"] for item in items)
+            return [{"id": item["id"], "src": "title.html", "at": float(item["at"] / ctx.rate), "time": [0, 1]} for item in items]
+
+        def build_main_track(items: list[dict], ctx: SimpleNamespace) -> dict:
+            return {"main": filmplan.straight(items, ctx), "heads": [{"id": "s003-h", "src": "a.mp4", "at": 5.0, "time": [0, 1]}]}
+
+        with mock.patch.dict(sys.modules, {
+            "trove_openfilm.titles": SimpleNamespace(build_titles=build_titles),
+            "trove_openfilm.picture": SimpleNamespace(build_main_track=build_main_track),
+        }):
+            plan = filmplan.build_plan(self.project.job, self.project.root)
+        self.assertEqual(given, ["t001"])
+        self.assertEqual([track["role"] for track in plan["tracks"]][:4], ["titles", "overlay", "heads", "main"])
+
+    def test_a_failing_builder_falls_back_and_says_so(self) -> None:
+        def broken(items: list[dict], ctx: SimpleNamespace) -> dict:
+            ctx.keyframe_dict["half--scale"] = "0% { scale: 1 }"
+            raise ValueError("no picture today")
+
+        with mock.patch.dict(sys.modules, {"trove_openfilm.picture": SimpleNamespace(build_main_track=broken)}):
+            plan = filmplan.build_plan(self.project.job, self.project.root)
+        self.assertEqual(plan["keyframes"], {})
+        self.assertIn("picture: no picture today", plan["notes"])
+        self.assertEqual(plan["tracks"], self.plan["tracks"])
+
+    def test_every_track_carries_the_revision(self) -> None:
+        for track in self.plan["tracks"]:
+            self.assertEqual(track["attrs"], {"data-autocut-revision": "3", "data-trove-role": track["role"]})
+
+    def test_command_writes_the_plan_and_prints_where(self) -> None:
+        done = subprocess.run([sys.executable, "-m", "trove_openfilm.build", "--job", str(self.project.job.directory),
+                               "--project", str(self.project.root)], capture_output=True, text=True, check=True)
+        path = Path(json.loads(done.stdout)["path"])
+        self.assertEqual(path, self.project.job.directory / "openfilm/plan.json")
+        self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(self.plan)))
+
+
+class TrackTest(unittest.TestCase):
+    @staticmethod
+    def clip(clip_id: str, at: float, length: float) -> dict:
+        return {"id": clip_id, "at": at, "time": [0, length]}
+
+    def test_overlapping_overlays_get_their_own_track(self) -> None:
+        tracks: list[dict] = []
+        filmplan.add_tracks(tracks, "B-roll", "overlay", [self.clip("a", 0, 4), self.clip("b", 2, 4), self.clip("c", 4, 1)])
+        self.assertEqual([[clip["id"] for clip in track["clips"]] for track in tracks], [["a", "c"], ["b"]])
+
+    def test_overlapping_main_clips_are_refused(self) -> None:
+        with self.assertRaises(RoughCutError):
+            filmplan.add_tracks([], "V1", "main", [self.clip("a", 0, 4), self.clip("b", 2, 4)])
+
+
+if __name__ == "__main__":
+    unittest.main()
