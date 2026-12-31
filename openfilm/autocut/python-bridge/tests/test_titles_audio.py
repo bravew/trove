@@ -27,7 +27,7 @@ from roughcut.preview import MUSIC_DB, MUSIC_FADE_S
 from roughcut.timeline import load_media, load_timeline, media_index, validate_media, validate_timeline
 
 from trove_openfilm import audio as audio_module
-from trove_openfilm.audio import MAX_POINTS, build_audio, camera_volume
+from trove_openfilm.audio import MAX_POINTS, build_audio, camera_volume, duck_camera
 from trove_openfilm.titles import build_titles
 
 RATE = Fraction(30000, 1001)
@@ -200,6 +200,58 @@ def test_music_without_speech_has_no_volume_points(tmp_path: Path, footage: Path
     assert "volume" not in clip["overrides"][0]
 
 
+def camera_clips(ctx: SimpleNamespace) -> list[dict]:
+    return [{"id": item["id"], "src": "footage/cam.mp4", "at": round(float(item["at"] / ctx.rate), 3), "volume": .5,
+             "time": [0, round(float(item["frames"] / ctx.rate), 3)], "attrs": {"data-trove": item["id"]}}
+            for item in ctx.timeline["tracks"][0]["items"] if item["type"] == "clip"]
+
+
+def test_camera_sound_is_lowered_where_the_music_leads(tmp_path: Path, footage: Path) -> None:
+    ctx = project(tmp_path, footage)
+    build_audio(ctx.timeline["tracks"], ctx)
+    clips = camera_clips(ctx)
+    still = {"id": "p1", "src": "a.jpg", "at": 0, "time": [0, 2], "attrs": {"data-trove": "p1"}}
+    silent = {**clips[0], "volume": 0}
+    duck_camera([*clips, still, silent], ctx)
+    assert "overrides" not in still and "overrides" not in silent
+
+    canvas = SimpleNamespace(job=ctx.job, job_doc=ctx.job.load(), media=ctx.media_index, rate=ctx.rate)
+    wanted, _, _ = mixplan.gains(canvas, ctx.timeline, 0, int(float(FILM_FRAMES / RATE) * 100), 100)
+    for clip in clips:
+        assert clip["volume"] == .5, "the points are relative to the clip's own level"
+        seconds, levels = points_of(clip)
+        assert [seconds[0], seconds[-1]] == clip["time"] and len(seconds) < 40
+        at = np.arange(math.ceil(clip["at"] * 100), int((clip["at"] + clip["time"][1]) * 100))
+        drawn = np.interp(at / 100 - clip["at"], seconds, np.cbrt(levels)) ** 3
+        assert np.abs(20 * np.log10(drawn / wanted[at])).max() < .5
+    seconds, levels = points_of(clips[0])
+    assert np.interp(5.5, seconds, levels) == 1 and levels.min() == round(10 ** (mixplan.UNDER_DB / 20), 4)
+
+
+def test_lowering_the_camera_keeps_a_dissolve(tmp_path: Path, footage: Path) -> None:
+    ctx = project(tmp_path, footage)
+    build_audio(ctx.timeline["tracks"], ctx)
+    plain, crossed = camera_clips(ctx)[0], camera_clips(ctx)[0]
+    end = crossed["time"][1]
+    crossed["overrides"] = [{"fade": [.5, 0], "volume": [[end - 1, 1], [end - .5, .7071], [end, 0]]}]
+    duck_camera([plain, crossed], ctx)
+    assert crossed["overrides"][0]["fade"] == [.5, 0]
+    (seconds, levels), (base_s, base) = points_of(crossed), points_of(plain)
+    level = lambda t, x, y: np.interp(t, x, np.cbrt(y)) ** 3
+    assert levels[-1] == 0
+    assert level(end - .5, seconds, levels) == pytest.approx(.7071 * level(end - .5, base_s, base), rel=.03)
+    assert level(3, seconds, levels) == pytest.approx(level(3, base_s, base), rel=.03)
+
+
+def test_without_music_the_camera_keeps_its_level(tmp_path: Path, footage: Path) -> None:
+    ctx = project(tmp_path, footage)
+    build_audio(ctx.timeline["tracks"], ctx)
+    build_audio([], ctx)
+    clips = camera_clips(ctx)
+    duck_camera(clips, ctx)
+    assert all("overrides" not in clip for clip in clips)
+
+
 def test_long_curves_and_other_sounds(tmp_path: Path, footage: Path) -> None:
     ctx = project(tmp_path, footage)
     tracks = [*ctx.timeline["tracks"],
@@ -208,7 +260,10 @@ def test_long_curves_and_other_sounds(tmp_path: Path, footage: Path) -> None:
     audio = build_audio(tracks, ctx)
     hit, quiet = audio["sfx"]
     assert hit["attrs"] == {"data-sound-role": "sfx", "data-trove": "hit"} and hit["volume"] == round(10 ** (-6 / 20), 4)
-    assert "overrides" not in hit and quiet["volume"] == 0
+    # Trove's mix lowers every sound but the music while the music leads.
+    under = round(10 ** (mixplan.UNDER_DB / 20), 4)
+    assert hit["overrides"] == [{"volume": [[0.0, under], [1.001, under]]}]
+    assert quiet["volume"] == 0 and "overrides" not in quiet
     assert [clip["id"] for clip in audio["music"]] == ["mu1"]
     assert any("Audio lost:" in note for note in ctx.notes)
 
@@ -284,6 +339,10 @@ def write_film(ctx: SimpleNamespace, titles: list[dict], music: list[dict]) -> N
     camera = [{"id": item["id"], "src": "footage/cam.mp4", "at": float(item["at"] / ctx.rate),
                "time": [0, round(float(item["frames"] / ctx.rate), 3)]}
               for item in ctx.timeline["tracks"][0]["items"] if item["type"] == "clip"]
+    for clip in camera:
+        clip["attrs"] = {"data-trove": clip["id"]}
+    duck_camera(camera, ctx)
+    assert any("overrides" in clip for clip in camera)
     value = {"stage": {"w": SIZE[0], "h": SIZE[1]},
              "tracks": [{"clips": titles}, {"clips": camera}, {"clips": music}]}
     (ctx.project_root / "film.html").write_text(node_film(value), encoding="utf-8")

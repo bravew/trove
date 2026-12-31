@@ -85,6 +85,16 @@ def _asset(source: Path, entry: dict, item: dict, ctx: SimpleNamespace) -> str:
 
 
 @dataclass(frozen=True)
+class _CameraCurve:
+    """Trove's gain for all sound but the music: full where it leads, a quiet background under a song."""
+    samples: np.ndarray
+    boundaries: tuple[float, ...] = ()
+
+    def at(self, second: float) -> float:
+        return float(np.interp(second * SAMPLES_PER_SECOND, np.arange(len(self.samples)), self.samples))
+
+
+@dataclass(frozen=True)
 class _MusicCurve:
     samples: np.ndarray
     silent: list[mixplan.Span]
@@ -97,9 +107,9 @@ class _MusicCurve:
                                      mixplan.MUSIC_OUT_S, mixplan.MUSIC_IN_S)[0])
 
 
-def _music_curve(ctx: SimpleNamespace, job_doc: dict, music: list[dict]) -> _MusicCurve | None:
+def _mix_curves(ctx: SimpleNamespace, job_doc: dict, music: list[dict]) -> tuple[_MusicCurve | None, _CameraCurve | None]:
     if not any(not item.get("mute") for item in music):
-        return None
+        return None, None
     timeline = ctx.timeline
     # Keep every programme track needed by leads(), but remove malformed ranges
     # and normalise audio roles to the shape music_spans() expects.
@@ -116,12 +126,12 @@ def _music_curve(ctx: SimpleNamespace, job_doc: dict, music: list[dict]) -> _Mus
     canvas = SimpleNamespace(job=ctx.job, job_doc=job_doc, media=ctx.media_index, rate=ctx.rate)
     planned = mixplan.gains(canvas, timeline, 0, count, SAMPLES_PER_SECOND)
     if planned is None:
-        return None
-    _, gains, leads = planned
+        return None, None
+    camera, gains, leads = planned
     silent = mixplan._silent(leads, float(picture_end / ctx.rate))
     boundaries = tuple(sorted({time for a, b, _ in silent
                                for time in (a - mixplan.MUSIC_OUT_S, a, b, b + mixplan.MUSIC_IN_S)}))
-    return _MusicCurve(gains, silent, boundaries)
+    return _MusicCurve(gains, silent, boundaries), _CameraCurve(camera)
 
 
 def _simplify(times: np.ndarray, gains: np.ndarray, written: np.ndarray, anchors: list[int]) -> list[int]:
@@ -150,20 +160,61 @@ def _simplify(times: np.ndarray, gains: np.ndarray, written: np.ndarray, anchors
     return sorted(kept)
 
 
-def _volume_points(curve: _MusicCurve, at: float, end: float, source: float) -> list[list[float]]:
-    """``[[second of the file, gain]]`` for the part of the programme from ``at`` to ``end``."""
+def _level(points: list[list[float]], second: float) -> float:
+    """The gain OpenFilm draws at ``second``: straight between cube roots, level beyond either end."""
+    return float(np.interp(second, [p[0] for p in points], np.cbrt([p[1] for p in points])) ** 3)
+
+
+def _volume_points(curve: _MusicCurve | _CameraCurve, at: float, end: float, source: float,
+                   own: list[list[float]] | None = None) -> list[list[float]]:
+    """``[[second of the file, gain]]`` for the part of the programme from ``at`` to ``end``.
+
+    ``own`` are points the clip already has, such as a dissolve's: the result is
+    both at once.  Empty when the curve leaves this part at full volume.
+    """
+    inside = range(math.ceil(at * SAMPLES_PER_SECOND), min(len(curve.samples), math.ceil(end * SAMPLES_PER_SECOND)))
+    edges = [at, *(t for t in curve.boundaries if at < t < end), end]
+    if min(curve.at(t) for t in edges) > .9999 and all(curve.samples[n] > .9999 for n in inside):
+        return []
     # Keep both sides of each ramp exactly, plus off-grid clip edges.  Round
     # in source coordinates once, deduplicating any sub-ms timing collisions.
-    rows = {round(source + n / SAMPLES_PER_SECOND - at, 3): (float(curve.samples[n]), False)
-            for n in range(math.ceil(at * SAMPLES_PER_SECOND), min(len(curve.samples), math.ceil(end * SAMPLES_PER_SECOND)))}
-    for t in (at, *(t for t in curve.boundaries if at < t < end), end):
+    rows = {round(source + n / SAMPLES_PER_SECOND - at, 3): (float(curve.samples[n]), False) for n in inside}
+    edges += [t for t in (at + point[0] - source for point in own or []) if at < t < end]
+    for t in edges:
         rows[round(source + t - at, 3)] = (curve.at(t), True)
     origin = sorted(rows)
     times = np.asarray(origin)
-    gains = np.asarray([rows[t][0] for t in origin])
+    gains = np.asarray([rows[t][0] * (_level(own, t) if own else 1) for t in origin])
     written = gains.round(4)
     anchors = [i for i, t in enumerate(origin) if rows[t][1]]
     return [[origin[i], float(written[i])] for i in _simplify(times, gains, written, anchors)]
+
+
+def duck_camera(clips: list[dict], ctx: SimpleNamespace) -> None:
+    """Lower the main track's own sound where the music leads, as Trove's mix does.
+
+    Call after ``build_audio``, which plans the curve.  Clips are changed in place.
+    """
+    curve = getattr(ctx, "camera_curve", None)
+    if curve is None:
+        return
+    items = {item.get("id"): item for item in main_track(ctx.timeline)["items"]}
+    for clip in clips:
+        item = items.get(clip.get("attrs", {}).get("data-trove"), {})
+        entry = ctx.media_index.get(item.get("media") or "", {})
+        if (Path(clip["src"]).suffix.lower().lstrip(".") not in _VIDEO_EXTENSIONS
+                or not clip.get("volume", 1) or entry.get("has_audio") is False):
+            continue
+        start, end = clip["time"]
+        overrides = clip.get("overrides", [])
+        whole = next((override for override in overrides if "at" not in override), None)
+        points = _volume_points(curve, clip["at"], clip["at"] + end - start, start, (whole or {}).get("volume"))
+        if len(points) > MAX_POINTS:
+            ctx.notes.append(f"Camera sound {clip['id']}: too many volume changes for one clip; not lowered under the music")
+        elif points and whole is not None:
+            whole["volume"] = points
+        elif points:
+            clip["overrides"] = [{"volume": points}, *overrides]
 
 
 def _music_bed_db(ctx: SimpleNamespace, job_doc: dict) -> float:
@@ -188,7 +239,7 @@ def _music_fades(item: dict, music: list[dict], programme_end: int, rate) -> lis
     return [round(min(fade_in, seconds), 3), round(min(fade_out, seconds), 3)]
 
 
-def _clips(item: dict, role: str, ctx: SimpleNamespace, job_doc: dict, curve: _MusicCurve | None,
+def _clips(item: dict, role: str, ctx: SimpleNamespace, job_doc: dict, curve: _MusicCurve | _CameraCurve | None,
            level: float, fades: list[float], assets: dict[Path, str]) -> Iterator[dict]:
     clip_id = item["id"]
     if not isinstance(clip_id, str) or not clip_id or not _timing(item):
@@ -212,12 +263,12 @@ def _clips(item: dict, role: str, ctx: SimpleNamespace, job_doc: dict, curve: _M
     if Path(clip["src"]).suffix.lower().lstrip(".") in _VIDEO_EXTENSIONS:
         clip["sound"] = True  # OpenFilm emits <audio> although the container holds video.
 
-    points = _volume_points(curve, at, at + duration, start) if curve is not None and curve.silent and volume else []
+    points = _volume_points(curve, at, at + duration, start) if curve is not None and volume else []
     chunks = [points]
     if len(points) > MAX_POINTS:
         # Split at shared points instead of losing transitions.
         chunks = [points[i:i + MAX_POINTS] for i in range(0, len(points) - 1, MAX_POINTS - 1)]
-        ctx.notes.append(f"Music {clip_id}: split into {len(chunks)} clips to keep the ducking curve within OpenFilm's point limit")
+        ctx.notes.append(f"{'Music' if role == 'music' else 'Audio'} {clip_id}: split into {len(chunks)} clips to keep the ducking curve within OpenFilm's point limit")
     for index, keys in enumerate(chunks):
         first, last = index == 0, index == len(chunks) - 1
         a = low if first else keys[0][0]
@@ -233,8 +284,10 @@ def build_audio(tracks: list[dict], ctx: SimpleNamespace) -> dict[str, list[dict
     """Build music and effects clips.
 
     A clip's ``volume`` is its base level; OpenFilm multiplies the automation
-    points and fades by it, so the points hold only Trove's mix gain.
+    points and fades by it, so the points hold only Trove's mix gain.  The plan
+    for the camera's own sound is left in ``ctx.camera_curve`` for ``duck_camera``.
     """
+    ctx.camera_curve = None
     result: dict[str, list[dict]] = {"music": [], "sfx": []}
     items = [(track, item) for track in tracks if track.get("enabled", True) for item in track.get("items", [])
              if track.get("kind") == "audio" or item.get("type") in ("audio", "sound")]
@@ -246,24 +299,25 @@ def build_audio(tracks: list[dict], ctx: SimpleNamespace) -> dict[str, list[dict
         ctx.notes.append(f"OpenFilm audio: could not read the job: {error}")
         return result
     music = [item for track, item in items if _timing(item) and _role(track, item) == "music"]
-    curve, bed, programme_end = None, 1.0, 0
+    curve, camera, bed, programme_end = None, None, 1.0, 0
     if music:
         try:
             programme_end = max((item["at"] + item["frames"] for item in main_track(ctx.timeline)["items"] if _timing(item)), default=0)
             bed = 10 ** (_music_bed_db(ctx, job_doc) / 20)
-            curve = _music_curve(ctx, job_doc, music)
+            curve, camera = _mix_curves(ctx, job_doc, music)
         except (KeyError, AttributeError, OSError, RoughCutError, TypeError, ValueError) as error:
             ctx.notes.append(f"OpenFilm music: could not plan ducking ({error}); keeping base levels")
-    if curve is not None and curve.silent:
-        ctx.notes.append("OpenFilm music goes quiet where Trove lets the camera lead; "
-                         "camera sound is not lowered under the music and final loudness is not normalised")
+    ctx.camera_curve = camera
+    if camera is not None:
+        ctx.notes.append("OpenFilm volume points follow Trove's mix of music and camera sound; "
+                         "final loudness is not normalised")
     assets: dict[Path, str] = {}
     for track, item in items:
         try:
             role = _role(track, item)
             is_music = role == "music"
             fades = _music_fades(item, music, programme_end, ctx.rate) if is_music and _timing(item) else [0.0, 0.0]
-            clips = list(_clips(item, role, ctx, job_doc, curve if is_music else None, bed if is_music else 1.0, fades, assets))
+            clips = list(_clips(item, role, ctx, job_doc, curve if is_music else camera, bed if is_music else 1.0, fades, assets))
             result["music" if is_music else "sfx"].extend(clips)
         except Exception as error:  # one bad item, including a failed ffmpeg rewrap, must not lose the rest
             ctx.notes.append(f"Audio {item.get('id', '?')}: {error}; skipped")
