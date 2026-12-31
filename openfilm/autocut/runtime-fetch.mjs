@@ -1,11 +1,26 @@
 import { cp, lstat, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { googleKeyNames, mapCacheDir, mapEnv, mapRuntimeDir, npmCommand, redact, runCommand } from './map-runner.mjs';
 
 // Trove v2026.12.30: scripts and their lockfile/assets must travel together.
 export const MAP_RUNTIME_REF = '93dff6c3ade46fad8406c8652432eb10aa506895';
-const skill = 'skills/media/trove-video-mapview';
+// The first commit whose ingest skips this plugin's own output. Move it to a release when one has it.
+export const PYTHON_RUNTIME_REF = '45968f10c31a3c011f6b4d1adb6a9dbfdb1779cc';
+const media = 'skills/media';
+const skill = `${media}/trove-video-mapview`;
 const sections = ['scripts', 'assets'];
+const mapParts = sections.map((part) => [`${skill}/${part}`, part]);
+// The layout ../install.mjs makes: roughcut finds its companion skills beside its own scripts folder.
+const pythonParts = [
+  ...sections.map((part) => [`${media}/trove-auto-cut/${part}`, part]),
+  ...[
+    'trove-ffmpeg/scripts', 'trove-ffmpeg/SKILL.md',
+    'trove-cinetic-studio/scripts/rhythm.py', 'trove-cinetic-studio/SKILL.md',
+    'trove-broll-ingest/assets/luts', 'trove-broll-ingest/SKILL.md',
+    'trove-video-mapview/scripts', 'trove-video-mapview/SKILL.md',
+  ].map((part) => [`${media}/${part}`, part]),
+];
 const limit = 40 * 1024 * 1024;
 const pending = new Map();
 
@@ -38,7 +53,7 @@ async function copyRuntime(from, to) {
 }
 
 async function boundedBody(response, max) {
-  if (!response.ok || !response.body) throw new Error(`GitHub map runtime download failed (HTTP ${response.status}).`);
+  if (!response.ok || !response.body) throw new Error(`GitHub runtime download failed (HTTP ${response.status}).`);
   const chunks = [];
   const reader = response.body.getReader();
   let size = 0;
@@ -47,7 +62,7 @@ async function boundedBody(response, max) {
       const { done, value } = await reader.read();
       if (done) return Buffer.concat(chunks, size);
       size += value.byteLength;
-      if (size > max) throw new Error('GitHub map runtime exceeded its download size limit.');
+      if (size > max) throw new Error('GitHub runtime exceeded its download size limit.');
       chunks.push(value);
     }
   } finally {
@@ -55,27 +70,30 @@ async function boundedBody(response, max) {
   }
 }
 
-async function fetchRuntime(dir, ref, fetchImpl, signal) {
+/** Download `parts` ([path in the repo, path in dir]) at one commit. */
+async function fetchRuntime(dir, parts, ref, fetchImpl, signal) {
   // Select plain files from the git tree instead of extracting an entire repo
   // or trusting archive permissions, links, paths, or unrelated contents.
   const opts = { signal };
   const encodedRef = encodeURIComponent(ref);
   const url = `https://api.github.com/repos/bravew/trove/git/trees/${encodedRef}?recursive=1`;
   const tree = JSON.parse(await boundedBody(await fetchImpl(url, opts), 10 * 1024 * 1024));
-  if (!Array.isArray(tree.tree) || tree.truncated) throw new Error('GitHub did not return a complete map runtime tree.');
+  if (!Array.isArray(tree.tree) || tree.truncated) throw new Error('GitHub did not return a complete runtime tree.');
   let bytes = 0;
   for (const entry of tree.tree) {
-    if (entry.type !== 'blob' || !entry.path.startsWith(`${skill}/`)) continue;
-    const rel = entry.path.slice(skill.length + 1).split('/');
-    if (!sections.includes(rel[0]) || rel.length < 2 || !rel.every(safePart)) continue;
+    if (entry.type !== 'blob') continue;
+    const part = parts.find(([from]) => entry.path === from || entry.path.startsWith(`${from}/`));
+    if (!part) continue;
+    const rel = `${part[1]}${entry.path.slice(part[0].length)}`.split('/');
+    if (!rel.every(safePart)) continue;
     if (!['100644', '100755'].includes(entry.mode) || !Number.isSafeInteger(entry.size) || entry.size < 0) {
-      throw new Error('GitHub map runtime contains an unexpected file type or size.');
+      throw new Error('GitHub runtime contains an unexpected file type or size.');
     }
     bytes += entry.size;
-    if (bytes > limit) throw new Error('GitHub map runtime exceeded its download size limit.');
+    if (bytes > limit) throw new Error('GitHub runtime exceeded its download size limit.');
     const rawUrl = `https://raw.githubusercontent.com/bravew/trove/${encodedRef}/${entry.path.split('/').map(encodeURIComponent).join('/')}`;
     const content = await boundedBody(await fetchImpl(rawUrl, opts), entry.size);
-    if (content.byteLength !== entry.size) throw new Error('GitHub map runtime file size did not match its tree entry.');
+    if (content.byteLength !== entry.size) throw new Error('GitHub runtime file size did not match its tree entry.');
     const target = path.join(dir, ...rel);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, content, { flag: 'wx' });
@@ -130,7 +148,7 @@ async function prepare(dir, { ref, fetchImpl, execImpl, say, signal }) {
       } else {
         source = 'github';
         report('Downloading the Trove map runtime…');
-        await fetchRuntime(stage, ref, fetchImpl, signal);
+        await fetchRuntime(stage, mapParts, ref, fetchImpl, signal);
       }
       if (!(await mapRuntimeStatus(stage)).installed) throw new Error('The map runtime source is incomplete.');
       await installDeps(stage, { execImpl, say: report, signal });
@@ -160,6 +178,45 @@ export async function ensureMapRuntime({ destDir = mapRuntimeDir, ref = process.
   const dir = path.resolve(destDir);
   if (pending.has(dir)) return pending.get(dir);
   const task = prepare(dir, { ref, fetchImpl, execImpl, say, signal });
+  pending.set(dir, task);
+  try { return await task; } finally { pending.delete(dir); }
+}
+
+const pythonReady = async (dir) => (await Promise.all([
+  'scripts/uv.lock', 'scripts/roughcut/cli.py', 'assets/labels/label.html', 'trove-ffmpeg/SKILL.md',
+].map((file) => is(path.join(dir, file), 'isFile')))).every(Boolean);
+
+async function preparePython(dir, { ref, fetchImpl, say, signal }) {
+  const lines = [];
+  const report = (line) => { lines.push(line); say?.(line); };
+  let stage;
+  try {
+    signal?.throwIfAborted();
+    if (await pythonReady(dir)) return { ok: true, dir, source: 'bundled', lines };
+    await mkdir(path.dirname(dir), { recursive: true });
+    stage = await mkdtemp(path.join(path.dirname(dir), '.python-runtime-'));
+    report("Downloading Trove's rough-cut code (about 9 MB)…");
+    await fetchRuntime(stage, pythonParts, ref, fetchImpl, signal);
+    if (!(await pythonReady(stage))) throw new Error('The downloaded code is incomplete.');
+    signal?.throwIfAborted();
+    // Only an incomplete copy can be here, and nothing in this folder is the person's.
+    await rm(dir, { recursive: true, force: true });
+    await rename(stage, dir);
+    report("Trove's rough-cut code: ready.");
+    return { ok: true, dir, source: 'github', lines };
+  } catch (error) {
+    report(signal?.aborted ? 'Download of the rough-cut code cancelled.' : `Trove's rough-cut code could not be downloaded: ${error.message}`);
+    return { ok: false, dir, lines };
+  } finally {
+    if (stage) await rm(stage, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Trove's Python code, for a plugin added from its GitHub folder: that copies only the folder itself. */
+export async function ensurePythonRuntime({ destDir = fileURLToPath(new URL('./python-runtime', import.meta.url)), ref = process.env.TROVE_OPENFILM_REF || PYTHON_RUNTIME_REF, fetchImpl = fetch, say, signal } = {}) {
+  const dir = path.resolve(destDir);
+  if (pending.has(dir)) return pending.get(dir);
+  const task = preparePython(dir, { ref, fetchImpl, say, signal });
   pending.set(dir, task);
   try { return await task; } finally { pending.delete(dir); }
 }
