@@ -98,7 +98,8 @@ def assemble(ctx: SimpleNamespace) -> dict:
         ctx.notes.append('Straight cuts only: no dissolves, photo moves or colour grading.')
         return {'main': straight(pictures, ctx), 'heads': []}
 
-    picture = extension(ctx, 'picture', 'build_main_track', (pictures,), simple_picture)
+    # Maps go along so a dissolve after one becomes a hard cut rather than a fade from black.
+    picture = extension(ctx, 'picture', 'build_main_track', (pictures + maps,), simple_picture)
     map_clips = extension(ctx, 'maps', 'build_maps', (), lambda: straight(maps, ctx)) if maps else []
     title_clips = extension(ctx, 'titles', 'build_titles', (titles,), list) if titles else []
     audio = extension(ctx, 'audio', 'build_audio', (timeline['tracks'],), dict)

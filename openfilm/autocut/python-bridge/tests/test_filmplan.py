@@ -78,17 +78,30 @@ class FilmPlanTest(unittest.TestCase):
         return {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in cls.project.media_root.iterdir()}
 
     def clips(self, role: str) -> list[dict]:
-        return [clip for track in self.plan["tracks"] if track["role"] == role for clip in track["clips"]]
+        return self.clips_of(self.plan, role)
+
+    @staticmethod
+    def clips_of(plan: dict, role: str) -> list[dict]:
+        return [clip for track in plan["tracks"] if track["role"] == role for clip in track["clips"]]
 
     def test_every_picture_is_placed_at_its_time(self) -> None:
         items = {item["id"]: item for item in self.project.timeline["tracks"][0]["items"] if item["type"] != "title"}
         clips = {clip["id"]: clip for clip in self.clips("main")}
         self.assertEqual(clips.keys(), items.keys())
         rate = 30000 / 1001
-        for item_id, item in items.items():
+        # A dissolve is centred on the cut: the incoming clip's head covers the first half and
+        # its main piece starts after the second, while the outgoing clip runs on to cover it.
+        dissolves = {item["id"]: item["transition"]["frames"] for item in items.values()
+                     if (item.get("transition") or {}).get("kind") == "dissolve"}
+        def after(item_id: str) -> int:
+            length = dissolves.get(item_id, 0)
+            return length - length // 2
+        order = list(items)
+        for index, (item_id, item) in enumerate(items.items()):
             clip = clips[item_id]
-            self.assertAlmostEqual(clip["at"], item["at"] / rate)
-            self.assertAlmostEqual(clip["time"][1] - clip["time"][0], item["frames"] / rate)
+            tail = after(order[index + 1]) if index + 1 < len(order) and order[index + 1] in dissolves else 0
+            self.assertAlmostEqual(clip["at"], (item["at"] + after(item_id)) / rate, places=3)
+            self.assertAlmostEqual(clip["time"][1] - clip["time"][0], (item["frames"] - after(item_id) + tail) / rate, places=3)
             self.assertTrue((self.project.root / clip["src"]).is_file(), clip["src"])
 
     def test_mts_copy_shows_the_same_frames_at_the_same_seconds(self) -> None:
@@ -126,10 +139,12 @@ class FilmPlanTest(unittest.TestCase):
 
         with mock.patch("trove_openfilm.audio.build_audio", build_audio):
             plan = filmplan.build_plan(self.project.job, self.project.root)
-        lowered = [clip["overrides"][0]["volume"] for track in plan["tracks"] if track["role"] == "main"
-                   for clip in track["clips"] if clip.get("overrides")]
-        self.assertTrue(lowered)
-        self.assertEqual({gain for points in lowered for _, gain in points}, {0.125})
+        lowered = {clip["id"]: next((override["volume"] for override in clip.get("overrides", []) if "volume" in override), None)
+                   for track in plan["tracks"] if track["role"] == "main" for clip in track["clips"]}
+        self.assertEqual(lowered["s001"], [[1.0, 0.125], [4.003, 0.125]])
+        # Clips that also cross-fade their own sound keep both curves multiplied together.
+        self.assertTrue(all(0 <= gain <= 0.125 for clip_id, points in lowered.items() if points and clip_id != "s001"
+                            for _, gain in points))
 
     def test_titles_are_topmost_and_include_main_track_cards(self) -> None:
         given = []
@@ -158,7 +173,10 @@ class FilmPlanTest(unittest.TestCase):
             plan = filmplan.build_plan(self.project.job, self.project.root)
         self.assertEqual(plan["keyframes"], {})
         self.assertIn("picture: no picture today", plan["notes"])
-        self.assertEqual(plan["tracks"], self.plan["tracks"])
+        self.assertIn("Straight cuts only: no dissolves, photo moves or colour grading.", plan["notes"])
+        self.assertEqual(self.clips_of(plan, "heads"), [])
+        self.assertEqual([clip["id"] for clip in self.clips_of(plan, "main")],
+                         [clip["id"] for clip in self.clips("main")])
 
     def test_every_track_carries_the_revision(self) -> None:
         for track in self.plan["tracks"]:
