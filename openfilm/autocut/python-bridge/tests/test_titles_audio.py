@@ -283,6 +283,23 @@ def test_a_curve_over_the_point_limit_becomes_adjoining_clips(tmp_path: Path, fo
     assert parts[-1]["overrides"][0]["fade"] == [0.0, MUSIC_FADE_S] and "fade" not in parts[0]["overrides"][0]
 
 
+def test_a_curve_at_the_point_limit_is_an_expression_ffmpeg_accepts() -> None:
+    """OpenFilm nests one ffmpeg eval term per point, and ffmpeg gives up near 100 levels deep."""
+    if not CHECKOUT:
+        pytest.skip("needs an OpenFilm checkout (OPENFILM_CHECKOUT)")
+    lib = Path(CHECKOUT) / "packages" / "openfilm" / "src" / "media-tools.mjs"
+    script = (
+        f"import {{ fadeFilter }} from {json.dumps(lib.as_uri())};\n"
+        f"const points = Array.from({{ length: {MAX_POINTS} }}, (_, i) => [i * 0.5, i % 2 ? 1 : 0.1259]);\n"
+        f"process.stdout.write(fadeFilter({{ in: 0, out: 1.5, length: {MAX_POINTS} * 0.5, skip: 0, levels: points }}));\n"
+    )
+    built = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert built.returncode == 0 and built.stdout.startswith("aeval="), built.stderr
+    drawn = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=0.05",
+                            "-af", built.stdout, "-f", "null", "-"], capture_output=True, text=True)
+    assert drawn.returncode == 0, drawn.stderr
+
+
 def node_film(value: dict) -> str:
     """``film.html`` as OpenFilm writes it, refusing anything its reader objects to."""
     lib = Path(CHECKOUT) / "plugins" / "film" / "lib" / "film-doc.mjs"

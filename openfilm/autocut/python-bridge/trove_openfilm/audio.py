@@ -17,7 +17,10 @@ from roughcut.soundtrack import SONG_IN_S, dialogue_items, has_sound
 from roughcut.timeline import main_track
 
 SAMPLES_PER_SECOND = 20
-MAX_POINTS = 900
+# OpenFilm draws a clip's volume points as one ffmpeg `aeval` expression, each
+# point nested one level deeper. ffmpeg's evaluator gives up near 100 levels
+# (94 points pass, 96 fail), so a longer curve is split into adjoining clips.
+MAX_POINTS = 64
 ERROR_DB = 0.25
 # Exact silence is always kept. Below -60 dB four-decimal levels have limited
 # relative precision, so compare errors above that floor rather than log(0).
@@ -268,7 +271,7 @@ def _clips(item: dict, role: str, ctx: SimpleNamespace, job_doc: dict, curve: _M
     if len(points) > MAX_POINTS:
         # Split at shared points instead of losing transitions.
         chunks = [points[i:i + MAX_POINTS] for i in range(0, len(points) - 1, MAX_POINTS - 1)]
-        ctx.notes.append(f"{'Music' if role == 'music' else 'Audio'} {clip_id}: split into {len(chunks)} clips to keep the ducking curve within OpenFilm's point limit")
+        ctx.notes.append(f"{'Music' if role == 'music' else 'Audio'} {clip_id}: split into {len(chunks)} clips to keep each volume curve short enough for ffmpeg's expression limit")
     for index, keys in enumerate(chunks):
         first, last = index == 0, index == len(chunks) - 1
         a = low if first else keys[0][0]
