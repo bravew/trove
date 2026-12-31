@@ -2,7 +2,7 @@
 // every re-export runs in a fresh Node process, as a plugin action does.
 //
 //   OPENFILM_PLUGINS=<openfilm>/plugins node --import <openfilm>/packages/openfilm/src/kernel-names.mjs \
-//     --test openfilm/tests/film-merge-live.test.mjs
+//     --test openfilm/checks/film-merge-live.check.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

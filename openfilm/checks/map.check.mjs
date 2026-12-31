@@ -1,6 +1,6 @@
 /**
  * The OpenFilm `map` action and its runtime installer. Run with OpenFilm's
- * resolver: `node --import <openfilm>/packages/openfilm/src/kernel-names.mjs --test`.
+ * resolver: `node --import <openfilm>/packages/openfilm/src/kernel-names.mjs --test openfilm/checks/*.check.mjs`.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

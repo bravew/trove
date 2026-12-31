@@ -118,7 +118,7 @@ same `data-trove` as their main item, with `id` ending `-h`). Main-track clips c
 - CP1: `plugin.json`, `package.json`, `icon.svg`, `bridge.mjs`, `film-apply.mjs`,
   `runtime-install.mjs`, `roughcut-run.mjs`, `uv-env.mjs`, `skills/trove-autocut/SKILL.md`,
   `python-bridge/pyproject.toml`, `python-bridge/trove_openfilm/{__init__,__main__,build,filmplan,media}.py`,
-  `python-bridge/tests/test_filmplan.py`, `openfilm/install.mjs`, `setup`, `openfilm/tests/*` (CP1's own).
+  `python-bridge/tests/test_filmplan.py`, `openfilm/install.mjs`, `setup`, `openfilm/checks/*` (CP1's own).
   (Note: the `/btw` session `if-i-choose` is implementing CP1 in its own worktree.)
 - CP2: `python-bridge/trove_openfilm/picture.py`, `python-bridge/tests/test_picture.py`,
   and `python-bridge/tests/fixtures/` (its own fixture files).
@@ -128,10 +128,10 @@ same `data-trove` as their main item, with `id` ending `-h`). Main-track clips c
   mapview runtime copy helper exported — CP4 writes `openfilm/map-runtime.mjs` and a patch note
   for install.mjs if needed; do NOT edit `install.mjs` directly to avoid conflicts),
   `python-bridge/trove_openfilm/maps.py` (maps in JOB → plan items, exposed as `build_maps(ctx)`),
-  `openfilm/tests/map.test.mjs`.
+  `openfilm/checks/map.check.mjs`.
   CP1's `filmplan.py` will call `maps.build_maps(ctx)` inside try/except if present to include
   already-placed `map` items in the main track.
-- CP5: `film-merge.mjs`, `film-merge.test.mjs` (under `openfilm/tests/`), and `merge-run.mjs` or
+- CP5: `film-merge.mjs`, `film-merge.check.mjs` (under `openfilm/checks/`), and `merge-run.mjs` or
   `export-merge.mjs` (wrapper used by `exportFilm` via an optional hook CP1 calls if present).
   Design `film-merge.mjs` to export `mergeFilmValue(basePlan, currentValue, newPlan, opts) -> { value, conflicts, applied, skipped, notes, userOwnedIds }`. CP1's `film-apply.mjs` will call `film-merge.mjs#mergeFilmValue` dynamically (`import('./film-merge.mjs').catch(() => null)`), falling back to CP1's simple overwrite-only-when-unmodified logic. So CP5 never edits `film-apply.mjs`.
 - CP6: `skills/trove-autocut/SKILL.md` + `skills/trove-autocut/references/`, `openfilm/README.md`,

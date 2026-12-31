@@ -1,5 +1,6 @@
 /**
- * The plugin as OpenFilm reads and runs it: `node --test openfilm/tests/`.
+ * The plugin as OpenFilm reads and runs it. These checks are named so `bun test tests` (CI) does not pick them up:
+ * `node --import <openfilm>/packages/openfilm/src/kernel-names.mjs --test openfilm/checks/*.check.mjs`.
  * What needs OpenFilm itself uses the checkout in OPENFILM_ROOT (default: beside this repository) and is skipped without one.
  */
 import assert from 'node:assert/strict';
