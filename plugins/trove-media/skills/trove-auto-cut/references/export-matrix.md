@@ -201,3 +201,11 @@ decides.
   names them.
 - Styled joins become plain dissolves. The project plays once, without the
   loop seam. Use the MP4 export for a display that needs those effects.
+
+## OpenFilm (plugin)
+
+To continue in Cut, install and enable the separate [OpenFilm plugin](https://github.com/bravew/trove/tree/main/openfilm)
+then run `openfilm trove-autocut export --job JOB` in the OpenFilm project.
+Edit `film.html` from then on. The plugin merges later exports with Cut edits,
+but those edits do not travel back to the storyboard or other Trove exports.
+Finish the edited film in OpenFilm.
