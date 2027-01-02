@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { applyPlan } from '../autocut/film-apply.mjs';
+import { publishPlan } from '../autocut/export-run.mjs';
 
 const repo = fileURLToPath(new URL('../..', import.meta.url));
 const plugin = join(repo, 'openfilm/autocut');
@@ -169,6 +170,63 @@ describe('film-apply', { skip }, () => {
     const result = await applyPlan({ film: f, root, plan: plan(2), base: plan(1), merge });
     assert.deepEqual([result.action, result.applied, result.conflicts], ['merged', true, ['b1: length']]);
     assert.match(read(root), /b\.mp4#t=0,0\.5/);
+  });
+
+  test('an older export with a stale revision falls back to a separate timeline', async () => {
+    const f = await film(), root = folder();
+    await applyPlan({ film: f, root, plan: plan(2) });
+    const text = read(root);
+    const result = await publishPlan({ film: f, root, folder: folder(), plan: plan(3, { root }) });
+    assert.equal(result.action, 'timeline');
+    assert.equal(read(root), text);
+    const merge = await import('../autocut/film-merge.mjs');
+    const stale = await applyPlan({ film: f, root, base: plan(1), plan: plan(4), merge });
+    assert.equal(stale.action, 'timeline');
+    assert.equal(read(root), text);
+  });
+
+  for (const committed of [true, false]) test(`interrupted export ${committed ? 'after' : 'before'} the film write uses the right base`, async () => {
+    const f = await film(), root = folder(), job = folder();
+    const publish = (revision, volume, lib = f) => {
+      const next = plan(revision, { root });
+      next.tracks[1].clips[0].volume = volume;
+      return publishPlan({ film: lib, root, folder: job, plan: next });
+    };
+    await publish(1, 1);
+    await assert.rejects(publish(2, 0.5, { ...f, async changeProjectFilm(...args) {
+      if (committed) await f.changeProjectFilm(...args);
+      throw new Error('interrupted');
+    } }), /interrupted/);
+    const edit = committed ? 1 : 0.5;
+    await f.changeProjectFilm(root, (value) => {
+      value.tracks[1].clips[0].volume = edit;
+      return { value };
+    });
+    const report = await publish(3, 0.25);
+    assert.ok(report.conflicts.includes('s1.volume'));
+    assert.equal((await f.readProjectFilm(root)).value.tracks[1].clips[0].volume ?? 1, edit);
+    assert.equal(JSON.parse(read(job, 'openfilm/base-plan.json')).revision, 3);
+    const text = read(root);
+    assert.equal((await publish(3, 0.25)).action, 'unchanged');
+    assert.equal(read(root), text);
+  });
+
+  test('removing all the clips in Cut keeps deletions, stage and project settings on re-export', async () => {
+    const f = await film(), root = folder();
+    const merge = await import('../autocut/film-merge.mjs');
+    await applyPlan({ film: f, root, plan: plan(1) });
+    await f.changeProjectFilm(root, (value) => {
+      for (const track of value.tracks) track.clips = [];
+      value.stage = { w: 1280, h: 720 };
+      return { value };
+    });
+    await f.patchProjectSettings(root, { fps: 25 });
+    const result = await applyPlan({ film: f, root, plan: plan(2), base: plan(1), merge });
+    const { value } = await f.readProjectFilm(root);
+    assert.equal(value.tracks.flatMap((track) => track.clips).length, 0);
+    assert.deepEqual(value.stage, { w: 1280, h: 720 });
+    assert.equal((await f.readProjectSettings(root)).fps, 25);
+    assert.match(result.notes.join(' '), /deleted in Cut/);
   });
 
   test('a named target is always a timeline of its own, inside timelines/', async () => {

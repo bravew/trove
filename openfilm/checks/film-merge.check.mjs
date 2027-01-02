@@ -234,6 +234,54 @@ test('merges keyframes by name, prunes unused generated motion and preserves cus
   assert.deepEqual(zero.value.keyframes, {}, 'explicitly tells filmHtml to remove the old keyframes');
 });
 
+test('repartitioning audio preserves the edited group without doubling playback', () => {
+  const music = (...ends) => plan(track('music', ends.map((end, i) => {
+    const start = ends[i - 1] ?? 0;
+    return clip(i ? `song--audio-${i + 1}` : 'song', start, { src: 'song.mp3', time: [start, end],
+      attrs: { 'data-trove': 'song', 'data-sound-role': 'music' } });
+  })));
+  for (const [base, next] of [[music(10, 20), music(20)], [music(20), music(10, 20)], [music(10, 20), music(8, 20)]]) {
+    const ours = planToValue(base);
+    clips(ours).at(-1).volume = 0.3;
+    const result = mergeFilmValue(base, ours, next);
+    assert.deepEqual(clips(result.value), clips(ours));
+    assert.match(result.notes.join(' '), /audio.*song/);
+    assert.equal(mergeFilmValue(next, result.value, next).changed, false);
+    assert.deepEqual(clips(mergeFilmValue(base, planToValue(base), next).value), clips(next));
+  }
+});
+
+test('an edited camera clip never plays over a new detached copy of its own sound', () => {
+  const base = plan(track('main', [clip('cam', 0)]));
+  const ours = planToValue(base);
+  shot(ours, 'cam').volume = 0.4;
+  const next = structuredClone(base);
+  const link = { 'data-trove': 'cam', 'data-link': 'cam' };
+  Object.assign(shot(next, 'cam'), { volume: 0, attrs: link });
+  next.tracks.push(track('sfx', [0, 1].map((i) => clip(`cam--audio-${i + 1}`, i, {
+    src: 'cam.mp4', sound: true, time: [i, i + 1], attrs: { ...link, 'data-sound-role': 'footage' },
+  }))));
+  const result = mergeFilmValue(base, ours, next);
+  assert.deepEqual(clips(result.value), clips(ours));
+  assert.equal(mergeFilmValue(next, result.value, next).changed, false);
+});
+
+test('removing photo motion cannot detach keyframes edited in Cut', () => {
+  const base = plan(track('main', [clip('p', 0, { src: 'p.jpg', style: 'object-fit: contain; animation: p--scale 2s linear' })]));
+  base.keyframes['p--scale'] = 'to { scale: 1.1 }';
+  const ours = planToValue(base);
+  ours.keyframes['p--scale'] = 'to { scale: 1.5 }';
+  const next = structuredClone(base);
+  next.keyframes = {};
+  shot(next, 'p').style = 'object-fit: cover';
+  const result = mergeFilmValue(base, ours, next);
+  assert.match(shot(result.value, 'p').style, /animation: p--scale/);
+  assert.match(shot(result.value, 'p').style, /object-fit: cover/);
+  assert.deepEqual(result.value.keyframes, ours.keyframes);
+  assert.ok(result.conflicts.includes('keyframes.p--scale'));
+  assert.equal(mergeFilmValue(next, result.value, next).changed, false);
+});
+
 test('detects Trove films from track or clip attrs, not paths, user links or text mentions', () => {
   const value = { tracks: [{ clips: [clip('a', 0, { attrs: { title: 'data-autocut-revision', 'data-link': 'a' } })] }] };
   assert.equal(isTroveFilm('<!-- <body data-autocut-revision="5"> --><body title="data-autocut-revision">', value), false);

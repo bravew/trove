@@ -1,6 +1,7 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 
 const REV = 'data-autocut-revision';
+const BASE = 'data-autocut-base';
 const TROVE = 'data-trove';
 const LINK = 'data-link';
 const has = (object, key) => Object.hasOwn(object ?? {}, key);
@@ -99,7 +100,7 @@ function normal(value, film) {
 
 function withoutRevision(row) {
   const { attrs, ...other } = row;
-  const rest = Object.fromEntries(Object.entries(attrs ?? {}).filter(([name]) => name !== REV));
+  const rest = Object.fromEntries(Object.entries(attrs ?? {}).filter(([name]) => name !== REV && name !== BASE));
   return Object.keys(rest).length ? { ...other, attrs: rest } : other;
 }
 const semanticFilm = (value) => ({ ...value, tracks: value.tracks.map((track) => ({
@@ -229,7 +230,7 @@ function mergeClip(b, o, n, pick, film) {
 
 const isHead = (clip) => [clip.attrs?.[TROVE], clip.attrs?.[LINK]].some((id) => id && clip.id === `${id}-h`);
 const clipGroup = (clip) => clip.attrs?.[LINK] || clip.attrs?.[TROVE] || clip.id;
-function protectedGroups(base, ours, next, placementChanged, notes) {
+function protectedGroups(base, ours, next, placementChanged, clipChanged, notes) {
   const aliases = new Map();
   for (const { clip } of base.values()) for (const key of [clip.id, clip.attrs?.[TROVE], clip.attrs?.[LINK]]) {
     if (key) aliases.set(key, clipGroup(clip));
@@ -258,16 +259,25 @@ function protectedGroups(base, ours, next, placementChanged, notes) {
     ));
     const dissolve = [...original, ...planned].some(({ clip }) => isHead(clip))
       && original.some((entry) => !ours.has(entry.clip.id) || placementChanged(entry, ours.get(entry.clip.id)));
-    if (split || dissolve) {
+    // A chunk's id is positional, not a stable source interval. Mixing two partitions can play audio twice.
+    const audio = (original.length > 1 || planned.length > 1)
+      && [...original, ...planned].some(({ clip }) => clip.attrs?.['data-sound-role'])
+      && (original.length !== planned.length || original.some(({ clip }) => !next.has(clip.id)
+        || !equal(clip.time, next.get(clip.id).clip.time)))
+      && original.some((entry) => !ours.has(entry.clip.id) || clipChanged(entry, ours.get(entry.clip.id)));
+    if (split || dissolve || audio) {
       frozen.add(group);
-      notes.push(split ? `Kept the user split of ${group} and all its pieces` : `Kept the user-edited dissolve stretch ${group}`);
+      notes.push(split ? `Kept the user split of ${group} and all its pieces`
+        : audio ? `Kept the edited audio group ${group} because its chunk boundaries changed`
+          : `Kept the user-edited dissolve stretch ${group}`);
     }
   }
   return (clip) => frozen.has(groupOf(clip));
 }
 
+const animation = ([key]) => key === 'animation' || key === 'animation-name';
 function animatedNames(clip, film) {
-  const values = styleParts(clip.style, film).filter(([key]) => key === 'animation' || key === 'animation-name').map(([, value]) => value);
+  const values = styleParts(clip.style, film).filter(animation).map(([, value]) => value);
   for (const override of clip.overrides ?? []) values.push(override.style?.animation, override.style?.animationName, override.split?.animation);
   return values.filter((value) => typeof value === 'string').flatMap((value) => value.match(/[\w-]+/g) ?? []);
 }
@@ -414,12 +424,13 @@ export function mergeFilmValue(basePlan, currentValue, newPlan, opts = {}) {
   const rawO = clipIndex(currentValue, ourKeys);
   const placementChanged = (from, to) => from.track !== to.track || timing.some((field) => !equal(from.clip[field], to.clip[field]));
   const clipChanged = (base, ours) => placementChanged(base, ours) || !equal(withoutRevision(base.clip), withoutRevision(ours.clip));
-  const frozen = protectedGroups(B, O, N, placementChanged, notes);
+  const frozen = protectedGroups(B, O, N, placementChanged, clipChanged, notes);
   const stage = pick(b.stage, o.stage, n.stage, 'stage');
   const revision = newPlan.revision == null ? undefined : String(newPlan.revision);
+  const baseId = newPlan.tracks[0]?.attrs?.[BASE];
   const refreshRevision = (row, next, previous) => {
     const stamp = next?.attrs?.[REV] ?? (has(previous?.attrs, REV) ? revision ?? previous.attrs[REV] : undefined);
-    return stamp === undefined ? row : { ...row, attrs: { ...row.attrs, [REV]: stamp } };
+    return stamp === undefined ? row : { ...row, attrs: { ...row.attrs, [REV]: stamp, ...(baseId ? { [BASE]: baseId } : {}) } };
   };
   const common = (keys) => keys.filter((key) => BT.has(key) && OT.has(key) && NT.has(key));
   const [bo, oo, no] = [baseKeys, ourKeys, nextKeys].map(common);
@@ -482,6 +493,18 @@ export function mergeFilmValue(basePlan, currentValue, newPlan, opts = {}) {
       const edited = clipChanged(base, ours);
       if (edited) kept.add(id);
       const candidate = mergeClip(withoutRevision(base.clip), withoutRevision(ours.clip), withoutRevision(next.clip), pick, film);
+      // A Cut keyframe edit also owns its animation reference. Keep the other CSS changes from Trove.
+      if (candidate.style !== ours.clip.style) {
+        const names = new Set(animatedNames(candidate, film));
+        const lost = animatedNames({ style: ours.clip.style }, film).filter((name) => !names.has(name)
+          && has(o.keyframes, name) && o.keyframes[name] !== b.keyframes?.[name]);
+        if (lost.length) {
+          candidate.style = styleText([...styleParts(candidate.style, film).filter((entry) => !animation(entry)),
+            ...styleParts(ours.clip.style, film).filter(animation)]);
+          for (const name of lost) conflicts.add(`keyframes.${name}`);
+          kept.add(id);
+        }
+      }
       const clip = refreshRevision(fitClip(candidate, withoutRevision(ours.clip), withoutRevision(next.clip), stage, film, notes), next.clip, ours.clip);
       const track = pick(base.track, ours.track, next.track, `${id}.track`);
       placements.push({ clip: equal(clip, ours.clip) ? rawO.get(id).clip : clip, track, ours, protect: edited });

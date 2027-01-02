@@ -3,6 +3,12 @@ import { join } from 'node:path';
 
 const REVISION = 'data-autocut-revision';
 
+/** Legacy films have no stamp. Mixed stamps are not a safe merge base. */
+export function baseStamp(value) {
+  const ids = new Set(value?.tracks.map((track) => track.attrs?.['data-autocut-base']).filter(Boolean));
+  return ids.size > 1 ? null : ids.values().next().value;
+}
+
 /** A plan as the film library takes a film. The track names go to the project's settings, not the film. */
 export const filmValue = (plan) => structuredClone({
   stage: { w: plan.size[0], h: plan.size[1] },
@@ -16,7 +22,7 @@ const stable = (value) => JSON.stringify(value, (_key, x) => (x && typeof x === 
   ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const same = (film, a, b) => stable(written(film, a)) === stable(written(film, b));
 
-const isEmpty = (current) => !current.text.trim() || Boolean(current.value && !current.value.tracks.some((track) => track.clips.length));
+const isEmpty = (current) => current.value && !current.value.tracks.some((track) => track.clips.length);
 
 /** A film for `timelines/<name>/`: its files are two folders up. */
 function inTimeline(value) {
@@ -81,14 +87,18 @@ export async function applyPlan({ film, root, plan, base = null, merge = null, t
   await film.changeProjectFilm(root, (value, current) => {
     // Runs again when the film changes meanwhile, so each try starts over.
     result = { action: 'unchanged', film: film.FILM_FILE, conflicts: [], notes: [], applied: true };
-    if (isEmpty(current)) {
+    if (!current.text.trim() || (!base && isEmpty(current))) {
       result.action = 'created';
       return { value: next };
     }
     result = null;
     if (!current.value || !base) return null;
     const ours = current.value.tracks.some((track) => track.attrs?.[REVISION] !== undefined || track.clips.some((clip) => clip.attrs?.['data-trove']));
-    if (!ours) return null;
+    // Recheck inside Studio's retry loop in case another export won the write.
+    const stamp = baseStamp(value);
+    if (!ours || stamp === null || stamp !== baseStamp(base)) return null;
+    // Before content stamps, an interrupted export left only the storyboard revision as evidence.
+    if (!stamp && value.tracks.some(({ attrs }) => attrs?.[REVISION] != null && attrs[REVISION] !== String(base.revision))) return null;
     if (same(film, value, filmValue(base))) {
       const action = same(film, value, next) ? 'unchanged' : 'updated';
       result = { action, film: film.FILM_FILE, conflicts: [], notes: [], applied: true };
