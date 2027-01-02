@@ -49,7 +49,7 @@ while [[ $# -gt 0 ]]; do
     --role) ROLE_ARG="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
     --help|-h)
-      echo "Usage: ./setup [--host claude|cursor|codex|opencode|antigravity|gemini|copilot|agents|all]... [--role dev|design|pm|devops|all]"
+      echo "Usage: ./setup [--host claude|cursor|codex|opencode|antigravity|gemini|copilot|agents|openfilm|all]... [--role dev|design|pm|devops|all]"
       echo "       ./setup --uninstall  (all managed hosts, not manual installations)"
       echo "Google: use antigravity (agy plugin copies) or, for supported accounts, gemini"
       echo "(Gemini CLI live links with native consent). Neither uses gemini-api."
@@ -254,6 +254,12 @@ lock_google_setup() {
 
 if [[ "$UNINSTALL" -eq 1 ]]; then
   failed=0
+  if [[ "${HOST_ARGS[*]:-}" == openfilm ]]; then
+    exec node "$SCRIPT_DIR/openfilm/install.mjs" --uninstall
+  fi
+  if command -v node &>/dev/null && node "$SCRIPT_DIR/openfilm/install.mjs" --installed; then
+    node "$SCRIPT_DIR/openfilm/install.mjs" --uninstall || failed=1
+  fi
   if [[ -d "$TROVE_STATE_DIR" ]]; then
     lock_google_setup
     for host in gemini antigravity; do
@@ -371,6 +377,11 @@ fi
 header "Trove v${VERSION}"
 info "Hosts: ${HOSTS}"
 info "Role: ${ROLE_ARG}"
+
+# The OpenFilm plugin is copied as it is: it needs node, and none of the marketplace build.
+if [[ "${HOST_ARGS[*]:-}" == openfilm ]]; then
+  exec node "$SCRIPT_DIR/openfilm/install.mjs"
+fi
 
 # Check for bun
 if ! command -v bun &>/dev/null; then
@@ -590,6 +601,10 @@ for host in $HOSTS; do
       ;;
     copilot)  setup_copilot  ;;
     agents)   setup_agents   ;;
+    openfilm)
+      header "OpenFilm"
+      node "$SCRIPT_DIR/openfilm/install.mjs"
+      ;;
     *)        warn "Unknown host: $host" ;;
   esac
 done

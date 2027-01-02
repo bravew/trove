@@ -55,10 +55,16 @@ def _relative(path: Path, root: Path) -> str:
     return path.resolve().relative_to(root.resolve()).as_posix()
 
 
+OUTPUT_MARKER = ".trove-openfilm-output"
+
+
 def _media_candidates(folder: Path, job_dir: Path) -> list[Path]:
     found: list[Path] = []
     job_resolved = job_dir.resolve()
     for dirpath, dirnames, filenames in os.walk(folder):
+        if OUTPUT_MARKER in filenames:
+            dirnames.clear()
+            continue
         current = Path(dirpath)
         dirnames[:] = sorted(
             name for name in dirnames
@@ -346,7 +352,7 @@ def ingest_folder(args) -> dict:
     proxies_by_stem: dict[tuple[Path, str], Path] = {}
     for dirpath, dirnames, filenames in os.walk(folder):
         current = Path(dirpath)
-        if current.resolve() == job_dir:
+        if OUTPUT_MARKER in filenames or current.resolve() == job_dir:
             dirnames[:] = []
             continue
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]

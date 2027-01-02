@@ -1,0 +1,6 @@
+{
+  "name": "trove-autocut",
+  "private": true,
+  "type": "module",
+  "bin": { "trove-autocut": "./bin/run.mjs" }
+}

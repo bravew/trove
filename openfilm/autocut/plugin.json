@@ -1,0 +1,75 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "trove-autocut",
+  "version": "0.1.0",
+  "description": "Build a Trove rough cut and hand its clips to OpenFilm for editing.",
+  "license": "MIT",
+  "extensions": {
+    "dev.openfilm": {
+      "title": { "en": "Trove auto-cut", "zh-CN": "Trove 自动剪辑" },
+      "summary": { "en": "Turn travel footage and photos into an editable film.", "zh-CN": "将旅行视频和照片剪成可编辑的影片。" },
+      "requires": ["film"],
+      "permissions": {
+        "files": {
+          "patterns": ["film.html", "timelines/*/film.html", "assets/trove-autocut/**", "autocut/**", "maps/**"],
+          "why": { "en": "Save the edit, playable media, travel maps and rough-cut jobs.", "zh-CN": "保存剪辑、可播放的媒体、旅行地图和剪辑任务。" }
+        }
+      },
+      "actions": {
+        "doctor": {
+          "default": true, "title": { "en": "Check runtime" },
+          "description": "Check local Trove, Python and video tools without installing anything.",
+          "effects": "read",
+          "input": { "type": "object", "properties": {}, "additionalProperties": false },
+          "run": "bridge.mjs#doctor"
+        },
+        "install-runtime": {
+          "title": { "en": "Prepare runtime" },
+          "description": "Download Python 3.12 and prepare the locked Trove runtime and map tools.",
+          "effects": "write",
+          "input": { "type": "object", "properties": { "force": { "type": "boolean" } }, "additionalProperties": false },
+          "run": "runtime-install.mjs#installRuntime"
+        },
+        "roughcut": {
+          "title": { "en": "Run a rough-cut step" },
+          "description": "Run one autocut command, passing its arguments as an array of strings.",
+          "effects": "write",
+          "input": {
+            "type": "object", "required": ["args"], "additionalProperties": false,
+            "properties": {
+              "args": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+              "job": { "type": "string" }, "cwd": { "type": "string" }
+            }
+          },
+          "args": ["args"], "run": "roughcut-run.mjs#roughcut"
+        },
+        "export": {
+          "title": { "en": "Export to Cut" },
+          "description": "Turn a reviewed job into an editable film without overwriting an unrelated edit.",
+          "effects": "write",
+          "input": {
+            "type": "object", "required": ["job"], "additionalProperties": false,
+            "properties": { "job": { "type": "string", "minLength": 1 }, "target": { "type": "string" } }
+          },
+          "args": ["job"], "run": "export-run.mjs#exportFilm"
+        },
+        "map": {
+          "title": { "en": "Travel map" },
+          "description": "Check map tools, plan or render a trip, or place a rendered video in a job.",
+          "effects": "write",
+          "input": {
+            "type": "object", "required": ["mode"], "additionalProperties": false,
+            "properties": {
+              "mode": { "type": "string", "enum": ["status", "plan", "render", "place"] },
+              "dir": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } },
+              "job": { "type": "string" }, "clip": { "type": "string" }, "at": { "type": "number" },
+              "beforeScene": { "type": "string" }, "end": { "type": "boolean" }, "volume": { "type": "number", "minimum": 0 },
+              "projectDir": { "type": "string" }
+            }
+          },
+          "args": ["mode"], "run": "map-run.mjs#mapAction"
+        }
+      }
+    }
+  }
+}
