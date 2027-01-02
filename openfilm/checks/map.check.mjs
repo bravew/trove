@@ -101,6 +101,7 @@ async function fakeRuntime() {
   }
   await mkdir(path.join(dir, 'assets', 'templates'), { recursive: true });
   for (const dep of ['playwright-core', 'three']) await put(path.join(dir, 'scripts', 'node_modules', dep, 'package.json'), '{}');
+  await put(path.join(dir, 'scripts', 'node_modules', '.trove-npm-complete'));
   return dir;
 }
 
@@ -217,6 +218,40 @@ test('render keeps the planned engine, never overwrites a render, and runs QA on
   assert.deepEqual((await readdir(dir)).filter((name) => name.startsWith('.partial')), []);
 });
 
+test('concurrent renders reserve distinct videos and records, even across codecs', async () => {
+  const { project, context } = await projectWithTrip();
+  await mapAction({ mode: 'plan', args: ['--trip', 'trip.json'] }, context);
+  const results = await Promise.all(['h264', 'h264', 'prores'].map((codec) =>
+    mapAction({ mode: 'render', args: ['--codec', codec] }, context)));
+  const records = new Set();
+  for (const [i, result] of results.entries()) {
+    assert.equal(result.ok, true, result.lines.join('\n'));
+    const file = path.join(project, result.data.video);
+    const record = file.replace(/\.(mov|mp4)$/, '.render.json');
+    records.add(record);
+    assert.equal((await json(record)).video, path.basename(file));
+    assert.match(await readFile(file, 'utf8'), i === 2 ? /--codec prores/ : /--codec h264/);
+  }
+  assert.equal(records.size, results.length);
+});
+
+test('render refuses a video created during rendering and releases its reservation', async () => {
+  const { project, context } = await projectWithTrip();
+  await mapAction({ mode: 'plan', args: ['--trip', 'trip.json'] }, context);
+  const dir = path.join(project, 'maps', 'beijing-to-xian');
+  const render = path.join(context.mapRuntimeDir, 'scripts', 'render.mjs');
+  const script = await readFile(render, 'utf8');
+  await writeFile(render, script + `\nwriteFileSync(path.join(argv[argv.indexOf('--dir') + 1], 'out.mp4'), 'other video');`);
+  const result = await mapAction({ mode: 'render' }, context);
+  assert.equal(result.ok, false);
+  assert.equal(await readFile(path.join(dir, 'out.mp4'), 'utf8'), 'other video');
+  assert.ok(!existsSync(path.join(dir, 'out.render.json')));
+  await rm(path.join(dir, 'out.mp4'));
+  await writeFile(render, script);
+  const retry = await mapAction({ mode: 'render' }, context);
+  assert.equal(retry.data.video, 'maps/beijing-to-xian/out.mp4');
+});
+
 test('plan and render refuse a map folder that holds the person’s own media', async () => {
   const { project, context } = await projectWithTrip();
   const mine = path.join(project, 'maps', 'holiday');
@@ -325,6 +360,22 @@ test('place --beforeScene makes room and shifts what follows', async () => {
   assert.match(unknown.lines.join(' '), /No scene "sc009" on the main track\. Scenes: sc001, sc002/);
 });
 
+test('place --beforeScene refuses to separate a dissolve head from its main clip', async () => {
+  const { project, context } = await cutProject();
+  await film.changeProjectFilm(project, (value) => {
+    const incoming = value.tracks[0].clips[1];
+    incoming.attrs = { ...incoming.attrs, 'data-trove': 'b', 'data-link': 'b' };
+    incoming.time = [0.5, 2];
+    value.tracks.unshift({ clips: [{ ...incoming, id: 'b-h', at: 1.5, time: [0, 0.5] }] });
+    return { value };
+  });
+  const before = await filmValue(project);
+  const result = await mapAction({ mode: 'place', clip: 'maps/trip/out.mp4', beforeScene: 'sc002' }, context);
+  assert.equal(result.ok, false);
+  assert.match(result.lines.join(' '), /linked/);
+  assert.deepEqual(await filmValue(project), before);
+});
+
 test('place copies a job map into the project with its credits and nothing private', async () => {
   const job = await temp('job');
   const from = path.join(job, 'maps', 'p001-p002-car');
@@ -384,6 +435,22 @@ function fakeNpm(runs) {
     for (const dep of ['playwright-core', 'three']) await put(path.join(scripts, 'node_modules', dep, 'package.json'), '{}');
   };
 }
+
+test('retry repairs an interrupted npm install even if both manifests exist', async () => {
+  const destDir = await fakeRuntime();
+  const modules = path.join(destDir, 'scripts', 'node_modules');
+  await rm(modules, { recursive: true });
+  const runs = [];
+  const failed = await ensureMapRuntime({ destDir, fetchImpl: noNetwork, execImpl: async (...args) => {
+    await fakeNpm(runs)(...args);
+    return { status: 1 };
+  } });
+  assert.equal(failed.ok, false);
+  const retry = await ensureMapRuntime({ destDir, fetchImpl: noNetwork, execImpl: fakeNpm(runs) });
+  assert.equal(retry.ok, true);
+  assert.equal(runs.length, 2);
+  assert.equal((await ensureMapRuntime({ destDir, fetchImpl: noNetwork, execImpl: noNetwork })).ok, true);
+});
 
 test('a bundled runtime needs no download, and no npm once installed', async () => {
   const destDir = await fakeRuntime();

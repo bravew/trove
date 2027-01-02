@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { cacheDir, pluginRoot, pythonProject, run, venvPython } from './uv-env.mjs';
+import { mapRuntimeStatus } from './runtime-fetch.mjs';
+import { mapRuntimeDir } from './map-runner.mjs';
+import { cacheDir, pythonProject, run, venvPython } from './uv-env.mjs';
 
 export { exportFilm } from './export-run.mjs';
 export { mapAction } from './map-run.mjs';
@@ -15,7 +16,8 @@ export async function doctor(_input, { signal } = {}) {
     existsSync(venvPython()) ? works(venvPython(), ['-c', 'import roughcut, trove_openfilm']) : false,
   ]);
   const project = pythonProject();
-  const maps = existsSync(join(pluginRoot, 'runtime', 'scripts', 'node_modules'));
+  const runtime = await mapRuntimeStatus(mapRuntimeDir);
+  const maps = runtime.installed && runtime.dependenciesReady;
   const ready = Boolean(uv && ffmpeg && ffprobe && packages && project);
   const line = (name, ok, fix) => `${name}: ${ok ? 'ready' : `missing (${fix})`}`;
   const install = 'run `openfilm trove-autocut install-runtime`';

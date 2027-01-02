@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream, existsSync } from 'node:fs';
-import { copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, link, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ffmpegStatus, googleKeyNames, mapBrowser, mapEnv, mapRuntimeDir, redact, runMapScript } from './map-runner.mjs';
@@ -263,6 +263,35 @@ async function addCredits(dir, lines) {
   await writeFile(file, `${[...new Set([...old, ...lines])].join('\n')}\n`);
 }
 
+/** The staging directory reserves the stem: .mov and .mp4 share a render record. */
+async function reserveRender(dir, asked, ext) {
+  for (let n = 1; ; n += 1) {
+    const stem = n === 1 ? asked : `${asked}-${n}`;
+    const stage = path.join(dir, `.partial-${stem}`);
+    const video = path.join(dir, `${stem}${ext}`);
+    const metadata = path.join(dir, `${stem}.render.json`);
+    try {
+      await mkdir(stage);
+    } catch (error) {
+      if (error.code === 'EEXIST') continue;
+      throw error;
+    }
+    if (!(await exists(video)) && !(await exists(metadata))) return { stage, video, metadata };
+    await rmdir(stage);
+  }
+}
+
+// Publish complete files without replacing anything created while the renderer ran.
+async function publishNew(source, target) {
+  try {
+    await link(source, target);
+  } catch (error) {
+    // External drives such as exFAT may not support hard links.
+    if (!['EPERM', 'ENOSYS', 'ENOTSUP'].includes(error.code)) throw error;
+    await copyFile(source, target, constants.COPYFILE_EXCL);
+  }
+}
+
 async function renderMap(input, context, say) {
   const project = projectRoot(input, context);
   const flags = parseArgs(input.args, RENDER_FLAGS);
@@ -278,9 +307,9 @@ async function renderMap(input, context, say) {
   if (!route) throw new Error(`${rel}/route.json is missing or unreadable. Run map plan first.`);
   const trip = await readJsonIf(path.join(dir, 'trip.json'));
   const { engine, style } = engineOf(flags, await readJsonIf(path.join(dir, RECORD)), route);
-  const stage = await filmStage(project);
-  const resolution = flags.res ?? (stage && Math.max(stage.w, stage.h) > 1920 ? '4k' : '1080p');
-  const aspect = flags.aspect ?? (stage && stage.h > stage.w && !trip?.aspect ? '9:16' : undefined);
+  const canvas = await filmStage(project);
+  const resolution = flags.res ?? (canvas && Math.max(canvas.w, canvas.h) > 1920 ? '4k' : '1080p');
+  const aspect = flags.aspect ?? (canvas && canvas.h > canvas.w && !trip?.aspect ? '9:16' : undefined);
   const codec = flags.codec ?? 'h264';
   const ext = codec === 'prores' ? '.mov' : '.mp4';
   const asked = flags.out ? path.basename(flags.out, path.extname(flags.out)) : 'out';
@@ -290,30 +319,33 @@ async function renderMap(input, context, say) {
   await prepareRuntime(context, say);
   const secrets = await keySecrets(runtime, [project, dir], engine !== 'offline');
   await claim(dir);
-  // A rendered map may already be in the film: a new render gets a new name.
-  let name = `${asked}${ext}`;
-  for (let n = 2; await exists(path.join(dir, name)); n += 1) name = `${asked}-${n}${ext}`;
-  const partial = path.join(dir, `.partial-${process.pid}-${name}`);
-  const partialRecord = `${partial.slice(0, -ext.length)}.render.json`;
-  const video = path.join(dir, name);
 
   const shared = ['--engine', engine, ...(style ? ['--style', style] : []), '--res', resolution, '--codec', codec, ...(aspect ? ['--aspect', aspect] : [])];
   if (flags.theme) shared.push('--theme', flags.theme);
   if (flags['no-hud']) shared.push('--no-hud');
-  const args = ['--dir', dir, ...shared, '--profile', flags.profile ?? 'high', '--out', partial];
+  const args = ['--dir', dir, ...shared, '--profile', flags.profile ?? 'high'];
   for (const flag of ['fps', 'hwaccel', 'crf']) if (flags[flag]) args.push(`--${flag}`, flags[flag]);
   if (flags['no-audio']) args.push('--no-audio');
   else if (flags.audio) args.push('--audio', path.resolve(context.cwd || project, flags.audio));
+  const { stage, video, metadata } = await reserveRender(dir, asked, ext);
+  const name = path.basename(video);
+  const partial = path.join(stage, name);
+  const partialRecord = path.join(stage, path.basename(metadata));
   let record;
   try {
+    args.push('--out', partial);
     await runMapScript(runtime, 'render', args, { cwd: project, say, signal: context.signal, secrets });
     record = await readJson(partialRecord);
-    record.video = name;
-    await writeFile(`${video.slice(0, -ext.length)}.render.json`, `${JSON.stringify(record, null, 2)}\n`);
-    await rename(partial, video);
+    if (record.video !== name) throw new Error(`Render record does not match ${name}.`);
+    await publishNew(partialRecord, metadata);
+    try {
+      await publishNew(partial, video);
+    } catch (error) {
+      await rm(metadata, { force: true });
+      throw error;
+    }
   } finally {
-    await rm(partial, { force: true });
-    await rm(partialRecord, { force: true });
+    await rm(stage, { recursive: true, force: true });
   }
   await addCredits(dir, creditLines(record, route, !flags['no-audio'] && !flags.audio));
 
@@ -518,6 +550,17 @@ async function placeMap(input, context) {
         throw new Error(`A clip runs across the start of scene "${input.beforeScene}"; place the map with --at.`);
       }
       const later = (clip) => startOf(clip) >= at - EPS;
+      // A dissolve head overlaps the outgoing picture. Moving just the main piece
+      // splits the shot, and moving both would put the head over the map.
+      const linked = new Map();
+      for (const track of value.tracks) for (const clip of track.clips) {
+        const group = clip.attrs?.['data-link'];
+        if (!group) continue;
+        if (linked.has(group) && linked.get(group) !== later(clip)) {
+          throw new Error(`Inserting here would separate linked clips in "${group}"; place the map with --at instead.`);
+        }
+        linked.set(group, later(clip));
+      }
       if (value.tracks.some((track) => track.locked && track.clips.some(later))) {
         throw new Error('A locked track has clips after that scene start; unlock it in Cut first.');
       }

@@ -25,16 +25,19 @@ const limit = 40 * 1024 * 1024;
 const pending = new Map();
 
 const is = async (file, kind) => (await stat(file).catch(() => null))?.[kind]() ?? false;
+const installedMarker = (dir) => path.join(dir, 'scripts', 'node_modules', '.trove-npm-complete');
+const manifestsPresent = async (dir) => (await Promise.all(['playwright-core', 'three'].map((dep) =>
+  is(path.join(dir, 'scripts', 'node_modules', dep, 'package.json'), 'isFile')))).every(Boolean);
+
 export async function mapRuntimeStatus(dir) {
-  const [route, render, templates, nodeModules, playwright, three] = await Promise.all([
+  const [route, render, templates, nodeModules, manifests, completed] = await Promise.all([
     is(path.join(dir, 'scripts', 'route.mjs'), 'isFile'),
     is(path.join(dir, 'scripts', 'render.mjs'), 'isFile'),
     is(path.join(dir, 'assets', 'templates'), 'isDirectory'),
     is(path.join(dir, 'scripts', 'node_modules'), 'isDirectory'),
-    is(path.join(dir, 'scripts', 'node_modules', 'playwright-core', 'package.json'), 'isFile'),
-    is(path.join(dir, 'scripts', 'node_modules', 'three', 'package.json'), 'isFile'),
+    manifestsPresent(dir), is(installedMarker(dir), 'isFile'),
   ]);
-  return { installed: route && render && templates, nodeModules, dependenciesReady: playwright && three };
+  return { installed: route && render && templates, nodeModules, dependenciesReady: manifests && completed };
 }
 
 function safePart(name) {
@@ -112,9 +115,13 @@ async function installDeps(dir, { execImpl, say, signal }) {
   say('Installing map runtime dependencies (npm ci)…');
   const [command, ...head] = execImpl ? ['npm'] : npmCommand(env);
   const args = [...head, 'ci', '--prefix', scripts, '--no-audit', '--no-fund', '--ignore-scripts'];
+  // npm can unpack both manifests before it has written the packages' entrypoints.
+  await rm(installedMarker(dir), { force: true });
   const result = await (execImpl || runCommand)(command, args, { cwd: scripts, env, say, signal });
+  signal?.throwIfAborted();
   if (result?.status != null && result.status !== 0) throw new Error(`npm ci failed (exit ${result.status}).`);
-  if (!(await mapRuntimeStatus(dir)).dependenciesReady) throw new Error('npm ci did not install the map runtime dependencies.');
+  if (!(await manifestsPresent(dir))) throw new Error('npm ci did not install the map runtime dependencies.');
+  await writeFile(installedMarker(dir), '', { flag: 'wx' });
 }
 
 async function prepare(dir, { ref, fetchImpl, execImpl, say, signal }) {
