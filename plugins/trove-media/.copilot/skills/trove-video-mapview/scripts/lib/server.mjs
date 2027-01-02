@@ -19,6 +19,9 @@ const MIME_TYPES = {
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
 };
 
 export function safeResolve(baseDir, relPath) {
@@ -61,6 +64,7 @@ export function startProjectServer(
   const templatesDir = path.join(SKILL_ROOT, 'assets', 'templates');
   const modelsDir = path.join(SKILL_ROOT, 'assets', 'models');
   const cityIconsDir = path.join(absProjectDir, 'city-icons');
+  const fontsDir = path.join(absProjectDir, 'fonts');
   // `npm ci --prefix <skill>/scripts` installs into scripts/node_modules; the other
   // candidates cover a hoisted install next to the skill.
   const threeCandidates = [
@@ -130,6 +134,8 @@ export function startProjectServer(
       filePath = safeResolve(modelsDir, pathname.slice('/_travelmap/models/'.length));
     } else if (pathname.startsWith('/_travelmap/city-icons/')) {
       filePath = safeResolve(cityIconsDir, pathname.slice('/_travelmap/city-icons/'.length));
+    } else if (pathname.startsWith('/_travelmap/fonts/')) {
+      filePath = safeResolve(fontsDir, pathname.slice('/_travelmap/fonts/'.length));
     } else if (pathname.startsWith('/_travelmap/')) {
       filePath = safeResolve(templatesDir, pathname.slice('/_travelmap/'.length));
     } else {

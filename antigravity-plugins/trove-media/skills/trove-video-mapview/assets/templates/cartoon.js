@@ -1,8 +1,8 @@
 /* Cartoon map: an illustrated Canvas2D map with its own camera.
  *
- * Nothing is fetched. Land, trees, hills and clouds are decoration placed by a
- * fixed hash, so the same route always draws the same picture. Only the stops,
- * the route and any rivers written in trip.json stand for real places.
+ * The page fetches nothing outside the project. Water, borders and town names are
+ * real (`route.cartoon.geo`, see cartoon-geo.js). Trees, houses and clouds are
+ * decoration placed by a fixed hash, so the same route draws the same picture.
  */
 (function () {
   'use strict';
@@ -10,14 +10,10 @@
   const INK = '#5B4636';
   const CREAM = '#FFF8E7';
   const CORAL = '#F2664B';
-  const LAND = '#CFE6A9';
-  const SEA = '#9BD7E8';
-  const FONT =
-    '"Arial Rounded MT Bold", "Chalkboard SE", "Comic Sans MS", "Nunito", "PingFang SC", "Hiragino Maru Gothic ProN", "Microsoft YaHei", "Noto Sans CJK SC", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
-  const PIN_COLORS = ['#F2664B', '#3E8EDE', '#F5A623', '#8E6BD1', '#2FA98C', '#E0588F'];
   // Longer trips than this show the sea and rough continents. Shorter ones are drawn on
   // land everywhere, because the outlines are too crude to say which side of a coast a stop is on.
   const WORLD_SPAN_KM = 1500;
+  const PROVINCE_SPAN_KM = 1200;
   const DROP_SEC = 0.75;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -304,135 +300,21 @@
     },
   };
 
-  /** Scenery stands on (0, 0) and is about 60 units tall. */
-  function scenery(ctx, kind, tone) {
-    if (kind === 'tree') {
-      box(ctx, '#A8764C', -4, -18, 8, 18, 2);
-      disc(ctx, ['#8CC56D', '#79B763', '#A3CF74'][tone], 0, -36, 21, 23);
-    } else if (kind === 'pine') {
-      box(ctx, '#A8764C', -4, -12, 8, 12, 2);
-      shape(ctx, ['#5FA777', '#6BB07A', '#549A72'][tone], [[-21, -11], [0, -40], [21, -11]]);
-      shape(ctx, ['#5FA777', '#6BB07A', '#549A72'][tone], [[-15, -31], [0, -62], [15, -31]]);
-    } else if (kind === 'hill') {
-      ctx.beginPath();
-      ctx.moveTo(-62, 0);
-      ctx.quadraticCurveTo(-30, -58, 2, -28);
-      ctx.quadraticCurveTo(28, -56, 60, 0);
-      ctx.closePath();
-      ctx.fillStyle = ['#B4D88B', '#A6CF83', '#BFDD94'][tone];
-      ctx.fill();
-      ctx.stroke();
-      curve(ctx, -30, -20, -24, -30, -14, -30);
-      curve(ctx, 24, -20, 32, -28, 38, -20);
-    } else if (kind === 'home') {
-      box(ctx, '#FFF0D2', -18, -22, 36, 22, 2);
-      shape(ctx, ['#EE8A6E', '#6FAFD6', '#F2B34F'][tone], [[-25, -20], [0, -44], [25, -20]]);
-      box(ctx, '#A8764C', -5, -14, 10, 14, 1);
-    } else {
-      disc(ctx, ['#9CCB72', '#8CC56D', '#B0D47C'][tone], -9, -8, 12, 10);
-      disc(ctx, ['#9CCB72', '#8CC56D', '#B0D47C'][tone], 9, -9, 14, 12);
-    }
-  }
-
-  function cloud(ctx, size) {
-    ctx.beginPath();
-    ctx.moveTo(-58 * size, 0);
-    ctx.bezierCurveTo(-86 * size, 0, -84 * size, -36 * size, -52 * size, -34 * size);
-    ctx.bezierCurveTo(-48 * size, -68 * size, 2 * size, -76 * size, 14 * size, -44 * size);
-    ctx.bezierCurveTo(38 * size, -62 * size, 70 * size, -44 * size, 60 * size, -24 * size);
-    ctx.bezierCurveTo(84 * size, -22 * size, 80 * size, 0, 58 * size, 0);
-    ctx.closePath();
-  }
-
-  /** Vehicles face right, centred on (0, 0) at wheel height. */
-  function trainCar(ctx, lead) {
-    pen(ctx, 3.5);
-    ctx.beginPath();
-    ctx.moveTo(-46, -6);
-    ctx.lineTo(-46, -40);
-    ctx.quadraticCurveTo(-46, -46, -40, -46);
-    if (lead) {
-      ctx.lineTo(8, -46);
-      ctx.quadraticCurveTo(44, -42, 60, -12);
-      ctx.quadraticCurveTo(62, -6, 54, -6);
-    } else {
-      ctx.lineTo(40, -46);
-      ctx.quadraticCurveTo(46, -46, 46, -40);
-      ctx.lineTo(46, -6);
-    }
-    ctx.closePath();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = CORAL;
-    ctx.fillRect(-60, -18, 130, 6);
-    ctx.fillStyle = '#5BA8D6';
-    ctx.fillRect(-60, -12, 130, 10);
-    ctx.restore();
-    ctx.stroke();
-    for (const x of lead ? [-36, -16] : [-36, -16, 4, 24]) box(ctx, '#A8DDF0', x, -38, 14, 13, 3);
-    if (lead) {
-      shape(ctx, '#A8DDF0', [[10, -38], [20, -37], [36, -25], [10, -25]]);
-      disc(ctx, INK, 44, -20, 2.6, 3.4, false);
-      curve(ctx, 45, -13, 51, -10, 54, -14);
-    }
-    disc(ctx, INK, -28, -3, 6, 6, false);
-    disc(ctx, INK, 28, -3, 6, 6, false);
-  }
-  function drawCar(ctx) {
-    pen(ctx, 3.5);
-    box(ctx, '#C98A4B', -26, -66, 38, 12, 3);
-    ctx.beginPath();
-    ctx.moveTo(-34, -30);
-    ctx.quadraticCurveTo(-30, -54, -16, -54);
-    ctx.lineTo(10, -54);
-    ctx.quadraticCurveTo(22, -52, 32, -30);
-    ctx.closePath();
-    ctx.fillStyle = '#A8DDF0';
-    ctx.fill();
-    ctx.stroke();
-    shape(ctx, null, [[-3, -54], [-3, -30]], false);
-    ctx.beginPath();
-    ctx.roundRect(-50, -32, 102, 26, 11);
-    ctx.fillStyle = '#F5A623';
-    ctx.fill();
-    ctx.stroke();
-    disc(ctx, '#FFF3C4', 46, -21, 5, 6);
-    for (const x of [-27, 28]) {
-      disc(ctx, INK, x, -5, 12, 12, false);
-      disc(ctx, CREAM, x, -5, 5, 5, false);
-    }
-  }
-  function drawPlane(ctx) {
-    pen(ctx, 3.5);
-    shape(ctx, '#3E8EDE', [[-52, -26], [-66, -58], [-48, -58], [-28, -28]]);
-    ctx.beginPath();
-    ctx.moveTo(-56, -22);
-    ctx.quadraticCurveTo(-40, -42, 20, -40);
-    ctx.quadraticCurveTo(60, -38, 64, -20);
-    ctx.quadraticCurveTo(56, -4, 14, -6);
-    ctx.quadraticCurveTo(-36, -6, -56, -22);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.stroke();
-    for (const x of [-22, -6, 10, 26]) disc(ctx, '#A8DDF0', x, -26, 4.5, 4.5);
-    shape(ctx, '#3E8EDE', [[-8, -14], [18, -14], [-14, 22], [-28, 22]]);
-    disc(ctx, INK, 50, -24, 2.6, 3.4, false);
-  }
-
-  function drawShip(ctx) {
-    pen(ctx, 3.5);
-    shape(ctx, '#2F5D8A', [[-66, -18], [70, -18], [50, 8], [-54, 8]]);
-    shape(ctx, '#FFFFFF', [[-52, -40], [36, -40], [48, -18], [-58, -18]]);
-    shape(ctx, '#FFFFFF', [[-36, -56], [16, -56], [26, -40], [-40, -40]]);
-    shape(ctx, '#F59E0B', [[-24, -74], [-6, -74], [-2, -56], [-26, -56]]);
-    for (const x of [-38, -18, 2, 22]) disc(ctx, '#A8DDF0', x, -29, 4.5, 4.5);
-  }
-
   // ── the map ────────────────────────────────────────────────────────────────
 
   function create(container, route, { landmasses = [] } = {}) {
+    const Vehicles = window.TravelMapCartoonVehicles;
+    const Scenery = window.TravelMapCartoonScenery;
+    const Geo = window.TravelMapCartoonGeo;
+    const Weather = window.TravelMapCartoonWeather;
+    const style = window.TravelMapCartoonStyles.get(route.cartoon?.artStyle);
+    const Theme = window.TravelMapCartoonTheme;
+    const theme = Theme.resolve(style.name, route.cartoon?.theme, style.colour);
+    const FONT = theme.fonts.label;
+    const colors = theme.colors;
+    if (route.hudTheme === 'cartoon' && container.closest) Theme.dress(container.closest('.stage'), theme);
+    let sky = null;
+    let drawings = null;
     const canvas = document.createElement('canvas');
     canvas.className = 'offline-map-canvas';
     canvas.style.width = '100%';
@@ -440,6 +322,7 @@
     container.innerHTML = '';
     container.appendChild(canvas);
     const ctx = canvas.getContext('2d');
+    style.apply(ctx);
     const w = route.viewportWidth || 1920;
     const h = route.viewportHeight || 1080;
     const tall = h > w;
@@ -467,13 +350,6 @@
       const span = Math.max(1e-6, Math.hypot(b.x - a.x, b.y - a.y));
       if (leg.mode === 'plane') {
         points = points.map((p, i) => ({ x: p.x, y: p.y - Math.sin((Math.PI * i) / (points.length - 1)) * span * 0.16 }));
-      } else if (/corridor/.test(leg.routingSource || '')) {
-        // The offline corridor is not a surveyed line, so it may as well look hand drawn.
-        points = points.map((p, i) => {
-          const u = i / (points.length - 1);
-          const bend = Math.sin(u * Math.PI * 3) * Math.sin(u * Math.PI) * span * 0.045;
-          return { x: p.x - ((b.y - a.y) / span) * bend, y: p.y + ((b.x - a.x) / span) * bend };
-        });
       }
       const lengths = [0];
       for (let i = 1; i < points.length; i += 1) {
@@ -481,16 +357,7 @@
       }
       return { points, lengths, total: Math.max(1e-6, lengths[lengths.length - 1]) };
     });
-    function along(path, distance) {
-      const d = clamp(distance, 0, path.total);
-      let i = 1;
-      while (i < path.lengths.length - 1 && path.lengths[i] < d) i += 1;
-      const p = path.points[i - 1];
-      const q = path.points[i];
-      const step = Math.max(1e-9, path.lengths[i] - path.lengths[i - 1]);
-      const u = clamp((d - path.lengths[i - 1]) / step, 0, 1);
-      return { x: lerp(p.x, q.x, u), y: lerp(p.y, q.y, u), dx: q.x - p.x, dy: q.y - p.y };
-    }
+    const along = (path, distance) => Vehicles.along(path, clamp(distance, 0, path.total));
 
     // ── camera: near the start, the whole leg, near the end ──
     const room = tall ? { x: 0.62, y: 0.4 } : { x: 0.6, y: 0.42 };
@@ -506,6 +373,12 @@
       return { x, y: y - (h * 0.03) / scale, scale };
     }
     const legViews = paths.map((p) => fit(p.points));
+    const ground = (leg) => leg.mode === 'train' || leg.mode === 'car';
+    // One drawing unit of each leg's vehicle, in map units. The line is smoothed to suit it.
+    const units = legViews.map((view) => (tall ? 1.05 : 0.88) / view.scale);
+    legs.forEach((leg, i) => {
+      if (ground(leg)) paths[i] = Vehicles.smoothPath(paths[i].points, Vehicles.SIZES[Vehicles.kindOf(leg)].length * units[i]);
+    });
     // A trip without legs is a pin scene: its stops only. One stop still needs some country around it.
     const pins = !legs.length;
     const whole = pins ? fit([...at.values()], 6) : fit(paths.flatMap((p) => p.points));
@@ -627,11 +500,14 @@
       });
     }
 
-    const rivers = ((route.cartoon && route.cartoon.rivers) || []).map((r) => r.points.map(([lat, lng]) => toKm(lat, lng)));
+    const map = Geo.prepare(route.cartoon && route.cartoon.geo, toKm);
+    if (map && spanKm > PROVINCE_SPAN_KM) map.borders = map.borders.filter((b) => b.kind === 'country');
+    // Without geography, rivers typed into trip.json are all the water there is.
+    const typed = map ? [] : ((route.cartoon && route.cartoon.rivers) || []).map((r) => r.points.map(([lat, lng]) => toKm(lat, lng)));
     // Unwrap each outline as a whole and repeat it once each way, so one that crosses the
     // date line keeps its shape.
     const land = [];
-    if (world) {
+    if (world && !(map && map.land.length)) {
       for (const ring of landmasses) {
         let lng = ring[0][0];
         const outline = ring.map(([next, lat]) => {
@@ -642,7 +518,7 @@
       }
     }
     function onLand(x, y) {
-      if (!world) return true;
+      if (!land.length) return true;
       return land.some((ring) => {
         let inside = false;
         for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
@@ -695,9 +571,13 @@
     }
 
     function drawGround() {
-      ctx.fillStyle = world ? SEA : LAND;
-      ctx.fillRect(0, 0, w, h);
-      if (world) {
+      const ground = sky ? Theme.rgb(Weather.groundColor(theme.hex.land, sky.amounts)) : colors.land;
+      const view = { w, h, sx, sy, theme, land: ground };
+      if (map && map.land.length) {
+        Geo.drawGround(ctx, map, view);
+      } else {
+        ctx.fillStyle = land.length ? colors.sea : ground;
+        ctx.fillRect(0, 0, w, h);
         for (const ring of land) {
           trace(ring);
           ctx.closePath();
@@ -705,100 +585,287 @@
           ctx.strokeStyle = 'rgba(255,255,255,0.55)';
           ctx.lineWidth = 26;
           ctx.stroke();
-          ctx.fillStyle = LAND;
+          ctx.fillStyle = ground;
           ctx.fill();
-          ctx.strokeStyle = '#8DB56F';
+          ctx.strokeStyle = colors.coast;
           ctx.lineWidth = 4;
           ctx.stroke();
         }
-      } else {
-        eachCell(420, 2, 11, (p, alpha, a, b) => {
-          ctx.globalAlpha = alpha * 0.55;
-          ctx.fillStyle = a < 0.5 ? '#DCEDB9' : '#C2DD9A';
-          ctx.beginPath();
-          ctx.ellipse(sx(p), sy(p), 170 + b * 120, 90 + a * 70, a * 3, 0, Math.PI * 2);
-          ctx.fill();
-        });
-        ctx.globalAlpha = 1;
+      }
+      // Soft patches of darker and lighter country, on land only.
+      eachCell(420, 2, 11, (p, alpha, a, b) => {
+        if (map ? !Geo.isOpen(map, p.x, p.y, 190 / cam.scale) : !onLand(p.x, p.y)) return;
+        ctx.globalAlpha = alpha * 0.45;
+        ctx.fillStyle = a < 0.5 ? colors.landLight : colors.landDark;
+        ctx.beginPath();
+        ctx.ellipse(sx(p), sy(p), 130 + b * 60, 70 + a * 40, a * 3, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      if (map) {
+        Geo.drawTerrain(ctx, map, view);
+        Geo.drawWater(ctx, map, view);
+        const sized = tiers.reduce((a, b) => (Math.abs(Math.log(b / cam.scale)) < Math.abs(Math.log(a / cam.scale)) ? b : a));
+        Geo.drawBorders(ctx, map, { ...view, unit: cam.scale / sized });
       }
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      for (const river of rivers) {
-        for (const [color, width] of [['#6FB9D3', 40], ['#93D3E6', 32], ['rgba(255,255,255,0.5)', 4]]) {
+      for (const river of typed) {
+        for (const [color, width] of [[colors.shore, 15], [colors.sea, 10]]) {
           traceSmooth(river);
           ctx.strokeStyle = color;
           ctx.lineWidth = width;
-          if (width === 4) ctx.setLineDash([26, 46]);
           ctx.stroke();
-          ctx.setLineDash([]);
         }
       }
     }
 
-    function clearance(x, y) {
-      let d = Infinity;
-      for (const path of paths) {
-        for (let i = 0; i < path.points.length; i += 3) {
-          d = Math.min(d, Math.hypot(sx(path.points[i]) - x, sy(path.points[i]) - y));
-        }
-      }
-      for (const river of rivers) {
-        for (let i = 1; i < river.length; i += 1) {
-          const a = { x: sx(river[i - 1]), y: sy(river[i - 1]) };
-          const b = { x: sx(river[i]), y: sy(river[i]) };
-          const len = Math.max(1, (b.x - a.x) ** 2 + (b.y - a.y) ** 2);
-          const u = clamp(((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / len, 0, 1);
-          d = Math.min(d, Math.hypot(lerp(a.x, b.x, u) - x, lerp(a.y, b.y, u) - y));
-        }
-      }
+    // ── city icons and pictures ──
+    const groups = new Map();
+    const pictures = new Map();
+    const spots = new Map();
+    let places = [];
+    let borderNames = [];
+    let terrainNames = [];
+    let weatherCard = null;
+    const layouts = new Map();
+    let tiers = [];
+
+    /** The box a stop's city icon or picture covers, in pixels from its place. */
+    function artBox(stop) {
+      const group = groups.get(stop.id);
+      const picture = pictures.get(stop.id);
+      let box = null;
+      if (picture) box = [-picture.w / 2, -picture.h, picture.w / 2, 8];
+      else if (group) box = group.box;
+      else if (stop.landmark) box = [-80, -170, 80, 12];
+      if (!box) return null;
+      return spots.get(stop.id) || standing(box, sides.get(stop.id) > 0 ? 'right' : 'left', stop);
+    }
+
+    /** `box` moved to one side of the pin, or above it. */
+    function standing(box, where, stop) {
+      const dx = /right/.test(where) ? 46 - box[0] : /left/.test(where) ? -46 - box[2] : -(box[0] + box[2]) / 2;
+      // Level with the place it stays above the name card; 'high' lifts it clear of the pin's head.
+      const dy = (where === 'above' ? -(above.has(stop.id) ? 232 : 132) : /high/.test(where) ? -70 : 12) - box[3];
+      return { dx, dy, box: [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy] };
+    }
+
+    /** Choose where each city icon stands, judged at the closest the camera comes to it. */
+    function placeArt() {
       for (const stop of stops) {
+        const own = artBox(stop);
+        if (!own) continue;
+        const plain = [own.box[0] - own.dx, own.box[1] - own.dy, own.box[2] - own.dx, own.box[3] - own.dy];
+        const views = legs.flatMap((leg, i) => (leg.fromId === stop.id || leg.toId === stop.id ? [legViews[i]] : []));
+        const scale = views.length ? Math.max(...views.map((v) => v.scale)) : whole.scale;
         const p = at.get(stop.id);
-        // The label under a pin and the picture beside it need more space than the pin.
-        const side = sides.get(stop.id);
-        d = Math.min(d, Math.hypot((sx(p) - x) * 0.55, sy(p) + 40 - y) - 40);
-        if (stop.landmark) d = Math.min(d, Math.hypot(sx(p) + side * 130 - x, sy(p) - 30 - y) - 60);
+        const first = sides.get(stop.id) > 0 ? 'right' : 'left';
+        let best = null;
+        const second = first === 'right' ? 'left' : 'right';
+        const view = views[0] || whole;
+        for (const where of [first, second, `high-${first}`, `high-${second}`, 'above']) {
+          const spot = standing(plain, where, stop);
+          const b = [p.x * scale + spot.box[0], p.y * scale + spot.box[1], p.x * scale + spot.box[2], p.y * scale + spot.box[3]];
+          let wet = 0;
+          for (let i = 0; i <= 4; i += 1) {
+            for (let j = 0; j <= 4; j += 1) {
+              const x = lerp(b[0], b[2], i / 4) / scale;
+              const y = lerp(b[1], b[3], j / 4) / scale;
+              if (map && (Geo.areaAt(map.lakes, x, y) || (map.land.length && !Geo.areaAt(map.land, x, y)))) wet += 1 / 25;
+            }
+          }
+          // Room in the picture is judged with the whole leg in view.
+          const sx0 = w / 2 + (p.x - view.x) * view.scale;
+          const sy0 = h / 2 + (p.y - view.y) * view.scale;
+          const cut = sx0 + spot.box[0] < 0 || sx0 + spot.box[2] > w || sy0 + spot.box[1] < 0 || sy0 + spot.box[3] > h;
+          const hides = (map ? map.peaks : []).some((q) => q.x * scale > b[0] - 60 && q.x * scale < b[2] + 60 && q.y * scale > b[1] && q.y * scale < b[3] + 100);
+          const cost = wet + (nearRoute(b, scale, 8) ? 0.7 : 0) + (cut ? 1 : 0) + (hides ? 0.5 : 0);
+          if (!best || cost < best.cost - 0.05) best = { cost, spot };
+        }
+        spots.set(stop.id, best.spot);
       }
-      return d;
+    }
+
+    /** Boxes of pins, names and city art at `scale`, which scenery and town names keep clear of. */
+    function stopBoxes(scale) {
+      return stops.flatMap((stop) => {
+        const p = at.get(stop.id);
+        const x = p.x * scale;
+        const y = p.y * scale;
+        const half = ([...String(stop.name || '')].length * (tall ? 24 : 22) + 60) / 2;
+        const found = [
+          [x - 46, y - 128, x + 46, y + 12],
+          above.has(stop.id) ? [x - half, y - 220, x + half, y - 124] : [x - half, y + 18, x + half, y + 100],
+        ];
+        const art = artBox(stop);
+        if (art) found.push([x + art.box[0], y + art.box[1], x + art.box[2], y + art.box[3]]);
+        return found;
+      });
+    }
+
+    const routeSamples = paths.map((path) =>
+      Array.from({ length: 240 }, (_, i) => Vehicles.along(path, (path.total * i) / 239))
+    );
+    const nearRoute = (box, scale, pad) =>
+      routeSamples.some((samples) =>
+        samples.some((p) => p.x * scale > box[0] - pad && p.x * scale < box[2] + pad && p.y * scale > box[1] - pad && p.y * scale < box[3] + pad)
+      );
+
+    /**
+     * Scenery is laid out at one zoom where the camera stays near it, and at a few
+     * zooms, cross-faded, where a trip zooms a long way.
+     */
+    function planLayouts() {
+      const scales = legViews.map((v) => v.scale).concat(whole.scale);
+      const low = Math.min(...scales);
+      const high = Math.max(...scales) * 1.55;
+      if (high / low <= 3) return [Math.sqrt(low * high)];
+      const count = Math.ceil(Math.log(high / low) / Math.log(4)) + 1;
+      return Array.from({ length: count }, (_, i) => low * (high / low) ** (i / (count - 1)));
+    }
+
+    const sceneSize = spanKm > 1500 ? 0.62 : spanKm > 700 ? 0.8 : 1;
+
+    function chunkItems(tier, i, j) {
+      const key = `${tier}:${i}:${j}`;
+      if (layouts.has(key)) return layouts.get(key);
+      const scale = tiers[tier];
+      const fixed = stopBoxes(scale).concat(
+        places.map((q) => [q.x * scale + q.dx - q.width / 2, q.y * scale + q.dy - q.height / 2, q.x * scale + q.dx + q.width / 2, q.y * scale + q.dy + q.height / 2]),
+        places.map((q) => [q.x * scale - 12, q.y * scale - 12, q.x * scale + 12, q.y * scale + 12])
+      );
+      const busy = fixed.concat(
+        terrainNames.map((q) => [q.x * scale - q.width / 2, q.y * scale - q.height / 2, q.x * scale + q.width / 2, q.y * scale + q.height / 2])
+      );
+      const towns = map ? map.places : [];
+      const atPoint = (x, y) => {
+        if (map && map.land.length && !Geo.areaAt(map.land, x / scale, y / scale)) return 'sea';
+        if (stops.some((s) => Math.hypot(at.get(s.id).x * scale - x, at.get(s.id).y * scale - y) < 190)) return 'town';
+        const terrain = map && Geo.terrainAt(map, x / scale, y / scale);
+        if (terrain) return terrain;
+        return towns.some((t) => Math.hypot(t.x * scale - x, t.y * scale - y) < 90) ? 'town' : 'country';
+      };
+      const clear = (box, sea) => {
+        if (busy.some((o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1])) return false;
+        if (nearRoute(box, scale, sea ? 60 : 26)) return false;
+        const xs = [box[0], (box[0] + box[2]) / 2, box[2]];
+        const ys = [box[1], (box[1] + box[3]) / 2, box[3]];
+        return xs.every((x) => ys.every((y) => {
+          if (sea) return !Geo.areaAt(map.land, x / scale, y / scale);
+          if (map) return Geo.isOpen(map, x / scale, y / scale, (22 * sceneSize) / scale);
+          if (!onLand(x / scale, y / scale)) return false;
+          return !typed.some((r) => r.some((p, n) => n && segment(x / scale, y / scale, r[n - 1], p) < 30 / scale));
+        }));
+      };
+      // Laid out on a grid of full-sized drawings, then brought down to size.
+      const k = sceneSize;
+      const items = Scenery.layoutChunk(drawings.art, i, j, (a, b, c) => hash(a, b, c + tier * 977),
+        (x, y) => atPoint(x * k, y * k), (box, sea) => clear(box.map((v) => v * k), sea), lng0 < -30)
+        .map((item) => ({ name: item.name, x: item.x * k, y: item.y * k, scale: item.scale * k, box: item.box.map((v) => v * k) }));
+      // Each region shows what it is on an even grid, and a named summit stands where it
+      // really is. Both come before whatever else grows there.
+      const chunk = Scenery.CHUNK * k;
+      const marks = [];
+      const clashes = (box) => marks.some((m) => box[0] < m.box[2] && box[2] > m.box[0] && box[1] < m.box[3] && box[3] > m.box[1]);
+      const mark = (name, x, y, size, fits) => {
+        const box = Scenery.footprint(drawings.art, name, x, y, size);
+        if (clashes(box) || !fits(box)) return false;
+        marks.push({ name, x, y, scale: size, box });
+        return true;
+      };
+      const clear_of = (taken) => (box) => !taken.some((o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]) && !nearRoute(box, scale, 12);
+      const away = clear_of(busy);
+      const summit = clear_of(fixed);
+      for (const peak of map ? map.peaks : []) {
+        const x = peak.x * scale;
+        const y = peak.y * scale;
+        if (Math.floor(x / chunk) !== i || Math.floor(y / chunk) !== j) continue;
+        const size = 0.35 + 0.75 * k;
+        // A little aside, or a little smaller, where its own spot is taken.
+        [[0, 0, 1], [-40, 0, 1], [0, -30, 1], [-50, -30, 0.8], [40, -40, 0.8], [-80, 10, 0.75], [-120, 0, 0.75], [-110, -50, 0.75], [-60, -90, 0.75]]
+          .some(([dx, dy, by]) => mark(peak.art, x + dx, y + dy, size * by, summit));
+      }
+      const step = 150 * k;
+      for (let a = Math.floor((i * chunk) / step); map && a * step < (i + 1) * chunk; a += 1) {
+        for (let b = Math.floor((j * chunk) / step); b * step < (j + 1) * chunk; b += 1) {
+          const x = (a + 0.2 + 0.6 * hash(a, b, 41 + tier)) * step;
+          const y = (b + 0.2 + 0.6 * hash(a, b, 43 + tier)) * step;
+          if (Math.floor(x / chunk) !== i || Math.floor(y / chunk) !== j || hash(a, b, 47) > 0.8) continue;
+          if (map.land.length && !Geo.areaAt(map.land, x / scale, y / scale)) continue;
+          const name = Scenery.symbol(Geo.terrainAt(map, x / scale, y / scale), lng0 < -30, hash(a, b, 53));
+          if (!name) continue;
+          // Only its foot must be dry, so that a peak can stand on a narrow island.
+          mark(name, x, y, (0.75 + 0.3 * hash(a, b, 59)) * k, (box) => away(box) &&
+            [box[0] + (box[2] - box[0]) * 0.25, x, box[2] - (box[2] - box[0]) * 0.25].every((px) => Geo.isOpen(map, px / scale, y / scale, (10 * k) / scale)));
+        }
+      }
+      for (let n = items.length - 1; n >= 0; n -= 1) if (clashes(items[n].box)) items.splice(n, 1);
+      items.push(...marks);
+      items.sort((a, b) => a.y - b.y);
+      layouts.set(key, items);
+      return items;
+    }
+
+    function segment(x, y, a, b) {
+      const len = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1e-9;
+      const u = clamp(((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / len, 0, 1);
+      return Math.hypot(lerp(a.x, b.x, u) - x, lerp(a.y, b.y, u) - y);
     }
 
     function drawScenery() {
-      const items = [];
-      eachCell(150, 5, 101, (p, alpha, pick, tone) => {
-        if (!onLand(p.x, p.y)) return;
-        const x = sx(p);
-        const y = sy(p);
-        if (x < -90 || x > w + 90 || y < -20 || y > h + 90) return;
-        const open = clamp((clearance(x, y - 18) - 48) / 26, 0, 1);
-        if (open * alpha < 0.02) return;
-        const kind = pick < 0.4 ? 'tree' : pick < 0.62 ? 'pine' : pick < 0.8 ? 'hill' : pick < 0.9 ? 'home' : 'bush';
-        items.push({ x, y, kind, alpha: open * alpha, tone: Math.floor(tone * 3) % 3, size: 0.85 + tone * 0.45 });
-      });
-      items.sort((a, b) => a.y - b.y);
-      for (const item of items) {
-        ctx.save();
-        ctx.translate(item.x, item.y);
-        ctx.scale(item.size, item.size);
-        ctx.globalAlpha = item.alpha * 0.18;
-        disc(ctx, INK, 0, 1, item.kind === 'hill' ? 58 : 22, 6, false);
-        ctx.globalAlpha = item.alpha;
-        pen(ctx, 3);
-        ctx.strokeStyle = 'rgba(91,70,54,0.72)';
-        scenery(ctx, item.kind, item.tone);
-        ctx.restore();
+      const here = Math.log(cam.scale);
+      let upper = tiers.findIndex((s) => Math.log(s) >= here);
+      if (upper < 0) upper = tiers.length - 1;
+      const lower = Math.max(0, upper - 1);
+      const span = Math.log(tiers[upper]) - Math.log(tiers[lower]);
+      // Change over in the middle fifth between two layouts.
+      const mix = span ? smooth(((here - Math.log(tiers[lower])) / span - 0.4) / 0.2) : 1;
+      for (const [tier, alpha] of lower === upper ? [[upper, 1]] : [[lower, 1 - mix], [upper, mix]]) {
+        if (alpha < 0.02) continue;
+        const ratio = cam.scale / tiers[tier];
+        const size = Scenery.CHUNK * sceneSize * ratio;
+        const ox = w / 2 - cam.x * cam.scale;
+        const oy = h / 2 - cam.y * cam.scale;
+        const items = [];
+        for (let i = Math.floor(-ox / size); i <= Math.floor((w - ox) / size); i += 1) {
+          for (let j = Math.floor(-oy / size); j <= Math.floor((h - oy) / size); j += 1) items.push(...chunkItems(tier, i, j));
+        }
+        items.sort((a, b) => a.y - b.y);
+        for (const item of items) {
+          const box = item.box.map((v, n) => v * ratio + (n % 2 ? oy : ox));
+          // A drawing leaves the picture by fading, not by being sliced at its edge or under the title.
+          let seen = clamp(Math.min(box[0], box[1], w - box[2], h - box[3]) / 24 + 0.2, 0, 1);
+          if (box[0] < 700 && box[1] < 150) seen = 0;
+          if (sky && box[2] > w - 430 && box[1] < 160) seen = 0;
+          if (seen < 0.02) continue;
+          ctx.globalAlpha = seen * alpha;
+          Scenery.stamp(ctx, drawings, item.name, item.x * ratio + ox, item.y * ratio + oy, item.scale * ratio);
+        }
       }
+      ctx.globalAlpha = 1;
     }
 
     function drawRoute(index, done, opacity) {
       const path = paths[index];
       const leg = legs[index];
-      const color = PIN_COLORS[index % PIN_COLORS.length];
+      const color = theme.hex.routes[index % theme.hex.routes.length];
       ctx.save();
       ctx.globalAlpha = opacity;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      const unit = cam.scale / legViews[index].scale;
+      if (ground(leg)) {
+        const screen = (p) => ({ x: sx(p), y: sy(p) });
+        const stopAt = path.total * done;
+        const behind = done > 0.001 ? path.points.filter((_, i) => path.lengths[i] < stopAt).concat(along(path, stopAt)) : [];
+        Vehicles.drawLine(ctx, leg.mode, path.points.map(screen), behind.map(screen), color, unit);
+        ctx.restore();
+        return;
+      }
       trace(path.points);
-      ctx.setLineDash([2, 22]);
-      ctx.strokeStyle = 'rgba(91,70,54,0.55)';
+      ctx.setLineDash([2 * unit, 22 * unit]);
+      ctx.strokeStyle = Theme.fade(theme.name === 'anime' ? colors.border : colors.ink, 0.6);
       ctx.lineWidth = 9;
       ctx.stroke();
       ctx.setLineDash([]);
@@ -808,24 +875,14 @@
         travelled.push(along(path, stopAt));
         if (leg.mode === 'plane') {
           trace(travelled);
-          ctx.setLineDash([24, 18]);
+          ctx.setLineDash([24 * unit, 18 * unit]);
           ctx.strokeStyle = color;
           ctx.lineWidth = 9;
           ctx.stroke();
         } else {
           trace(travelled);
-          ctx.strokeStyle = INK;
-          ctx.lineWidth = 24;
-          ctx.stroke();
-          trace(travelled);
-          ctx.strokeStyle = leg.mode === 'train' ? CREAM : color;
-          ctx.lineWidth = 16;
-          ctx.stroke();
-          trace(travelled);
-          ctx.lineCap = 'butt';
-          ctx.setLineDash(leg.mode === 'train' ? [14, 14] : [18, 16]);
-          ctx.strokeStyle = leg.mode === 'train' ? color : CREAM;
-          ctx.lineWidth = leg.mode === 'train' ? 16 : 3.5;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 12;
           ctx.stroke();
         }
       }
@@ -839,49 +896,45 @@
       const path = paths[index];
       const show = clamp(state.vehicleOpacity === undefined ? 1 : state.vehicleOpacity, 0, 1);
       if (state.hideVehicle || show < 0.02) return;
+      if (ground(leg)) {
+        const unit = units[index];
+        // It sets off standing wholly on the line and stops with its front at the place.
+        const long = Math.min(path.total, Vehicles.span(Vehicles.kindOf(leg)) * unit);
+        const cars = Vehicles.layout(path, long + (path.total - long) * state.legProgress, unit, Vehicles.kindOf(leg));
+        const lead = cars[0];
+        const scale = unit * cam.scale * (state.vehicleScale || 1);
+        const where = { x: sx(lead), y: sy(lead), angle: lead.angle, size: scale, t: state.t, w, h, alpha: show, flying: false };
+        style.vehicle(ctx, where, (g) => Vehicles.draw(g, cars, Vehicles.kindOf(leg), (p) => ({ x: sx(p), y: sy(p) }), scale, 1));
+        return;
+      }
       const size = 1.35 * (state.vehicleScale || 1);
-      const spacing = (98 * size) / cam.scale;
       const head = path.total * state.legProgress;
-      const heading = path.points[path.points.length - 1].x >= path.points[0].x ? 1 : -1;
-      const cars = leg.mode === 'train' ? [2, 1, 0] : [0];
-      for (const n of cars) {
-        const d = head - n * spacing;
-        if (d < 0 && n) continue;
-        const p = along(path, d);
-        const ahead = along(path, d + spacing * 0.5);
-        const back = along(path, d - spacing * 0.5);
-        const lean = Math.atan2((ahead.y - back.y) * heading, Math.max(1e-9, (ahead.x - back.x) * heading));
-        const bob = Math.sin(state.t * 13 + n * 1.3) * (leg.mode === 'plane' ? 4 : 2);
-        ctx.save();
-        ctx.globalAlpha = show * (n ? clamp(d / (spacing * 0.4), 0, 1) : 1);
-        ctx.translate(sx(p), sy(p));
-        ctx.fillStyle = 'rgba(91,70,54,0.22)';
-        ctx.beginPath();
-        ctx.ellipse(0, leg.mode === 'plane' ? 74 : 8, 52 * size, 9 * size, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.scale(heading, 1);
-        // Carriages stay on their track however steep it is; a lone car or plane only tips.
-        const tip = leg.mode === 'train' ? 1.4 : 0.6;
-        ctx.rotate(clamp(lean, -tip, tip));
-        ctx.translate(0, bob + (leg.mode === 'plane' ? 20 : 6));
-        ctx.scale(size, size);
-        if (leg.mode === 'train') trainCar(ctx, n === 0);
-        else if (leg.mode === 'plane') drawPlane(ctx);
-        else if (leg.mode === 'ship') drawShip(ctx);
-        else drawCar(ctx);
-        ctx.restore();
+      const p = along(path, head);
+      const angle = Vehicles.headingAt(path, head, (49 * size) / cam.scale);
+      const flying = leg.mode === 'plane';
+      const kind = flying ? 'plane' : leg.vehicle === 'boat' ? 'boat' : 'ship';
+      const where = { x: sx(p), y: sy(p), angle, size, t: state.t, w, h, alpha: show, flying };
+      const craft = (grow) => (g) => {
+        g.save();
+        g.translate(where.x, where.y);
+        g.rotate(angle);
+        g.scale(size * grow, size * grow);
+        Vehicles.drawCraft(g, kind);
+        g.restore();
+      };
+      if (!flying) {
+        const trail = (back) => {
+          const q = along(path, Math.max(0, head - back / cam.scale));
+          return { x: sx(q), y: sy(q) };
+        };
+        Vehicles.drawWake(ctx, trail, Math.min(340, head * cam.scale), size, state.t, show);
       }
-      if (leg.mode !== 'plane') {
-        const tail = along(path, head - spacing * (cars.length - 0.35));
-        for (let k = 0; k < 3; k += 1) {
-          const age = (state.t * 1.6 + k / 3) % 1;
-          ctx.save();
-          ctx.globalAlpha = show * (1 - age) * 0.8;
-          pen(ctx, 2.5);
-          disc(ctx, '#FFFFFF', sx(tail) - heading * age * 46, sy(tail) - 14 - age * 30, 7 + age * 13);
-          ctx.restore();
-        }
-      }
+      // A plane climbs away from its shadow after take-off and meets it again on landing.
+      const height = flying ? smooth(Math.min(state.legProgress, 1 - state.legProgress) / 0.16) : 0;
+      style.shadow(ctx, where, craft(flying ? 1 - 0.18 * height : 1.02), flying ? { x: 16 + 44 * height, y: 20 + 66 * height } : { x: 7, y: 9 });
+      // A ship rolls gently on the swell.
+      const roll = flying ? 1 : 1 + 0.018 * Math.sin(state.t * 3.1);
+      style.vehicle(ctx, where, craft(roll));
     }
 
     /** A name or picture leaves the frame with its pin instead of sticking to the edge. */
@@ -889,30 +942,55 @@
       return clamp(Math.min(sx(p), w - sx(p), sy(p), h - sy(p)) / 60 + 0.5, 0, 1);
     }
 
-    function drawLandmark(stop, t) {
+    function drawLandmark(stop, t, popup) {
       const event = events.get(stop.id);
-      const draw = LANDMARKS[stop.landmark];
-      if (!draw || !event) return;
+      const art = artBox(stop);
+      if (!art || !event) return;
       const u = (t - event.pop) / 0.5;
       if (u <= 0) return;
       const p = at.get(stop.id);
       const seen = inFrame(p);
       if (!seen) return;
-      const grow = outBack(u) * 1.12 * (tall ? 1.1 : 1);
-      const x = clamp(sx(p) + sides.get(stop.id) * 138, 110, w - 110);
+      // A picture made for the trip may be enlarged, as stickers are on the other maps.
+      const size = pictures.has(stop.id) ? clamp(Number((popup && popup.sizeScale) || stop.popupScale || 1), 0.5, 2.5) : 1;
+      const grow = outBack(u) * size;
+      const reach = art.box.map((v, n) => (v - (n % 2 ? art.dy : art.dx)) * size);
+      // Keep the whole of it inside the picture.
+      const x = clamp(sx(p) + art.dx * size, 12 - reach[0], w - 12 - reach[2]);
+      const y = Math.max(sy(p) + art.dy, 12 - reach[1]);
+      // Step left of the weather card rather than go under it.
+      const covered = weatherCard && x + reach[2] > weatherCard.x - 16 && y + reach[1] < weatherCard.y + weatherCard.height + 12;
+      const left = covered ? weatherCard.x - 16 - reach[2] : x;
+      const shown = grow / size;
+      pictured.push([left + reach[0] * shown, y + reach[1] * shown, (reach[2] - reach[0]) * shown, (reach[3] - reach[1]) * shown]);
       ctx.save();
-      ctx.translate(x, sy(p) + 18);
-      ctx.save();
-      ctx.globalAlpha = 0.2 * clamp(u, 0, 1) * seen;
-      disc(ctx, INK, 0, 2, 78 * grow, 13, false);
-      ctx.restore();
+      ctx.translate(left, y);
       ctx.globalAlpha = seen;
-      ctx.rotate(Math.sin(t * 2.4) * 0.018);
       ctx.scale(grow, grow);
-      pen(ctx, 4);
-      draw(ctx);
+      const picture = pictures.get(stop.id);
+      const group = groups.get(stop.id);
+      if (picture) ctx.drawImage(picture.image, -picture.w / 2, -picture.h, picture.w, picture.h);
+      else if (group) {
+        const { x: gx, y: gy, rx, ry } = group.ground;
+        ctx.save();
+        // A shared shadow and one patch of paving tie the buildings into a town.
+        ctx.globalAlpha *= 0.22;
+        disc(ctx, INK, gx + 4, gy + 6, rx, ry, false);
+        ctx.restore();
+        disc(ctx, '#E9DFC8', gx, gy, rx, ry, false);
+        for (const part of group.parts) Scenery.stamp(ctx, drawings, part.name, part.x, part.y, part.scale);
+      } else if (LANDMARKS[stop.landmark]) {
+        pen(ctx, 4);
+        LANDMARKS[stop.landmark](ctx);
+      }
       ctx.restore();
     }
+
+    /** Where city art stands this frame, so that map lettering stays off it. */
+    let pictured = [];
+
+    /** Where names are written this frame, so that rain and snow can leave them clear. */
+    let labels = [];
 
     function drawPin(stop, index, t) {
       const event = events.get(stop.id);
@@ -931,56 +1009,40 @@
       ctx.translate(x, y - fall);
       ctx.scale(1.3 * (2 - squash), 1.3 * squash);
       ctx.globalAlpha = clamp(u * 6, 0, 1);
-      pen(ctx, 4);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.bezierCurveTo(-8, -24, -31, -34, -31, -60);
-      ctx.arc(0, -60, 31, Math.PI, 0);
-      ctx.bezierCurveTo(31, -34, 8, -24, 0, 0);
-      ctx.closePath();
-      ctx.fillStyle = PIN_COLORS[index % PIN_COLORS.length];
-      ctx.fill();
-      ctx.stroke();
-      disc(ctx, CREAM, 0, -60, 13);
+      Theme.pin(ctx, theme, theme.routes[index % theme.routes.length], t);
       ctx.restore();
 
       const shown = outBack((u - 0.55) / 0.5);
       const seen = inFrame(p);
       if (u <= 0.55 || !seen) return;
-      const name = stop.name || stop.localName || '';
-      const local = route.bilingual && stop.localName && stop.localName !== name ? stop.localName : '';
+      const raw = stop.name || stop.localName || '';
+      const name = Theme.text(theme, raw);
+      const local = route.bilingual && stop.localName && stop.localName !== raw ? stop.localName : '';
       const big = tall ? 42 : 38;
       ctx.save();
-      ctx.font = `700 ${big}px ${FONT}`;
+      Theme.font(ctx, theme, big);
       let width = ctx.measureText(name).width;
-      ctx.font = `600 ${big * 0.68}px ${FONT}`;
+      Theme.font(ctx, theme, big * 0.68, 600);
       if (local) width = Math.max(width, ctx.measureText(local).width);
-      width += 46;
+      width += 58;
       const height = local ? big * 2.25 : big * 1.6;
       const half = width / 2;
       const next = beside.has(stop.id);
-      const lx = clamp(next ? x - sides.get(stop.id) * (half + 52) : x, half + 24, w - half - 24);
-      const ly = next ? y - 74 - height / 2 : above.has(stop.id) ? Math.max(y - 134 - height, 24) : Math.min(y + 24, h - height - 24);
+      const lx = clamp(next ? x - sides.get(stop.id) * (half + 52) : x, half + 44, w - half - 44);
+      const ly = next ? y - 74 - height / 2 : above.has(stop.id) ? Math.max(y - 140 - height, 34) : Math.min(y + 24, h - height - 34);
+      labels.push({ x: lx - half * shown, y: ly, w: width * shown, h: height * shown });
       ctx.translate(lx, ly);
       ctx.scale(shown, shown);
       ctx.globalAlpha = seen;
-      pen(ctx, 4);
-      ctx.save();
-      ctx.globalAlpha = 0.18 * seen;
-      ctx.beginPath();
-      ctx.roundRect(-half + 4, 7, width, height, 18);
-      ctx.fillStyle = INK;
-      ctx.fill();
-      ctx.restore();
-      box(ctx, CREAM, -half, 0, width, height, 18);
-      ctx.fillStyle = INK;
+      Theme.card(ctx, theme, -half, 0, width, height);
+      ctx.fillStyle = colors.text;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${big}px ${FONT}`;
+      Theme.font(ctx, theme, big);
       ctx.fillText(name, 0, local ? height * 0.35 : height * 0.53);
       if (local) {
-        ctx.font = `600 ${big * 0.68}px ${FONT}`;
-        ctx.fillStyle = '#A9653F';
+        Theme.font(ctx, theme, big * 0.68, 600);
+        ctx.fillStyle = colors.subtext;
         ctx.fillText(local, 0, height * 0.73);
       }
       ctx.restore();
@@ -993,37 +1055,107 @@
         const lane = i % 2 ? h * (0.93 + 0.05 * hash(i, 2, 9)) : h * (0.1 + 0.07 * hash(i, 3, 9));
         const drift = ((hash(i, 7, 3) * wide + t * (14 + 10 * size) - cam.x * cam.scale * 0.12) % wide + wide) % wide;
         ctx.save();
-        ctx.translate(drift - 250, lane);
-        ctx.save();
-        ctx.translate(16, 46);
-        ctx.globalAlpha = 0.1;
-        cloud(ctx, size);
-        ctx.fillStyle = INK;
-        ctx.fill();
-        ctx.restore();
-        ctx.globalAlpha = 0.94;
-        cloud(ctx, size);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(91,70,54,0.35)';
-        ctx.lineWidth = 3;
-        ctx.stroke();
+        ctx.globalAlpha = 0.9;
+        Scenery.stamp(ctx, drawings, `cloud${(i % 2) + 1}`, drift - 250, lane, size * 0.8);
         ctx.restore();
       }
     }
 
     async function init() {
+      // A font the trip brings with it must be in before any name is measured.
+      for (const own of route.cartoon?.theme?.fontFiles || []) {
+        const face = new FontFace(own.family, `url("/_travelmap/fonts/${encodeURIComponent(own.file)}")`);
+        document.fonts.add(await face.load());
+      }
       if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      drawings = await Scenery.load(undefined, style.colour, (svg) => style.restyle(svg, theme.foliage));
+      for (const stop of stops) {
+        if (stop.icon || stop.iconUrl) {
+          // A picture made for this trip takes the place of the built-in drawings.
+          const image = new Image();
+          image.src = stop.iconUrl || `/_travelmap/city-icons/${encodeURIComponent(stop.icon)}.png`;
+          await image.decode();
+          const fit = Math.min(260 / image.naturalWidth, 190 / image.naturalHeight);
+          pictures.set(stop.id, { image, w: image.naturalWidth * fit, h: image.naturalHeight * fit });
+          continue;
+        }
+        const names = Scenery.cityArt(stop);
+        if (names) groups.set(stop.id, Scenery.cityGroup(names, drawings.art));
+      }
+      placeArt();
+      tiers = planLayouts();
+      if (map) {
+        const scale = Math.min(...legViews.map((v) => v.scale).concat(whole.scale));
+        // The title, weather card and compass sit on the picture, not the map: keep out from under them.
+        const onScreen = (x0, y0, x1, y1) => {
+          const x = whole.x * whole.scale - w / 2;
+          const y = whole.y * whole.scale - h / 2;
+          return [x + x0, y + y0, x + x1, y + y1];
+        };
+        const overlays = [onScreen(0, 0, Math.min(w * 0.55, 140 + [...String(route.title || '')].length * 28), 180)];
+        if (route.cartoon?.weather) overlays.push(onScreen(w - 460, 0, w, tall ? 270 : 170));
+        if (theme.ornament === 'atlas') overlays.push(onScreen(0, h - 250, 230, h));
+        const under = overlays.map((box) => box.map((v) => (v / whole.scale) * scale));
+        // A ship is broad: a town name needs more water beside it than beside a road.
+        const berth = legs.some((leg) => leg.mode === 'ship') ? 45 : 12;
+        Theme.font(ctx, theme, Geo.TOWN_FONT);
+        places = Geo.layoutPlaces(map.places, {
+          scale,
+          measure: (name) => ctx.measureText(Theme.text(theme, name)).width,
+          taken: stopBoxes(scale).concat(under),
+          onRoute: (box) => nearRoute(box, scale, berth),
+        });
+        Theme.font(ctx, theme, Geo.BORDER_FONT);
+        borderNames = Geo.layoutBorderNames(map.borders, {
+          scale,
+          measure: (name) => ctx.measureText(name).width,
+          taken: stopBoxes(scale).concat(under, places.map((q) => [q.x * scale + q.dx - q.width / 2, q.y * scale + q.dy - q.height / 2, q.x * scale + q.dx + q.width / 2, q.y * scale + q.dy + q.height / 2])),
+          onRoute: (box) => nearRoute(box, scale, 12),
+          fromRoute: (x, y) => Math.min(...routeSamples.flat().map((q) => Math.hypot(q.x - x, q.y - y))),
+          // On a long trip only countries are named: dozens of provinces bury the map.
+          provinces: spanKm <= 600,
+        });
+        // Natural Earth names its regions in English, so other languages go without.
+        if (String(route.language || 'en').startsWith('en')) {
+          const taken = stopBoxes(whole.scale).concat(
+            overlays,
+            // A named summit keeps its place.
+            map.peaks.map((q) => [q.x * whole.scale - 90, q.y * whole.scale - 100, q.x * whole.scale + 50, q.y * whole.scale + 20]),
+            places.map((q) => [q.x * whole.scale - 12, q.y * whole.scale - 12, q.x * whole.scale + 12, q.y * whole.scale + 12]),
+            places.map((q) => [q.x * whole.scale + q.dx - q.width / 2, q.y * whole.scale + q.dy - q.height / 2, q.x * whole.scale + q.dx + q.width / 2, q.y * whole.scale + q.dy + q.height / 2]),
+            borderNames.map((q) => [q.x * whole.scale - q.width / 2, q.y * whole.scale - q.height / 2, q.x * whole.scale + q.width / 2, q.y * whole.scale + q.height / 2])
+          );
+          Theme.font(ctx, theme, Geo.TERRAIN_FONT);
+          terrainNames = Geo.layoutTerrainNames(map.terrain, {
+            scale: whole.scale,
+            view: whole,
+            size: { w, h },
+            measure: (name) => ctx.measureText(name.toUpperCase()).width + name.length * 4,
+            taken,
+            onRoute: (box) => nearRoute(box, whole.scale, 10),
+          });
+        }
+        ctx.letterSpacing = '0px';
+      }
     }
 
     async function renderFrame(state) {
       const t = state.t;
       cam = cameraAt(t);
+      sky = route.cartoon && route.cartoon.weather ? Weather.at(route, state) : null;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalAlpha = 1;
+      ctx.letterSpacing = '0px';
+      weatherCard = sky ? Weather.cardBox(ctx, { w, h }, route, state, FONT) : null;
       drawGround();
       drawScenery();
       drawClouds(t);
+      const reached = (place) => {
+        if (place.leg === undefined) return 0;
+        if ((state.completedLegIndices || []).includes(place.leg) || place.leg < state.legIndex || state.phase === 'outro') return 1;
+        if (place.leg > state.legIndex || state.phase !== 'travel') return 0;
+        return (state.legProgress - place.u) * 12;
+      };
       const completed = new Set(state.completedLegIndices || []);
       legs.forEach((leg, i) => {
         const current = i === state.legIndex && state.phase === 'travel';
@@ -1033,9 +1165,28 @@
         if (opacity > 0) drawRoute(i, done, opacity);
       });
       const order = stops.map((stop, i) => [stop, i]).sort((a, b) => at.get(a[0].id).y - at.get(b[0].id).y);
-      order.forEach(([stop]) => drawLandmark(stop, t));
+      pictured = [];
+      order.forEach(([stop]) => drawLandmark(stop, t, (state.cityPopups || {})[stop.id]));
+      // A painted or pixelled finish covers the drawings but not the names, which stay crisp.
+      const water = (x, y) => Boolean(map && (Geo.areaAt(map.lakes, x, y) || (map.land.length && !Geo.areaAt(map.land, x, y))));
+      const view = { w, h, t, cam, canvas, water };
+      style.finish(ctx, view);
+      // Map lettering lies under the city art, not across it.
+      ctx.save();
+      for (const box of pictured) {
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        ctx.rect(...box);
+        ctx.clip('evenodd');
+      }
+      Geo.drawTerrainNames(ctx, terrainNames, { w, h, sx, sy, theme });
+      Geo.drawBorderNames(ctx, borderNames, { w, h, sx, sy, theme });
+      labels = Geo.drawPlaces(ctx, places, { w, h, sx, sy, theme, reached });
+      ctx.restore();
+      Theme.ornament(ctx, theme, { w, h });
       order.forEach(([stop, i]) => drawPin(stop, i, t));
       drawVehicle(state);
+      Weather.draw(ctx, { w, h }, route, state, FONT, labels, theme);
       await new Promise((resolve) => requestAnimationFrame(() => resolve()));
     }
 

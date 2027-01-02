@@ -66,7 +66,7 @@ body {
   --hud-tag-text: #5b4636;
   --hud-track-bg: #f3e3bd;
   --hud-shadow: 0 8px 0 rgba(91, 70, 54, 0.2);
-  font-family: 'Arial Rounded MT Bold', 'Chalkboard SE', 'Comic Sans MS', 'Nunito', 'PingFang SC', 'Hiragino Maru Gothic ProN', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  font-family: var(--hud-font, 'Arial Rounded MT Bold', 'Chalkboard SE', 'Comic Sans MS', 'Nunito', 'PingFang SC', 'Hiragino Maru Gothic ProN', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif);
 }
 
 .stage[data-theme='cartoon'] .hud-card {
@@ -74,6 +74,51 @@ body {
   border-radius: 28px;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* The title is framed in the same shape as the names on the map. */
+.stage[data-theme='cartoon'][data-label='banner'] .title-card {
+  border-width: 0 0 0 18px;
+  border-radius: 4px;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 30px) 100%, 0 100%);
+  padding-right: 56px;
+}
+
+.stage[data-theme='cartoon'][data-label='banner'] .trip-title {
+  font-style: italic;
+  font-weight: 800;
+}
+
+.stage[data-theme='cartoon'][data-label='wash'] .title-card {
+  border: 0;
+  border-radius: 46% 12% 40% 14% / 18% 40% 16% 44%;
+  box-shadow: 0 0 0 10px rgba(217, 114, 92, 0.16);
+  padding: 22px 42px;
+}
+
+.stage[data-theme='cartoon'][data-label='ribbon'] .title-card {
+  border: 7px double var(--hud-border);
+  border-radius: 0;
+  margin: 10px;
+  text-align: center;
+}
+
+.stage[data-theme='cartoon'][data-label='ribbon'] .trip-title {
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+}
+
+.stage[data-theme='cartoon'][data-label='block'] .title-card {
+  border-radius: 0;
+  box-shadow: 10px 10px 0 var(--hud-border);
+}
+
+.stage[data-theme='cartoon'][data-label='block'] .trip-title {
+  font-size: 38px;
+}
+
+.stage[data-theme='cartoon'][data-caps='true']:not([data-label='ribbon']) .trip-title {
+  text-transform: uppercase;
 }
 
 /* The picture already shows the vehicle, the route and the stops. */
