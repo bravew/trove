@@ -73,7 +73,7 @@ Write the stops and legs in a `trip.json`, then run these inside the project:
 
 ```sh
 openfilm trove-autocut map status
-openfilm trove-autocut map plan --args '["--trip","trip.json","--style","cartoon"]'
+openfilm trove-autocut map plan --dir beijing-to-xian --args '["--trip","trip.json","--style","cartoon"]'
 openfilm trove-autocut map render --dir beijing-to-xian --args '["--res","1080p","--qa"]'
 openfilm trove-autocut map place --clip maps/beijing-to-xian/out.mp4
 ```
@@ -93,11 +93,11 @@ services.
 ## Google Maps key
 
 Offline map styles need no key. Google 3D maps do. Store it yourself, in your own
-terminal, where the input is hidden (on Linux and Windows, `Videos` instead of
-`Movies`):
+terminal, where the input is hidden. Replace `<plugin-folder>` with the full
+path to the installed `trove-autocut` folder, keeping the quotes:
 
 ```sh
-node ~/Movies/OpenFilm/Skills/trove-autocut/runtime/scripts/key.mjs set
+node "<plugin-folder>/runtime/scripts/key.mjs" set
 ```
 
 Do not paste the key into a chat. The plugin reads it when it renders and does

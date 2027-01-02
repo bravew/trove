@@ -368,21 +368,21 @@ Each checkpoint runs, from Trove root:
 
 ```sh
 bun run build && bun run validate && bun test
-node --test openfilm/tests/*.test.mjs
+OPENFILM_ROOT="${OPENFILM_ROOT:-$PWD/../openfilm}"
+OPENFILM_PLUGINS="$OPENFILM_ROOT/plugins" node --import "$OPENFILM_ROOT/packages/openfilm/src/kernel-names.mjs" \
+  --test openfilm/checks/*.check.mjs
 ```
 
-`node --test` runs on OpenFilm's own Node or system Node ≥ 20. Where a checkpoint
-uses `library('film')`, run tests through
-`node --import <openfilm>/packages/openfilm/src/kernel-names.mjs` with
-`OPENFILM_PLUGINS=<openfilm>/plugins` pointing at the OpenFilm checkout so
-`library('film')` resolves.
+Use OpenFilm's own Node or system Node ≥ 20. If the OpenFilm checkout is not
+beside Trove, export `OPENFILM_ROOT` with its absolute path first. The preload
+and `OPENFILM_PLUGINS` let the checks resolve `library('film')`.
 
 ### CP1. Install, permissions and a straight-cut film in Cut
 
 - **Touches:** new `openfilm/autocut/{plugin.json,package.json,icon.svg,bridge.mjs,film-apply.mjs,uv-env.mjs}`,
   `openfilm/autocut/python-bridge/` (skeleton `filmplan.py`, `media.py`),
   `openfilm/autocut/skills/trove-autocut/SKILL.md`, `openfilm/install.mjs`,
-  `setup` (`--host openfilm` and `--uninstall` handling), `openfilm/tests/`.
+  `setup` (`--host openfilm` and `--uninstall` handling), `openfilm/checks/`.
 - **Result:** `./setup --host openfilm` installs to a temporary `HOME` (test mode)
   or the real `~/Movies/OpenFilm/Skills/`. In OpenFilm, `openfilm trove-autocut doctor`
   reports the Python environment status. `openfilm trove-autocut install-runtime`
@@ -449,7 +449,7 @@ uses `library('film')`, run tests through
 
 - **Touches:** `openfilm/install.mjs` (copies `runtime/` from `trove-video-mapview`),
   `bridge.mjs` (`map` action), `openfilm/map-runner.mjs`, `film-apply.mjs`
-  (place map at a time or before a scene), `openfilm/tests/map.test.mjs`.
+  (place map at a time or before a scene), `openfilm/checks/map.check.mjs`.
 - **Result:** an agent or the user can plan, render (offline, maplibre or google
   engine, 1080p or 4K) and place a map into the open Cut film in one command,
   with `sfx.wav` attached, and maps are saved in visible `maps/` folders in the
