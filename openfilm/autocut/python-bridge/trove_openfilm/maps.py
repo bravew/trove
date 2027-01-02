@@ -12,6 +12,8 @@ from roughcut.common import RoughCutError, ensure_within, parse_fraction
 from roughcut.maps import credit_rows
 from roughcut.timeline import main_track
 
+from .timing import span_ms
+
 
 def build_maps(ctx: SimpleNamespace) -> list[dict]:
     """One ``<video>`` clip per map item on the main track, in programme order.
@@ -40,7 +42,8 @@ def _clip(item: dict, ctx: SimpleNamespace) -> dict:
         raise ValueError(f"the rendered map is missing: {entry['path']}")
 
     start = parse_fraction(item.get("in", 0), "in")
-    end = start + item["frames"] / ctx.rate
+    at, duration = span_ms(item["at"], item["at"] + item["frames"], ctx.rate)
+    end = start + Fraction(duration, 1000)
     if entry.get("duration") is not None:
         length = parse_fraction(entry["duration"], "duration")
         if start >= length:
@@ -57,7 +60,7 @@ def _clip(item: dict, ctx: SimpleNamespace) -> dict:
     return {
         "id": item["id"],
         "src": _copy_in(source, ctx),
-        "at": float(item["at"] / ctx.rate),
+        "at": at / 1000,
         "time": [float(start), float(end)],
         "volume": 0 if item.get("mute") else 10 ** (float(item.get("gain", 0)) / 20),
         "attrs": attrs,

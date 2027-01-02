@@ -1,27 +1,65 @@
 """Assemble editable tracks in OpenFilm's top-to-bottom compositing order."""
 
+import hashlib
+from collections.abc import Callable
+from fractions import Fraction
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable
 
-from roughcut.common import Job, RoughCutError, ensure_within, parse_fraction, parse_rate
+from roughcut.common import (
+    Job,
+    RoughCutError,
+    ensure_within,
+    parse_fraction,
+    parse_rate,
+    round_frames,
+)
 from roughcut.picture import fills_frame
-from roughcut.timeline import load_media, load_timeline, main_track, media_index, visible_tracks
+from roughcut.soundtrack import dialogue_items
+from roughcut.subtitles import with_subtitles
+from roughcut.timeline import (
+    load_media,
+    load_timeline,
+    main_track,
+    media_index,
+    timeline_length_frames,
+    visible_tracks,
+)
 
 from .audio import duck_camera
 from .media import make_playable, place_asset
+from .timing import span_ms
+
+
+def _project_subtitles(job: Job, timeline: dict, media: dict) -> dict:
+    projected = with_subtitles(job, timeline, media)
+    if projected is timeline:
+        return timeline
+    # The projection numbers cues in display order. Cut instead needs an identity
+    # that survives earlier insertions, corrected words and a moved/replayed shot.
+    rate = parse_rate(timeline['rate'])
+    shots = [item for item in dialogue_items(timeline) if item['type'] == 'clip']
+    for cue in projected['tracks'][-1]['items']:
+        shot = next(s for s in shots if s['at'] <= cue['at'] < s['at'] + s['frames'])
+        frame = round_frames(parse_fraction(shot['in']), rate) + cue['at'] - shot['at']
+        key = f"{shot['id']}\0{shot['media']}\0{frame}"
+        # 33 characters, outside the namespace of timeline item ids (32 max).
+        cue['id'] = 'subtitle-' + hashlib.sha256(key.encode()).hexdigest()[:24]
+    return projected
 
 
 def context(job: Job, project_root: Path | None) -> SimpleNamespace:
     media_doc = load_media(job.media_file)
-    timeline = load_timeline(job.timeline_file, media_doc)
+    timeline = _project_subtitles(job, load_timeline(job.timeline_file, media_doc), media_doc)
     film_dir = project_root or job.directory / 'openfilm' / 'standalone'
     assets = ensure_within(film_dir, film_dir / ('assets/trove-autocut' if project_root else 'assets'))
     assets.mkdir(parents=True, exist_ok=True)
     if assets.is_relative_to(job.media_root().resolve()):
         marker = assets / '.trove-openfilm-output'
-        if not marker.exists():
+        if not marker.is_file():
+            if any(assets.iterdir()):
+                raise RoughCutError(f'Refusing to hide an existing non-empty folder from ingest: {assets}')
             marker.touch(exist_ok=False)
     ctx = SimpleNamespace(
         job=job, timeline=timeline, media_doc=media_doc, media_index=media_index(media_doc),
@@ -42,10 +80,11 @@ def straight(items: list[dict], ctx: SimpleNamespace) -> list[dict]:
         attrs = {'data-trove': item['id']}
         if 'scene' in item:
             attrs['data-trove-scene'] = str(item['scene'])
+        at, duration = span_ms(item['at'], item['at'] + item['frames'], ctx.rate)
         clip = {
             'id': item['id'], 'src': ctx.make_playable(entry, item), 'attrs': attrs,
-            'at': float(item['at'] / ctx.rate),
-            'time': [float(start), float(start + item['frames'] / ctx.rate)],
+            'at': at / 1000,
+            'time': [float(start), float(start + Fraction(duration, 1000))],
         }
         if item['type'] == 'photo':
             fill = fills_frame(tuple(entry.get('size') or ctx.size), ctx.size)
@@ -103,7 +142,7 @@ def assemble(ctx: SimpleNamespace) -> dict:
     map_clips = extension(ctx, 'maps', 'build_maps', (), lambda: straight(maps, ctx)) if maps else []
     title_clips = extension(ctx, 'titles', 'build_titles', (titles,), list) if titles else []
     audio = extension(ctx, 'audio', 'build_audio', (timeline['tracks'],), dict)
-    duck_camera(picture['main'] + picture['heads'] + map_clips, ctx)
+    camera = duck_camera(picture['main'] + picture['heads'] + map_clips, ctx)
     overlay_clips = straight(overlays, ctx)
     for clip in overlay_clips:
         if 'volume' in clip:
@@ -114,12 +153,17 @@ def assemble(ctx: SimpleNamespace) -> dict:
     add_tracks(tracks, 'Dissolve heads', 'heads', picture['heads'])
     add_tracks(tracks, 'V1', 'main', picture['main'] + map_clips)
     add_tracks(tracks, 'Music', 'music', audio.get('music', []))
-    add_tracks(tracks, 'Sound', 'sfx', audio.get('sfx', []))
+    add_tracks(tracks, 'Sound', 'sfx', audio.get('sfx', []) + camera)
     if not any(t['role'] in {'main', 'titles'} for t in tracks):
         raise RoughCutError('No playable pictures: ' + '; '.join(ctx.notes))
     loop = timeline.get('features', {}).get('loop') or None
-    frames = max(item['at'] + item['frames'] for item in main)
+    frames = timeline_length_frames(timeline)
+    seen = set()
     for track in tracks:
+        for clip in track['clips']:
+            if clip['id'] in seen:
+                raise RoughCutError(f"Duplicate clip id {clip['id']}; film not applied")
+            seen.add(clip['id'])
         # The plan is the merge baseline, so it holds exactly what the film gets.
         track['attrs'] = {'data-autocut-revision': str(timeline['revision']), 'data-trove-role': track['role']}
     return {

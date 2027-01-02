@@ -16,6 +16,8 @@ from roughcut.preview import ALONE_DB, MUSIC_DB, MUSIC_FADE_S
 from roughcut.soundtrack import SONG_IN_S, dialogue_items, has_sound
 from roughcut.timeline import main_track
 
+from .media import safe_reference
+
 SAMPLES_PER_SECOND = 20
 # OpenFilm draws a clip's volume points as one ffmpeg `aeval` expression, each
 # point nested one level deeper. ffmpeg's evaluator gives up near 100 levels
@@ -64,7 +66,7 @@ def _asset(source: Path, entry: dict, item: dict, ctx: SimpleNamespace) -> str:
 
     if ctx.project_root is not None and source.is_relative_to(ctx.project_root.resolve()):
         relative = ctx.rel_to_film(source)
-        if not any(part.startswith(".") or "#" in part or "?" in part for part in Path(relative).parts):
+        if safe_reference(relative):
             return relative
     place = getattr(ctx, "place_asset", None)
     if callable(place):
@@ -193,14 +195,69 @@ def _volume_points(curve: _MusicCurve | _CameraCurve, at: float, end: float, sou
     return [[origin[i], float(written[i])] for i in _simplify(times, gains, written, anchors)]
 
 
-def duck_camera(clips: list[dict], ctx: SimpleNamespace) -> None:
-    """Lower the main track's own sound where the music leads, as Trove's mix does.
+def _fold_fades(points: list[list[float]], fades: list[float]) -> list[list[float]]:
+    """When a fade itself exceeds the point budget, sample its gain on the source millisecond grid."""
+    seconds, levels = np.asarray(points).T
+    start, end = seconds[0], seconds[-1]
+    times = np.unique(np.concatenate((seconds, start + np.arange(round(fades[0] * 1000)) / 1000,
+                                      end - np.arange(round(fades[1] * 1000)) / 1000)).round(3))
+    gains = np.interp(times, seconds, np.cbrt(levels)) ** 3
+    if fades[0]:
+        gains *= np.clip((times - start) / fades[0], 0, 1)
+    if fades[1]:
+        gains *= np.clip((end - times) / fades[1], 0, 1)
+    written = gains.round(4)
+    anchors = np.searchsorted(times, seconds).tolist()
+    return [[float(times[i]), float(written[i])] for i in _simplify(times, gains, written, anchors)]
 
-    Call after ``build_audio``, which plans the curve.  Clips are changed in place.
-    """
+
+def _chunks(clip: dict, points: list[list[float]], fades: list[float], reserved: set[str],
+            *, detached: bool = False) -> Iterator[dict]:
+    """Split only the sound, sharing a point at each cut and keeping both fades intact."""
+    low, high = clip["time"]
+    last_cut = len(points) - 1
+    if len(points) > MAX_POINTS:
+        # Prefer native fades. The last clip must cover the entire fade-out and
+        # the first clip the entire fade-in, even if that means an earlier cut.
+        while last_cut > 0 and points[last_cut][0] > round(high - fades[1], 3):
+            last_cut -= 1
+        first_cut = min(MAX_POINTS - 1, last_cut)
+        if len(points) - last_cut > MAX_POINTS or points[first_cut][0] < round(low + fades[0], 3):
+            points = _fold_fades(points, fades)
+            fades = [0., 0.]
+            last_cut = len(points) - 1
+    cursor, index = 0, 1
+    while True:
+        first, last = index == 1, len(points) - cursor <= MAX_POINTS
+        stop = len(points) - 1 if last else min(cursor + MAX_POINTS - 1, last_cut)
+        keys = points[cursor:stop + 1]
+        a = low if first else keys[0][0]
+        b = high if last else keys[-1][0]
+        fade = [fades[0] if first else 0., fades[1] if last else 0.]
+        own = {**({"fade": fade} if any(fade) else {}), **({"volume": keys} if keys else {})}
+        clip_id = clip["id"]
+        if detached or not first:
+            stem = f"{clip_id}--audio-{index}"
+            clip_id, suffix = stem, 1
+            while clip_id in reserved:
+                suffix += 1
+                clip_id = f"{stem}-{suffix}"
+            reserved.add(clip_id)
+        yield {**clip, "id": clip_id, "at": clip["at"] + (a - low), "time": [a, b],
+               **({"overrides": [own]} if own else {})}
+        if last:
+            break
+        cursor, index = stop, index + 1
+
+
+def duck_camera(clips: list[dict], ctx: SimpleNamespace) -> list[dict]:
+    """Lower camera sound in place; return linked sound-only clips for over-limit curves."""
     curve = getattr(ctx, "camera_curve", None)
     if curve is None:
-        return
+        return []
+    detached = []
+    reserved = getattr(ctx, "audio_clip_ids", set()) | {clip["id"] for clip in clips}
+    reserved.update(item["id"] for track in ctx.timeline["tracks"] for item in track["items"] if "id" in item)
     items = {item.get("id"): item for item in main_track(ctx.timeline)["items"]}
     for clip in clips:
         item = items.get(clip.get("attrs", {}).get("data-trove"), {})
@@ -213,11 +270,23 @@ def duck_camera(clips: list[dict], ctx: SimpleNamespace) -> None:
         whole = next((override for override in overrides if "at" not in override), None)
         points = _volume_points(curve, clip["at"], clip["at"] + end - start, start, (whole or {}).get("volume"))
         if len(points) > MAX_POINTS:
-            ctx.notes.append(f"Camera sound {clip['id']}: too many volume changes for one clip; not lowered under the music")
+            # A fade on the video controls opacity too. Leave the picture and its
+            # dissolve untouched, and play the same source once on the sound track.
+            attrs = clip.setdefault("attrs", {})
+            group = attrs.setdefault("data-trove", clip["id"])
+            attrs.setdefault("data-link", group)
+            audio = {"id": clip["id"], "src": clip["src"], "at": clip["at"], "time": clip["time"],
+                     "volume": clip.get("volume", 1), "sound": True,
+                     "attrs": {**attrs, "data-sound-role": "footage"}}
+            fades = (whole or {}).get("fade", [0., 0.])
+            detached.extend(_chunks(audio, points, fades, reserved, detached=True))
+            clip["volume"] = 0
+            ctx.notes.append(f"Camera sound {clip['id']}: split into linked sound clips to keep the full volume curve")
         elif points and whole is not None:
             whole["volume"] = points
         elif points:
             clip["overrides"] = [{"volume": points}, *overrides]
+    return detached
 
 
 def _music_bed_db(ctx: SimpleNamespace, job_doc: dict) -> float:
@@ -261,26 +330,15 @@ def _clips(item: dict, role: str, ctx: SimpleNamespace, job_doc: dict, curve: _M
     volume = camera_volume(item, ctx)
     if source not in assets:
         assets[source] = _asset(source, entry, item, ctx)
-    clip = {"src": assets[source], "volume": round(volume * level, 4),
+    clip = {"id": clip_id, "at": at, "time": [low, high], "src": assets[source], "volume": round(volume * level, 4),
             "attrs": {"data-sound-role": role, "data-trove": clip_id}}
     if Path(clip["src"]).suffix.lower().lstrip(".") in _VIDEO_EXTENSIONS:
         clip["sound"] = True  # OpenFilm emits <audio> although the container holds video.
 
     points = _volume_points(curve, at, at + duration, start) if curve is not None and volume else []
-    chunks = [points]
     if len(points) > MAX_POINTS:
-        # Split at shared points instead of losing transitions.
-        chunks = [points[i:i + MAX_POINTS] for i in range(0, len(points) - 1, MAX_POINTS - 1)]
-        ctx.notes.append(f"{'Music' if role == 'music' else 'Audio'} {clip_id}: split into {len(chunks)} clips to keep each volume curve short enough for ffmpeg's expression limit")
-    for index, keys in enumerate(chunks):
-        first, last = index == 0, index == len(chunks) - 1
-        a = low if first else keys[0][0]
-        b = high if last else keys[-1][0]
-        fade = [fades[0] if first else 0.0, fades[1] if last else 0.0]
-        own = {**({"fade": fade} if any(fade) else {}), **({"volume": keys} if keys else {})}
-        yield {**clip, "id": clip_id if first else f"{clip_id}--audio-{index + 1}",
-               "at": at + (a - start if not first else 0.0), "time": [a, b],
-               **({"overrides": [own]} if own else {})}
+        ctx.notes.append(f"{'Music' if role == 'music' else 'Audio'} {clip_id}: split into adjoining clips to keep each volume curve short enough for ffmpeg's expression limit")
+    yield from _chunks(clip, points, fades, ctx.audio_clip_ids)
 
 
 def build_audio(tracks: list[dict], ctx: SimpleNamespace) -> dict[str, list[dict]]:
@@ -291,6 +349,7 @@ def build_audio(tracks: list[dict], ctx: SimpleNamespace) -> dict[str, list[dict
     for the camera's own sound is left in ``ctx.camera_curve`` for ``duck_camera``.
     """
     ctx.camera_curve = None
+    ctx.audio_clip_ids = {item["id"] for track in tracks for item in track.get("items", []) if "id" in item}
     result: dict[str, list[dict]] = {"music": [], "sfx": []}
     items = [(track, item) for track in tracks if track.get("enabled", True) for item in track.get("items", [])
              if track.get("kind") == "audio" or item.get("type") in ("audio", "sound")]

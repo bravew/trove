@@ -22,6 +22,10 @@ from roughcut.formats import HDR_TRANSFERS
 from roughcut.soundtrack import continues
 from roughcut.timeline import GROUPS, items_by_id, main_track
 
+from .media import safe_reference
+from .timing import milliseconds as _ms
+from .timing import span_ms
+
 
 @dataclass(frozen=True)
 class _Motion:
@@ -50,10 +54,6 @@ class _Shot:
     @property
     def end(self) -> int:
         return self.item["at"] + self.item["frames"]
-
-
-def _ms(seconds: Fraction) -> int:
-    return math.floor(1000 * seconds + Fraction(1, 2))
 
 
 def _signature(*parts: object) -> str:
@@ -87,7 +87,7 @@ def _source(ctx: SimpleNamespace, entry: dict, item: dict, original: Path) -> st
     resolved, real_root = original.resolve(), root.resolve()
     if resolved.is_relative_to(real_root):
         inside = resolved.relative_to(real_root)
-        if not any(part.startswith(".") or any(c in part for c in "#?%") for part in inside.parts):
+        if safe_reference(inside):
             # Spell it through the caller's own root: a symlinked root must stay the same root.
             return ctx.rel_to_film(root / inside)
     stat = original.stat()
@@ -373,10 +373,7 @@ def _clip(ctx: SimpleNamespace, shot: _Shot, start: int, end: int, first: int, l
     item = shot.item
     item_id = item["id"]
     clip_id = f"{item_id}-h" if head else item_id
-    at = _ms(start / ctx.rate)
-    length = _ms(end / ctx.rate) - at
-    # Quantise against the same programme boundaries on both tracks. Independent
-    # rounding of source in/out would put some cuts a millisecond apart at NTSC rates.
+    at, length = span_ms(start, end, ctx.rate)
     t_in = 0 if shot.source_in is None else _ms(shot.source_in + (start - item["at"]) / ctx.rate)
     attrs = {"data-trove": item_id}
     if linked:

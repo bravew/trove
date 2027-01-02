@@ -83,6 +83,11 @@ def place_asset(src: Path, sub: str, ext: str | None, ctx: SimpleNamespace, *,
     return relative
 
 
+def safe_reference(relative: str | Path) -> bool:
+    """OpenFilm resolves src as a URL and hides dot-prefixed paths."""
+    return all(not part.startswith('.') and not any(c in part for c in '#?%') for part in Path(relative).parts)
+
+
 def make_playable(entry: dict, item: dict, ctx: SimpleNamespace) -> str:
     src = ctx.job.media_path(entry['path']).resolve(strict=True)
     ext = src.suffix.lower()
@@ -111,6 +116,6 @@ def make_playable(entry: dict, item: dict, ctx: SimpleNamespace) -> str:
                                size=(video['width'], video['height']))
     if ctx.project_root and src.is_relative_to(ctx.project_root):
         relative = ctx.rel_to_film(src)
-        if not any(part.startswith('.') or '#' in part or '?' in part for part in Path(relative).parts):
+        if safe_reference(relative):
             return relative
     return place_asset(src, 'media', None, ctx)

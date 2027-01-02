@@ -15,17 +15,22 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 from roughcut import mixplan, subtitles
 from roughcut.common import Job, parse_rate, write_json
 from roughcut.preview import MUSIC_DB, MUSIC_FADE_S
-from roughcut.timeline import load_media, load_timeline, media_index, validate_media, validate_timeline
-
+from roughcut.timeline import (
+    load_media,
+    load_timeline,
+    media_index,
+    validate_media,
+    validate_timeline,
+)
 from trove_openfilm import audio as audio_module
 from trove_openfilm.audio import MAX_POINTS, build_audio, camera_volume, duck_camera
 from trove_openfilm.titles import build_titles
@@ -163,6 +168,16 @@ def points_of(clip: dict) -> tuple[np.ndarray, np.ndarray]:
     return points[:, 0], points[:, 1]
 
 
+def test_percent_escaped_audio_gets_a_url_safe_copy(tmp_path: Path, footage: Path) -> None:
+    ctx = project(tmp_path, footage)
+    entry = ctx.media_index['mu']
+    entry['path'] = 'song%23one.wav'
+    source = (ctx.project_root / 'footage' / 'song.wav').rename(ctx.project_root / 'footage' / entry['path'])
+    clip, = build_audio(ctx.timeline['tracks'], ctx)['music']
+    assert '%' not in clip['src']
+    assert (ctx.project_root / clip['src']).read_bytes() == source.read_bytes()
+
+
 def test_music_follows_the_mix_plan(tmp_path: Path, footage: Path) -> None:
     ctx = project(tmp_path, footage)
     audio = build_audio(ctx.timeline["tracks"], ctx)
@@ -275,12 +290,70 @@ def test_a_curve_over_the_point_limit_becomes_adjoining_clips(tmp_path: Path, fo
     parts = build_audio(ctx.timeline["tracks"], ctx)["music"]
     assert len(parts) > 1 and [part["id"] for part in parts][:2] == ["mu1", "mu1--audio-2"]
     assert all(len(part["overrides"][0]["volume"]) <= 10 for part in parts)
-    for before, after in zip(parts, parts[1:]):
+    for before, after in pairwise(parts):
         assert before["time"][1] == after["time"][0]
         assert after["at"] == pytest.approx(before["at"] + before["time"][1] - before["time"][0])
     joined = [point for index, part in enumerate(parts) for point in part["overrides"][0]["volume"][bool(index):]]
     assert joined == whole["overrides"][0]["volume"]
     assert parts[-1]["overrides"][0]["fade"] == [0.0, MUSIC_FADE_S] and "fade" not in parts[0]["overrides"][0]
+
+
+def test_long_camera_curve_keeps_picture_and_dissolve(tmp_path: Path, footage: Path) -> None:
+    ctx = project(tmp_path, footage)
+    clip = camera_clips(ctx)[0]
+    clip["time"] = [1, 11]
+    clip["overrides"] = [{"fade": [.5, 0], "volume": [[10, 1], [10.5, .7071], [11, 0]]}]
+    ctx.camera_curve = audio_module._CameraCurve(np.resize([1., .1259], 300))
+    parts = duck_camera([clip], ctx)
+    assert clip["volume"] == 0 and clip["time"] == [1, 11] and clip["at"] == 2.002
+    assert clip["overrides"] == [{"fade": [.5, 0], "volume": [[10, 1], [10.5, .7071], [11, 0]]}]
+    assert len(parts) > 1 and len({part["id"] for part in parts} | {clip["id"]}) == len(parts) + 1
+    for part in parts:
+        assert part["sound"] and part["src"] == clip["src"] and part["volume"] == .5
+        assert part["attrs"]["data-link"] == part["attrs"]["data-trove"] == clip["id"]
+        assert part["at"] == pytest.approx(clip["at"] + part["time"][0] - 1)
+        assert len(part["overrides"][0]["volume"]) <= MAX_POINTS
+    assert parts[0]["overrides"][0]["fade"] == [.5, 0]
+    for left, right in pairwise(parts):
+        assert left["time"][1] == right["time"][0]
+    joined = [point for index, part in enumerate(parts) for point in part["overrides"][0]["volume"][bool(index):]]
+    assert joined == audio_module._volume_points(ctx.camera_curve, clip["at"], clip["at"] + 10, 1, clip["overrides"][0]["volume"])
+
+
+def test_split_before_song_fade(tmp_path: Path, footage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = project(tmp_path, footage)
+    # At 20 Hz the naive 64th-point split falls inside the final 1.5 seconds.
+    curve = audio_module._CameraCurve(np.r_[np.ones(256), np.resize([.1259, 1.], 66)])
+    monkeypatch.setattr(audio_module, "_mix_curves", lambda *_: (curve, None))
+    parts = build_audio(ctx.timeline["tracks"], ctx)["music"]
+    first, last = parts
+    assert first["time"][1] == last["time"][0] <= last["time"][1] - MUSIC_FADE_S
+    assert last["overrides"][0]["fade"] == [0., MUSIC_FADE_S]
+    assert all(len(part["overrides"][0]["volume"]) <= MAX_POINTS for part in parts)
+
+
+def test_fade_denser_than_one_chunk_keeps_its_gain(tmp_path: Path, footage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = project(tmp_path, footage)
+    end = round(float(FILM_FRAMES / RATE), 3)
+    curve = audio_module._CameraCurve(np.full(322, .5), tuple(end - i / 100 for i in range(1, 101)))
+    monkeypatch.setattr(audio_module, "_mix_curves", lambda *_: (curve, None))
+    parts = build_audio(ctx.timeline["tracks"], ctx)["music"]
+    assert len(parts) > 1
+    for part in parts:
+        seconds, levels = points_of(part)
+        assert len(seconds) <= MAX_POINTS and "fade" not in part["overrides"][0]
+        np.testing.assert_allclose(levels, .5 * np.minimum(1, (end - seconds) / MUSIC_FADE_S), atol=.0001)
+
+
+def test_audio_chunk_ids_avoid_other_items(tmp_path: Path, footage: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = project(tmp_path, footage)
+    tracks = ctx.timeline["tracks"]
+    tracks.append({"id": "A2", "kind": "audio", "role": "sfx", "items": [shot("mu1--audio-2", "mu", 0, 30)]})
+    monkeypatch.setattr(audio_module, "MAX_POINTS", 10)
+    result = build_audio(tracks, ctx)
+    clips = result["music"] + result["sfx"]
+    assert len(result["music"]) > 1 and result["sfx"][0]["id"] == "mu1--audio-2"
+    assert len({part["id"] for part in clips}) == len(clips)
 
 
 def test_a_curve_at_the_point_limit_is_an_expression_ffmpeg_accepts() -> None:

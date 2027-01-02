@@ -13,19 +13,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import numpy as np
+from roughcut import color_math
+from roughcut.common import Job, RoughCutError, write_json
+from roughcut.timeline import empty_timeline
+from trove_openfilm import audio, filmplan, media
+
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO / "tests/python/trove-auto-cut"))
 
-import numpy as np  # noqa: E402
-from fixture_builder import build_fixture  # noqa: E402
-
-from roughcut import color_math  # noqa: E402
-from roughcut.common import Job, RoughCutError, write_json  # noqa: E402
-from trove_openfilm import audio, filmplan, media  # noqa: E402
+from fixture_builder import build_fixture
 
 CLOCK_OFFSET = 1.041711  # what a camcorder's first .MTS timestamp looks like
 
@@ -188,6 +190,88 @@ class FilmPlanTest(unittest.TestCase):
         path = Path(json.loads(done.stdout)["path"])
         self.assertEqual(path, self.project.job.directory / "openfilm/plan.json")
         self.assertEqual(json.loads(path.read_text()), json.loads(json.dumps(self.plan)))
+
+
+class ProjectPlanTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.job = Job(self.root / 'job')
+        self.job.directory.mkdir()
+        write_json(self.job.job_file, {'schema': 1, 'media_root': str(self.root)})
+        (self.root / 'shot.mp4').touch()
+        write_json(self.job.media_file, {'schema': 1, 'files': [
+            {'id': 'm', 'kind': 'video', 'path': 'shot.mp4', 'rate': '30/1', 'duration': '6/1'},
+        ]})
+        self.timeline = empty_timeline('30/1', [320, 180])
+        self.items = self.timeline['tracks'][0]['items']
+        self.shot = {'id': 'shot', 'media': 'm', 'type': 'clip', 'at': 0, 'frames': 90, 'in': '0/1'}
+
+    def context(self) -> SimpleNamespace:
+        write_json(self.job.timeline_file, self.timeline)
+        ctx = filmplan.context(self.job, self.root)
+        ctx.make_playable = lambda entry, item: entry['path']
+        return ctx
+
+    def test_refuse_to_hide_original_media_from_ingest(self) -> None:
+        assets = self.root / 'assets/trove-autocut'
+        assets.mkdir(parents=True)
+        (assets / 'original.mov').touch()
+        with self.assertRaisesRegex(RoughCutError, 'trove-autocut'):
+            self.context()
+        self.assertFalse((assets / '.trove-openfilm-output').exists())
+
+    def test_percent_escaped_names_get_url_safe_copies(self) -> None:
+        source = self.root / 'take%23one.jpg'
+        source.write_bytes(b'original')
+        relative = media.make_playable({'path': source.name}, {'type': 'photo'}, self.context())
+        self.assertNotIn('%', relative)
+        self.assertEqual((self.root / relative).read_bytes(), b'original')
+
+    def test_adjacent_map_and_picture_share_ntsc_boundaries(self) -> None:
+        self.timeline['rate'] = '30000/1001'
+        self.items.extend([{**self.shot, 'id': 'route', 'type': 'map', 'frames': 3},
+                           {**self.shot, 'at': 3, 'frames': 2},
+                           {**self.shot, 'at': 5, 'id': 'back', 'type': 'map', 'frames': 3}])
+        clips = FilmPlanTest.clips_of(filmplan.assemble(self.context()), 'main')
+        self.assertEqual([c['id'] for c in clips], ['route', 'shot', 'back'])
+        for left, right in pairwise(clips):
+            self.assertAlmostEqual(left['at'] + left['time'][1] - left['time'][0], right['at'])
+
+    def test_overlay_title_sets_duration_even_without_pictures(self) -> None:
+        title = {'id': 't', 'type': 'title', 'text': 'Fin', 'at': 90, 'frames': 30}
+        self.timeline['tracks'].append({'id': 'V2', 'kind': 'video', 'role': 'overlay', 'items': [title]})
+        self.assertEqual(filmplan.assemble(self.context())['durationSeconds'], 4)
+        self.items.append(self.shot)
+        self.assertEqual(filmplan.assemble(self.context())['durationSeconds'], 4)
+
+    def test_subtitles_keep_identity_across_insertions_repeated_shots_and_moves(self) -> None:
+        self.items.extend([self.shot, {**self.shot, 'id': 'replay', 'at': 90}])
+        path = self.job.directory / 'subtitles.json'
+        line = {'media': 'm', 'in': '1/1', 'out': '2/1', 'text': 'Later'}
+        write_json(path, {'schema': 1, 'lines': [line]})
+        clips = FilmPlanTest.clips_of(filmplan.assemble(self.context()), 'titles')
+        self.assertEqual([c['at'] for c in clips], [1, 4])
+        ids = [c['id'] for c in clips]
+        self.assertNotEqual(*ids)
+        self.items[1]['at'] = 120
+        earlier = {**line, 'in': '0/1', 'out': '1/1', 'text': 'Earlier'}
+        write_json(path, {'schema': 1, 'lines': [earlier, line]})
+        updated = FilmPlanTest.clips_of(filmplan.assemble(self.context()), 'titles')
+        self.assertEqual([c['id'] for c in updated if c['overrides'][0]['text'] == 'Later'], ids)
+        self.assertEqual(len({c['id'] for c in updated}), 4)
+        write_json(path, {'schema': 1, 'show': False, 'lines': [line]})
+        self.assertFalse(FilmPlanTest.clips_of(filmplan.assemble(self.context()), 'titles'))
+
+    def test_duplicate_clip_ids_across_tracks_are_rejected(self) -> None:
+        self.items.append(self.shot)
+        duplicate = {'id': 'shot', 'at': 0, 'time': [0, 1], 'src': 'song.mp3'}
+        with (
+            mock.patch.object(audio, 'build_audio', return_value={'music': [duplicate]}),
+            self.assertRaisesRegex(RoughCutError, 'shot'),
+        ):
+            filmplan.assemble(self.context())
 
 
 class HdrTest(unittest.TestCase):
