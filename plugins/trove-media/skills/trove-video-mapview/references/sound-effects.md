@@ -16,6 +16,23 @@
   3. **Optional Cabin Chime (`--chime FILE`):** Included only when explicitly passed via `--chime`.
   4. **Airport FIDS Solari Split-Flap Cascade (`addSplitFlapCascadeCue`):** Staggered dry mechanical L->R clicks automatically timed to `outroStart + POP_IN_SEC + outroPauseSec + 0.50` whenever `route.outroSummary.style === "fids"` (disable with `--no-splitflap`).
 
+## Cartoon sounds
+
+A cartoon map uses synthesized sounds instead of the recordings, so they need no credit:
+
+| Vehicle | Sound |
+| --- | --- |
+| Car | Beep-beep, putt-putt engine |
+| High-speed train | Two-tone horn, rising whine, rail joints, arrival chime |
+| Classic train (`"vehicle": "classic"`) | Whistle chord, chuffs that quicken |
+| Cruise ship | Two deep blasts, sea, gulls |
+| Boat (`"vehicle": "boat"`) | Toots, outboard, splashes |
+| Plane | Whoosh, propeller drone, seat-belt chime |
+
+Weather adds a quiet bed (very faint rain, wind and bells for snow, birds for clear) and thunder after each
+flash. `--style real` uses the recordings instead; a recording given by name, such as `--train`,
+also replaces the cartoon voice.
+
 ## 2. Usage
 
 `SKILL_DIR` is the skill directory (the folder holding `SKILL.md`) and `PROJECT` is the trip's project directory.

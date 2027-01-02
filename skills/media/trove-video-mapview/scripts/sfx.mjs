@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { addCartoonLegCue, addThunder, addWeatherBed } from './lib/cartoon-sfx.mjs';
 import { SKILL_ROOT, checkFfmpeg, isEntryPoint, parseCliArgs } from './lib/env.mjs';
 
 const SR = 48000;
@@ -534,6 +535,7 @@ export async function buildSfx({
   boardSfx = true,
   splitFlap = true,
   synthOnly = false,
+  style = null,
   quiet = false,
 } = {}) {
   checkFfmpeg();
@@ -548,10 +550,16 @@ export async function buildSfx({
     throw new Error(`Invalid route duration in ${routePath}: ${route.duration}`);
   }
 
-  const extFlyby = resolveExternalAudio('--flyby', flybyPath || defaultSfxFile('plane-flyby.ogg', synthOnly));
-  const extTrain = resolveExternalAudio('--train', trainPath || defaultSfxFile('train-cruise.ogg', synthOnly));
-  const extCar = resolveExternalAudio('--car', carPath || defaultSfxFile('car-driving.ogg', synthOnly));
-  const extShip = resolveExternalAudio('--ship', shipPath || defaultSfxFile('ship-cruise.ogg', synthOnly));
+  // The cartoon map has cartoon sounds unless asked otherwise; a recording given by name still wins.
+  const sfxStyle = String(style || (route.mapStyle === 'cartoon' ? 'cartoon' : 'real'));
+  if (!['cartoon', 'real'].includes(sfxStyle)) throw new Error(`--style must be "cartoon" or "real", not "${sfxStyle}".`);
+  const cartoon = sfxStyle === 'cartoon';
+  const noRecordings = synthOnly || cartoon;
+
+  const extFlyby = resolveExternalAudio('--flyby', flybyPath || defaultSfxFile('plane-flyby.ogg', noRecordings));
+  const extTrain = resolveExternalAudio('--train', trainPath || defaultSfxFile('train-cruise.ogg', noRecordings));
+  const extCar = resolveExternalAudio('--car', carPath || defaultSfxFile('car-driving.ogg', noRecordings));
+  const extShip = resolveExternalAudio('--ship', shipPath || defaultSfxFile('ship-cruise.ogg', noRecordings));
   const extChime = resolveExternalAudio('--chime', chimePath);
   const extBoardShow = boardSfx
     ? resolveExternalAudio('--board-show', boardShowPath || defaultSfxFile('board-show.ogg', synthOnly))
@@ -591,6 +599,10 @@ export async function buildSfx({
     const legDur = Math.max(0.2, legEnd - legStart);
     const { panStart, panEnd, eastbound } = legDirectionPan(leg);
     const extLeg = externalLegMap[leg.mode] || null;
+    if (cartoon && !extLeg) {
+      addCartoonLegCue(L, R, leg, legStart, legDur, [panStart, panEnd], 7001 + i * 17);
+      continue;
+    }
     if (leg.mode === 'ship') {
       addSynthesizedShipHornCue(L, R, legStart, legDur, panStart);
     }
@@ -642,6 +654,21 @@ export async function buildSfx({
     } else {
       addSynthesizedCarLegCue(L, R, legStart, legDur, panStart, panEnd);
     }
+  }
+
+  const weather = route.cartoon?.weather;
+  if (weather) {
+    // Each stop's weather sounds over its share of the video.
+    legs.forEach((leg, i) => {
+      const from = i ? Number(leg.startTime) : 0;
+      const until = i === legs.length - 1 ? totalDuration : Number(legs[i + 1].startTime);
+      const half = (until - from) / 2;
+      const first = weather.stops[leg.fromId] || weather.stops[leg.toId];
+      const last = weather.stops[leg.toId] || first;
+      if (first) addWeatherBed(L, R, first, from, half + 0.4, 8101 + i * 31);
+      if (last) addWeatherBed(L, R, last, from + half - 0.4, until - from - half + 0.4, 8111 + i * 31);
+    });
+    addThunder(L, R, weather.flashes || []);
   }
 
   // Mild city illustration board show/hide cues synchronized with clock.js sticker timing.
@@ -779,7 +806,8 @@ export async function buildSfx({
     outPath: resolvedOut,
     duration: totalDuration,
     sampleRate: SR,
-    usedDefaultAssets: !synthOnly,
+    usedDefaultAssets: !noRecordings,
+    style: sfxStyle,
     usedExternalFlyby: Boolean(resolvedFlyby && legs.some((l) => l.mode === 'plane')),
     usedExternalChime,
     boardCueCount,
@@ -791,7 +819,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (args.help) {
     console.log(
-      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--train <file>] [--car <file>] [--ship <file>] [--chime <file>] [--board-show <file>] [--board-hide <file>] [--no-board-sfx] [--no-splitflap] [--synth-only] [--quiet]'
+      'Usage: node scripts/sfx.mjs --dir <projectDir> [--out <audio/sfx.wav>] [--flyby <file>] [--train <file>] [--car <file>] [--ship <file>] [--chime <file>] [--board-show <file>] [--board-hide <file>] [--no-board-sfx] [--no-splitflap] [--synth-only] [--style cartoon|real] [--quiet]'
     );
     process.exit(0);
   }
@@ -808,6 +836,7 @@ if (isEntryPoint(import.meta.url)) {
     boardSfx: args['board-sfx'] !== false,
     splitFlap: args.splitflap !== false,
     synthOnly: Boolean(args['synth-only']),
+    style: typeof args.style === 'string' ? args.style : null,
     quiet: Boolean(args.quiet),
   }).catch((err) => {
     console.error(`[sfx] Error: ${err.message}`);
