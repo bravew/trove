@@ -299,6 +299,16 @@ release process.
 ### Notes
 
 - Initial public release.
+## [2027.1.2] - 2027-01-02
+
+### What's Changed
+* feat(video): add geography, terrain, weather and themes to cartoon ma… by @analog202 in https://github.com/bravew/trove/pull/177
+
+### New Contributors
+* @analog202 made their first contribution in https://github.com/bravew/trove/pull/177
+
+**Full Changelog**: https://github.com/bravew/trove/compare/v2026.12.30...v2027.1.2
+
 ## [2026.12.30] - 2026-12-30
 
 ### What's Changed

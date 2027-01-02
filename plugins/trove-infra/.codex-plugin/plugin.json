@@ -1,7 +1,7 @@
 {
   "name": "trove-infra",
   "description": "Infrastructure and DevOps automation",
-  "version": "2026.12.30",
+  "version": "2027.1.2",
   "keywords": [
     "infrastructure",
     "aws",
