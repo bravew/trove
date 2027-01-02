@@ -54,9 +54,10 @@ characters. Then ask the user which engine to use. Do not pick silently.
    video is commercial before using it.
 3. **Offline** (`--offline` / `--engine offline`): built-in Canvas2D globe and relief. For air-gapped
    machines and tests.
-4. **Cartoon** (`--style cartoon`): an illustrated map with trees, clouds, bouncing pins and a small
-   drawing at each stop. It is drawn on this machine, never uses a key, and suits family and comic
-   films. It is not to scale. `--engine google` or `maplibre` with it is an error.
+4. **Cartoon** (`--style cartoon`): an illustrated map with real water, borders and town names under
+   drawn scenery, and a small city icon at each stop. It is drawn on this machine, never uses a key,
+   and suits family and comic films. It is not to scale. `--engine google` or `maplibre` with it is an
+   error.
 
 If they choose Google and no key is configured:
 
@@ -149,11 +150,24 @@ script for bilingual labels.
   airline logo, `flights[]`, total distance, and trip duration; fields are in
   `references/languages-hud.md`).
 
-- **Cartoon map:** give each stop a `landmark`: `city`, `house`, `gate`, `pagoda`, `museum`,
-  `tower`, `bridge`, `station`, `airport`, `food`, `tea`, `shopping`, `panda`, `mountain`,
-  `beach`, `park` or `lights`. Every stop needs `lat` and `lng`. Draw a river people would
-  look for with `"cartoon": { "rivers": [{ "points": [[lat, lng], ...] }] }`, and start and end
-  it outside the picture so it does not stop in a field.
+- **Cartoon map:** every stop needs `lat` and `lng`. Toronto and London, Ontario have built-in city
+  icons. For another city give `landmarks` (up to four of `downtown`, `towers-tall`,
+  `towers-low`) or a `landmark`: `city`, `house`, `gate`, `pagoda`, `museum`, `tower`, `bridge`,
+  `station`, `airport`, `food`, `tea`, `shopping`, `panda`, `mountain`, `beach`, `park` or
+  `lights`. A city known for a landmark that none of these shows needs its own picture: draw it
+  from reference photos as a transparent PNG and set `stop.icon`. Water, borders and towns come
+  from `route.mjs`; read [references/cartoon.md](references/cartoon.md) before writing the trip.
+- **Cartoon weather:** when the trip has a date, ask for it and set `"date": "YYYY-MM-DD"` (cartoon
+  only). `route.mjs` then looks up that day's weather and draws it, with matching sound. Before the
+  first run tell the user that each dated stop's position, rounded to about 10 km, and the date go
+  to Open-Meteo, whose free service is for non-commercial use. `"weather"` sets it by hand or turns
+  it off.
+- **Cartoon graphic style:** ask which look the user wants: `storybook` (default), `anime`,
+  `watercolor`, `vintage` or `pixel`. Set `"cartoon": { "artStyle": "…" }` or pass `route.mjs --art`.
+  For the user's own colours, fonts or mark shapes, set `cartoon.theme`
+  ([references/cartoon.md](references/cartoon.md), Custom themes).
+- **Cartoon vehicles and sound:** a cartoon map has its own synthesized sound per vehicle. Add
+  `"vehicle": "classic"` to a `train` leg or `"vehicle": "boat"` to a `ship` leg for those kinds.
 
 ```json
 {

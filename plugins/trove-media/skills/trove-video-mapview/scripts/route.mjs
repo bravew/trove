@@ -23,12 +23,15 @@ import {
   recommendedFullRouteRangeM,
   resamplePath,
 } from './lib/geo.mjs';
+import { buildGeo } from './lib/basemap.mjs';
+import { flashTimes, weatherForStops } from './lib/weather.mjs';
 import { buildChaseCamera } from './lib/chase.mjs';
 import { createElevationSampler } from './lib/terrain.mjs';
 import { getHudStrings, normalizeLocale, resolveUnits } from './lib/i18n.mjs';
 import {
   DEFAULT_GLOBE_THRESHOLD_KM,
   VALID_MODES,
+  resolveVehicle,
   isLocalOnlyStyle,
   resolveCartoon,
   resolveLegView,
@@ -314,7 +317,7 @@ function normalizeTripInput(trip) {
   );
 }
 
-async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
+async function resolveLegPath(from, to, leg, { apiKey, language, offline, straight = false }) {
   const mode = String(leg.mode || 'car').toLowerCase();
   if (!VALID_MODES.has(mode)) {
     throw new Error(`Invalid leg mode "${leg.mode}". Expected "car", "train", "plane", or "ship".`);
@@ -413,7 +416,8 @@ async function resolveLegPath(from, to, leg, { apiKey, language, offline }) {
     }
   }
 
-  const bend = mode === 'car' ? 0.07 : 0.045;
+  // The cartoon map is read against real water, so its line goes only where it was told to.
+  const bend = straight ? 0 : mode === 'car' ? 0.07 : 0.045;
   const corridor = buildSmoothCorridor([from, ...waypoints, to], 120, { bendFactor: bend });
   return {
     points: corridor,
@@ -522,6 +526,7 @@ export async function buildRoute({
   engine = null,
   cliView,
   cliStyle,
+  cliArt = null,
   cliTheme,
   cliHud,
   cliBilingual,
@@ -615,6 +620,7 @@ export async function buildRoute({
       apiKey,
       language: locale.language,
       offline,
+      straight: cartoon,
     });
     const distanceKm = Number(geometry.distanceKm.toFixed(2));
     const view = resolveLegView({
@@ -663,6 +669,7 @@ export async function buildRoute({
       bounds,
       cameraHints,
       points: geometry.points,
+      ...(rawLeg.vehicle !== undefined ? { vehicle: resolveVehicle(mode, rawLeg.vehicle) } : {}),
       ...(mode === 'ship' ? { motion: shipMotion(geometry.points, durationSec) } : {}),
       ...(mode === 'car' ? { motion: carMotion(geometry.points, durationSec) } : {}),
     });
@@ -805,6 +812,41 @@ export async function buildRoute({
     ? names.slice(0, 3).join(' · ')
     : `${resolvedStops[0].name} ${hudStrings.arrow} ${resolvedStops[resolvedStops.length - 1].name}`;
 
+  let cartoonData = null;
+  if (cartoon) {
+    // A theme kept in its own file is found beside trip.json, so that trips can share it.
+    let theme = trip.cartoon?.theme;
+    if (typeof theme === 'string') {
+      const file = path.resolve(path.dirname(path.resolve(tripPath)), theme);
+      try {
+        theme = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch (error) {
+        throw new Error(`trip.cartoon.theme: cannot read ${file} (${error.message}).`);
+      }
+    }
+    const artStyle = cliArt || trip.cartoon?.artStyle;
+    const asked = { ...trip.cartoon, ...(theme === undefined ? {} : { theme }), ...(artStyle ? { artStyle } : {}) };
+    cartoonData = resolveCartoon({ ...trip, cartoon: asked }, resolvedStops);
+    for (const font of cartoonData.theme?.fontFiles || []) {
+      const file = path.join(path.resolve(outDir), 'fonts', font.file);
+      if (!fs.existsSync(file)) throw new Error(`trip.cartoon.theme.fontFiles: ${file} does not exist.`);
+    }
+    if (trip.cartoon?.geography !== false) {
+      const geo = await buildGeo({
+        legs: resolvedLegs,
+        stops: resolvedStops,
+        aspect: format.viewportWidth / format.viewportHeight,
+        handRivers: cartoonData.rivers,
+        quiet,
+      });
+      if (geo) cartoonData.geo = geo;
+    }
+    const weather = await weatherForStops(trip, resolvedStops, { quiet });
+    if (Object.keys(weather).length) {
+      cartoonData.weather = { stops: weather, flashes: flashTimes(weather, cursor) };
+    }
+  }
+
   const routeOutput = {
     version: '1.0.0',
     title: trip.title || plainTitle,
@@ -825,7 +867,7 @@ export async function buildRoute({
     hudTheme,
     hud: hudEnabled,
     mapStyle,
-    ...(cartoon ? { cartoon: resolveCartoon(trip, resolvedStops) } : {}),
+    ...(cartoonData ? { cartoon: cartoonData } : {}),
     mapId: trip.mapId || '',
     referenceCities: Array.isArray(trip.referenceCities) ? trip.referenceCities : [],
     viewPreference: cliView || trip.view || 'auto',
@@ -882,7 +924,7 @@ if (isEntryPoint(import.meta.url)) {
   const args = parseCliArgs();
   if (!args.trip) {
     console.error(
-      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--engine auto|google|maplibre|offline] [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--lang <code>] [--region <code>]'
+      'Usage: node scripts/route.mjs --trip <trip.json> --out <dir> [--engine auto|google|maplibre|offline] [--offline] [--view auto|globe|terrain] [--style 3d-terrain|classic-terrain|satellite|dark|cartoon] [--art storybook|anime|watercolor|vintage|pixel] [--lang <code>] [--region <code>]'
     );
     process.exit(1);
   }
@@ -894,6 +936,7 @@ if (isEntryPoint(import.meta.url)) {
     engine: args.engine || null,
     cliView: args.view,
     cliStyle: args.style,
+    cliArt: args.art,
     cliTheme: args.theme,
     cliHud: args.hud === false ? false : args.hud === true ? true : undefined,
     cliBilingual: args.bilingual === true ? true : args.bilingual === false ? false : undefined,

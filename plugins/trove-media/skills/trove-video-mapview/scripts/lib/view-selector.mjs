@@ -86,6 +86,33 @@ export function isLocalOnlyStyle(style, engine) {
   return true;
 }
 
+/** Drawings a stop may name in `landmarks` to make up its city icon. */
+export const VALID_CITY_ART = new Set([
+  'cn-tower',
+  'rogers-centre',
+  'one-london-place',
+  'st-peters',
+  'courthouse',
+  'downtown',
+  'towers-tall',
+  'towers-low',
+]);
+
+/** The kinds of vehicle a leg of each mode may name in `vehicle`; the first is the default. */
+export const VEHICLE_KINDS = { train: ['highspeed', 'classic'], ship: ['cruise', 'boat'] };
+
+export function resolveVehicle(mode, vehicle) {
+  if (vehicle === undefined) return undefined;
+  const kinds = VEHICLE_KINDS[mode] || [];
+  if (!kinds.includes(vehicle)) {
+    const choices = kinds.length ? `Expected one of: ${kinds.join(', ')}.` : 'Only train and ship legs take one.';
+    throw new Error(`A ${mode} leg has no vehicle "${vehicle}". ${choices}`);
+  }
+  return vehicle;
+}
+
+export const ART_STYLES = ['storybook', 'anime', 'watercolor', 'vintage', 'pixel'];
+
 /** Check the drawing on each stop and the rivers of a cartoon trip. */
 export function resolveCartoon(trip, stops) {
   for (const stop of stops) {
@@ -95,10 +122,75 @@ export function resolveCartoon(trip, stops) {
       );
     }
   }
+  for (const stop of stops) {
+    if (stop.landmarks === undefined) continue;
+    const named = stop.landmarks;
+    if (!Array.isArray(named) || named.length < 1 || named.length > 4 || !named.every((name) => VALID_CITY_ART.has(name))) {
+      throw new Error(`Stop "${stop.id}": "landmarks" must list one to four of: ${[...VALID_CITY_ART].join(', ')}.`);
+    }
+  }
   const rivers = (trip.cartoon && trip.cartoon.rivers) || [];
   const good = (point) => Array.isArray(point) && point.length === 2 && point.every((v) => Number.isFinite(v));
   if (!Array.isArray(rivers) || !rivers.every((r) => r && Array.isArray(r.points) && r.points.length > 1 && r.points.every(good))) {
     throw new Error('trip.cartoon.rivers must be a list of { "points": [[lat, lng], [lat, lng], ...] } with two points or more.');
   }
-  return { rivers: rivers.map((r) => ({ points: r.points })) };
+  const theme = resolveTheme(trip.cartoon?.theme);
+  const artStyle = trip.cartoon?.artStyle ?? theme?.extends ?? 'storybook';
+  if (!ART_STYLES.includes(artStyle)) {
+    throw new Error(`trip.cartoon.artStyle "${artStyle}" is unknown. Expected one of: ${ART_STYLES.join(', ')}.`);
+  }
+  return { artStyle, rivers: rivers.map((r) => ({ points: r.points })), ...(theme ? { theme } : {}) };
+}
+
+export const THEME_COLORS = [
+  'ink', 'paper', 'text', 'subtext', 'accent', 'lit', 'land', 'landLight', 'landDark', 'coast', 'sea', 'shore', 'border',
+  'desert', 'plateau', 'mountains', 'plain', 'wetland', 'tundra', 'foliage',
+];
+export const THEME_SHAPES = {
+  label: ['card', 'banner', 'wash', 'ribbon', 'block'],
+  pin: ['drop', 'orb', 'dab', 'flag', 'block'],
+  town: ['pill', 'outline', 'script', 'serif', 'block'],
+};
+const HEX = /^#[0-9a-f]{6}$/i;
+// Family names, quotes and commas: nothing that could end the CSS value it is written into.
+const FAMILY = /^[\p{L}\p{N} ,'"_.-]{1,200}$/u;
+const FONT_FILE = /^[\p{L}\p{N} _.-]+\.(ttf|otf|woff2?)$/iu;
+
+/** `trip.cartoon.theme`, checked. Every token is optional; an unknown one is an error. */
+export function resolveTheme(theme) {
+  if (theme === undefined || theme === null) return null;
+  const fail = (why) => {
+    throw new Error(`trip.cartoon.theme${why}`);
+  };
+  const object = (value, where, keys) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${where} must be an object.`);
+    const unknown = Object.keys(value).find((key) => !keys.includes(key));
+    if (unknown) fail(`${where} has an unknown key "${unknown}". Expected: ${keys.join(', ')}.`);
+    return value;
+  };
+  object(theme, '', ['extends', 'colors', 'fonts', 'fontFiles', 'label', 'pin', 'town', 'caps']);
+  if (theme.extends !== undefined && !ART_STYLES.includes(theme.extends)) fail(`.extends must be one of: ${ART_STYLES.join(', ')}.`);
+  if (theme.colors !== undefined) {
+    for (const [key, value] of Object.entries(object(theme.colors, '.colors', [...THEME_COLORS, 'routes']))) {
+      if (key === 'routes') {
+        if (!Array.isArray(value) || !value.length || !value.every((v) => HEX.test(v))) fail('.colors.routes must be a list of "#rrggbb" colours.');
+      } else if (!HEX.test(value)) fail(`.colors.${key} must be a "#rrggbb" colour.`);
+    }
+  }
+  if (theme.fonts !== undefined) {
+    for (const [key, value] of Object.entries(object(theme.fonts, '.fonts', ['title', 'label']))) {
+      if (typeof value !== 'string' || !FAMILY.test(value)) fail(`.fonts.${key} must be a font family list such as "'Futura', sans-serif".`);
+    }
+  }
+  if (theme.fontFiles !== undefined) {
+    const good = (f) => f && typeof f.family === 'string' && FAMILY.test(f.family) && typeof f.file === 'string' && FONT_FILE.test(f.file);
+    if (!Array.isArray(theme.fontFiles) || !theme.fontFiles.every(good)) {
+      fail('.fontFiles must list { "family": "...", "file": "name.ttf|otf|woff|woff2" } kept in the project\'s fonts/ folder.');
+    }
+  }
+  for (const [key, values] of Object.entries(THEME_SHAPES)) {
+    if (theme[key] !== undefined && !values.includes(theme[key])) fail(`.${key} must be one of: ${values.join(', ')}.`);
+  }
+  if (theme.caps !== undefined && typeof theme.caps !== 'boolean') fail('.caps must be true or false.');
+  return theme;
 }

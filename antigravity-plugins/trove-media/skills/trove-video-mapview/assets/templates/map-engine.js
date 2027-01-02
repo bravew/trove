@@ -2402,7 +2402,9 @@
           throw new Error(`Map style "cartoon" is drawn on this computer and cannot use engine "${requestedEngine}".`);
         }
         config.offline = true;
-        await loadLocalScript('/_travelmap/cartoon.js');
+        for (const name of ['cartoon-theme', 'cartoon-vehicles', 'cartoon-scenery', 'cartoon-geo', 'cartoon-weather', 'cartoon-styles', 'cartoon']) {
+          await loadLocalScript(`/_travelmap/${name}.js`);
+        }
         const cartoon = window.TravelMapCartoon.create(globeLayer, route, { landmasses: LANDMASSES });
         await cartoon.init();
         terrainLayer.style.opacity = '0';
